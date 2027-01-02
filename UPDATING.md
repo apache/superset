@@ -628,6 +628,14 @@ assists people when migrating to a new version.
   restore tools report the same refusal as `RestoreConflict`. Rename or
   delete the claiming row, then retry the restore. An archived dataset still
   holds its physical table until it is deleted permanently.
+- [43536](https://github.com/apache/superset/pull/43536): The Settings > Info
+  profile page (`/user_info/`) is gated by `can_userinfo` on `UserInfo`
+  instead of `can_read` on `user`, so Alpha and Gamma users can open it.
+  `superset init` grants the new permission to the built-in roles, and the
+  `f3aeb46c8210` migration adds it to any custom role that held `can_read` on
+  `user`; the old permission is not removed. Role definitions managed outside
+  Superset (scripts, exported roles) should grant `can_userinfo` on `UserInfo`
+  for profile access.
 - `DELETE /api/v1/dataset/<pk>/column/<column_id>` and
   `DELETE /api/v1/dataset/<pk>/metric/<metric_id>` refuse externally managed
   datasets (`is_managed_externally = True`) with HTTP 403, including for Admins,
