@@ -301,7 +301,16 @@ def _count_star_query_context(
             }
         ]
     }
-    query = {**payload, **count_star_metric} if payload else dict(count_star_metric)
+    # `orderby` is omitted from the count query: ordering a bare COUNT(*)
+    # by a data column is meaningless and errors on stricter databases.
+    query = (
+        {
+            **{key: value for key, value in payload.items() if key != "orderby"},
+            **count_star_metric,
+        }
+        if payload
+        else dict(count_star_metric)
+    )
     if extras := query.get("extras"):
         # ``QueryObject`` keeps the mapping it is handed, and the samples query
         # rewrites its own ``extras`` in place while it is validated (Jinja

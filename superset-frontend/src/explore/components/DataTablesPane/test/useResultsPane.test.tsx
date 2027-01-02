@@ -29,6 +29,7 @@ import {
   ChartMetadata,
   getChartMetadataRegistry,
   JsonObject,
+  QueryMode,
   VizType,
 } from '@superset-ui/core';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
@@ -38,7 +39,15 @@ import {
 } from 'src/components/Chart/chartAction';
 import { DataTablesPane } from '..';
 import { ResultsPaneOnDashboard } from '../components';
-import { useResultsPane } from '../components/useResultsPane';
+import {
+  getRequestOwnState,
+  useResultsPane,
+  withPaneSort,
+} from '../components/useResultsPane';
+import * as exploreUtils from 'src/explore/exploreUtils';
+import { buildQuery as buildTableQuery } from '../../../../../plugins/plugin-chart-table/src/buildQuery';
+import type { TableChartFormData } from '../../../../../plugins/plugin-chart-table/src/types';
+import { buildQueryUncached as buildAgGridQuery } from '../../../../../plugins/plugin-chart-ag-grid-table/src/buildQuery';
 import { DataTablesPaneProps } from '../types';
 import {
   createDataTablesPaneProps,
@@ -191,6 +200,248 @@ test("reuse path doesn't apply the chart's row limit again (no extra query)", as
     'The row limit set for the chart was reached',
   );
 });
+
+test('re-queries the server instead of reusing chart data after a server-side sort', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockResolvedValue({
+    json: {
+      result: [
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Western' }, { genre: 'Thriller' }],
+          rowcount: 2,
+        },
+      ],
+    },
+  });
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 209,
+    rowLimit: 2,
+    queriesResponse: [
+      {
+        colnames: ['genre'],
+        coltypes: [1],
+        data: [{ genre: 'Action' }, { genre: 'Horror' }, { genre: 'Comedy' }],
+        rowcount: 3,
+      },
+    ],
+  });
+
+  const { container } = render(<ResultsPaneOnDashboard {...props} />, {
+    useRedux: true,
+  });
+
+  expect(await screen.findByText('Action')).toBeVisible();
+  expect(mockedGetChartDataRequest).not.toHaveBeenCalled();
+
+  const header = await waitFor(() => {
+    const label = container.querySelector('.ag-header-cell-label');
+    expect(label).toBeInTheDocument();
+    return label as HTMLElement;
+  });
+  await userEvent.click(header);
+
+  await waitFor(() =>
+    expect(mockedGetChartDataRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        formData: expect.objectContaining({ orderby: [['genre', true]] }),
+      }),
+    ),
+  );
+  expect(await screen.findByText('Western')).toBeInTheDocument();
+});
+
+const sortResult = (genres: string[]) => ({
+  json: {
+    result: [
+      {
+        colnames: ['genre'],
+        coltypes: [1],
+        data: genres.map(genre => ({ genre })),
+        rowcount: genres.length,
+      },
+    ],
+  },
+});
+
+const threeGenres = [
+  {
+    colnames: ['genre'],
+    coltypes: [1],
+    data: [{ genre: 'Action' }, { genre: 'Horror' }, { genre: 'Comedy' }],
+    rowcount: 3,
+  },
+];
+
+const clickFirstHeader = async (container: HTMLElement) => {
+  const header = await waitFor(() => {
+    const label = container.querySelector('.ag-header-cell-label');
+    expect(label).toBeInTheDocument();
+    return label as HTMLElement;
+  });
+  await userEvent.click(header);
+};
+
+test('the clicked sort replaces the saved raw sort and the paginated sort in the request', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockResolvedValue(sortResult(['Western']));
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 241,
+    rowLimit: 2,
+    queriesResponse: threeGenres,
+  });
+  const { container } = render(
+    <ResultsPaneOnDashboard
+      {...props}
+      queryFormData={{
+        ...props.queryFormData,
+        order_by_cols: ['["city", false]'],
+      }}
+      ownState={{ sortBy: [{ key: 'city', desc: true }] }}
+    />,
+    { useRedux: true },
+  );
+  expect(await screen.findByText('Action')).toBeVisible();
+
+  await clickFirstHeader(container);
+
+  await waitFor(() => expect(mockedGetChartDataRequest).toHaveBeenCalled());
+  const [[{ formData, ownState }]] = mockedGetChartDataRequest.mock.calls;
+  expect(formData.orderby).toEqual([['genre', true]]);
+  expect(formData).not.toHaveProperty('order_by_cols');
+  expect(ownState).not.toHaveProperty('sortBy');
+});
+
+test('a sort is dropped once the chart query changes', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockResolvedValue(sortResult(['Western']));
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 242,
+    rowLimit: 2,
+    queriesResponse: threeGenres,
+  });
+  const { container, rerender } = render(
+    <ResultsPaneOnDashboard {...props} />,
+    { useRedux: true },
+  );
+  expect(await screen.findByText('Action')).toBeVisible();
+  await clickFirstHeader(container);
+  await waitFor(() =>
+    expect(mockedGetChartDataRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        formData: expect.objectContaining({ orderby: [['genre', true]] }),
+      }),
+    ),
+  );
+
+  mockedGetChartDataRequest.mockResolvedValue(sortResult(['Drama']));
+  rerender(
+    <ResultsPaneOnDashboard
+      {...props}
+      queryFormData={{
+        ...props.queryFormData,
+        datasource: '99__table',
+        viz_type: VizType.PivotTable,
+      }}
+      queriesResponse={null}
+    />,
+  );
+
+  expect(await screen.findByText('Drama')).toBeInTheDocument();
+  const [{ formData }] = mockedGetChartDataRequest.mock.calls.at(-1);
+  expect(formData.datasource).toBe('99__table');
+  expect(formData).not.toHaveProperty('orderby');
+});
+
+test('sorts a page of a server-paginated chart on the server, even below the row limit', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest
+    .mockResolvedValueOnce(sortResult(['Action', 'Horror']))
+    .mockResolvedValue(sortResult(['Western']));
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 243,
+    queriesResponse: threeGenres,
+  });
+  const { container } = render(
+    <ResultsPaneOnDashboard
+      {...props}
+      queryFormData={{ ...props.queryFormData, server_pagination: true }}
+      ownState={{ currentPage: 0, pageSize: 2 }}
+    />,
+    { useRedux: true },
+  );
+  expect(await screen.findByText('Action')).toBeVisible();
+
+  await clickFirstHeader(container);
+
+  await waitFor(() =>
+    expect(mockedGetChartDataRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        formData: expect.objectContaining({ orderby: [['genre', true]] }),
+      }),
+    ),
+  );
+  expect(await screen.findByText('Western')).toBeInTheDocument();
+});
+
+test('sorts on the client when the chart plugin does not put the requested sort first', async () => {
+  mockedGetChartDataRequest.mockReset();
+  const buildPayload = jest
+    .spyOn(exploreUtils, 'buildV1ChartDataPayload')
+    .mockResolvedValue({
+      queries: [{ orderby: [['city', false]] }],
+    } as unknown as Awaited<
+      ReturnType<typeof exploreUtils.buildV1ChartDataPayload>
+    >);
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 244,
+    rowLimit: 2,
+    queriesResponse: threeGenres,
+  });
+  const { container } = render(<ResultsPaneOnDashboard {...props} />, {
+    useRedux: true,
+  });
+  expect(await screen.findByText('Action')).toBeVisible();
+  await waitFor(() => expect(buildPayload).toHaveBeenCalled());
+
+  await clickFirstHeader(container);
+
+  expect(mockedGetChartDataRequest).not.toHaveBeenCalled();
+  buildPayload.mockRestore();
+});
+
+test.each([
+  ['plugin-chart-table', buildTableQuery],
+  ['plugin-chart-ag-grid-table', buildAgGridQuery],
+])(
+  '%s puts the pane sort ahead of the saved and paginated sorts',
+  (_, buildQuery) => {
+    const formData: TableChartFormData = {
+      datasource: '1__table',
+      viz_type: VizType.Table,
+      query_mode: QueryMode.Raw,
+      all_columns: ['city', 'state'],
+      order_by_cols: ['["city", false]'],
+      server_pagination: true,
+      row_limit: 1000,
+    };
+    const ownState = {
+      sortBy: [{ key: 'city', desc: true }],
+      currentPage: 0,
+      pageSize: 50,
+    };
+    const clicked: [string, boolean][] = [['state', true]];
+
+    const [saved] = buildQuery(formData, { ownState }).queries;
+    expect(saved.orderby?.[0]?.[0]).toBe('city');
+
+    const [query] = buildQuery(withPaneSort(formData, clicked), {
+      ownState: getRequestOwnState(ownState, clicked),
+    }).queries;
+    expect(query.orderby?.[0]).toEqual(['state', true]);
+  },
+);
 
 test.each<[string, number, boolean, string, string, number]>([
   ['shows more of the data it reuses', 231, false, '1k rows', '1.5k rows', 0],
