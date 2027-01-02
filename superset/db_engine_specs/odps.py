@@ -215,7 +215,9 @@ class OdpsEngineSpec(BasicParametersMixin, OdpsBaseEngineSpec):
         if show_cols:
             fields = cls._get_fields(cols)
         full_table_name = cls.quote_table(table, dialect)
-        qry = select(fields).select_from(text(full_table_name))
+        qry = select(*fields if isinstance(fields, list) else fields).select_from(
+            text(full_table_name)
+        )
         if database.backend == "odps":
             if (
                 partition is not None
