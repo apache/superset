@@ -3638,7 +3638,7 @@ that use these drivers need a new SQLAlchemy URI:
 **The dremio, kusto and solr extras cannot be installed with this version of
 Superset.** The kusto and solr packages still require SQLAlchemy 1.4, and the
 dremio package requires pyarrow 20. The aurora-data-api package installs, but
-does not support SQLAlchemy 2.0 yet. ocient's 2.0 compatibility is unverified.
+does not support SQLAlchemy 2.0 yet.
 
 **`SQLALCHEMY_POOL_SIZE`, `SQLALCHEMY_MAX_OVERFLOW`, `SQLALCHEMY_POOL_TIMEOUT`
 and `SQLALCHEMY_POOL_RECYCLE` are deprecated.** flask-sqlalchemy 3 no longer
