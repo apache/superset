@@ -4710,6 +4710,73 @@ def test_partition_macros_read_the_dataset_location(mocker: MockerFixture) -> No
     )
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{{ presto.latest_partition('%s.t') }}",
+        "{{ presto.latest_partitions('%s.t') }}",
+        "{{ presto.latest_sub_partition('%s.t', ds='x') }}",
+    ],
+)
+def test_partition_macros_require_table_read_access(
+    mocker: MockerFixture, app_context: None, template: str
+) -> None:
+    """
+    Outside SQL Lab, a partition macro reads a table only when the current
+    user can read it: a schema the user holds ``schema_access`` on works, any
+    other schema is refused before the partition lookup runs.
+    """
+    from superset import security_manager
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.exceptions import SupersetSecurityException
+
+    database = Database(database_name="lake", sqlalchemy_uri="presto://host/hive")
+    mocker.patch("superset.jinja_context.get_user", return_value=mocker.MagicMock())
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+    mocker.patch.object(
+        security_manager, "can_access_all_datasources", return_value=False
+    )
+    mocker.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda perm, view: (
+            perm == "schema_access" and view == "[lake].[hive].[granted]"
+        ),
+    )
+    latest_partition = mocker.patch.object(
+        PrestoEngineSpec, "latest_partition", return_value=(["ds"], ["2024-01-01"])
+    )
+    latest_sub_partition = mocker.patch.object(
+        PrestoEngineSpec, "latest_sub_partition", return_value="2024-01-01"
+    )
+    processor = PrestoTemplateProcessor(database)
+
+    processor.process_template(template % "granted")
+    assert latest_partition.call_count + latest_sub_partition.call_count == 1
+
+    with pytest.raises(SupersetSecurityException):
+        processor.process_template(template % "other")
+    assert latest_partition.call_count + latest_sub_partition.call_count == 1
+
+
+def test_partition_macros_without_a_user_read_any_table(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """Code running without a logged-in user keeps reading any table."""
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    database = Database(database_name="lake", sqlalchemy_uri="presto://host/hive")
+    latest_partition = mocker.patch.object(
+        PrestoEngineSpec, "latest_partition", return_value=(["ds"], ["2024-01-01"])
+    )
+
+    PrestoTemplateProcessor(database).process_template(
+        "{{ presto.latest_partition('other.t') }}"
+    )
+
+    latest_partition.assert_called_once()
+
+
 def _assert_template_param_rendered(processor: Any, name: str) -> None:
     """
     The template param reaches the context and renders. Jinja binds ``self``

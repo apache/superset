@@ -61,6 +61,7 @@ from superset.utils.core import (
     AdhocFilterClause,
     convert_legacy_filters_into_adhoc,
     FilterOperator,
+    get_user,
     get_user_email,
     get_user_id,
     get_username,
@@ -1322,10 +1323,10 @@ class BaseTemplateProcessor:
         When set, partition macros may only read these tables, spelled as
         ``process_jinja_sql`` reads them from the template; a macro call on any
         other table raises ``SupersetParseError`` instead of querying it, unless
-        the user can access the whole database. ``None`` leaves the macros
-        unrestricted. Like ``set_default_location``, this is not a constructor
-        argument, so template processors with their own ``__init__`` need no
-        change to support it.
+        the user can access the whole database. With ``None``, a macro may read
+        any table the user can read. Like ``set_default_location``, this is not
+        a constructor argument, so template processors with their own
+        ``__init__`` need no change to support it.
 
         :param tables: The tables partition macros may read, or ``None``
         """
@@ -1718,10 +1719,13 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             raise ValueError(
                 "Partition macros take a table name as `schema.table` or `table`"
             )
-        self._check_partition_table(table, table_name)
-        return table.qualify(catalog=self._catalog, schema=self._schema)
+        qualified = table.qualify(catalog=self._catalog, schema=self._schema)
+        self._check_partition_table(table, table_name, qualified)
+        return qualified
 
-    def _check_partition_table(self, table: Table, table_name: str) -> None:
+    def _check_partition_table(
+        self, table: Table, table_name: str, qualified: Table
+    ) -> None:
         """
         Refuse a partition macro call on a table outside the allowed set.
 
@@ -1730,11 +1734,24 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         call (one it could not see, such as a subscript or an alias) does not.
         A user with access to the whole database may read any table.
 
+        Without an allowed set (callers other than SQL Lab, such as chart
+        queries and alerts), the logged-in user must have read access to the
+        table itself. Code running without a user is left unchanged.
+
         :param table: The table as named in the macro call, before qualifying
         :param table_name: The name passed to the macro, for the error message
+        :param qualified: The table the macro reads, after qualifying
+        :raises SupersetSecurityException: If there is no allowed set and the
+            user cannot read the table
         """
         allowed = getattr(self, "_allowed_partition_tables", None)
         if allowed is None:
+            if get_user() is not None and not security_manager.can_access_database(
+                self._database
+            ):
+                security_manager.raise_for_access(
+                    database=self._database, table=qualified
+                )
             return
         if table not in allowed and not (
             security_manager.can_access_database(self._database)
