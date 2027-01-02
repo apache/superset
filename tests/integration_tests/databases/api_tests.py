@@ -3131,6 +3131,54 @@ class TestDatabaseApi(SupersetTestCase):
         assert response["charts"]["count"] == 33
         assert response["dashboards"]["count"] == 3
 
+    def test_get_database_related_objects_tab_states_scoped_to_user(self):
+        """
+        Database API: related objects tab states are limited to the caller
+        """
+        from superset.models.sql_lab import TabState
+
+        database = get_example_database()
+        admin = security_manager.find_user(username=ADMIN_USERNAME)
+        alpha = security_manager.find_user(username=ALPHA_USERNAME)
+
+        admin_tab = TabState(
+            user_id=admin.id,
+            database_id=database.id,
+            label="admin-only-tab",
+        )
+        alpha_tab = TabState(
+            user_id=alpha.id,
+            database_id=database.id,
+            label="alpha-only-tab",
+        )
+        db.session.add(admin_tab)
+        db.session.add(alpha_tab)
+        db.session.commit()
+
+        try:
+            uri = f"api/v1/database/{database.id}/related_objects/"
+
+            self.login(ALPHA_USERNAME)
+            rv = self.get_assert_metric(uri, "related_objects")
+            assert rv.status_code == 200
+            response = json.loads(rv.data.decode("utf-8"))
+            labels = {t["label"] for t in response["sqllab_tab_states"]["result"]}
+            assert "alpha-only-tab" in labels
+            assert "admin-only-tab" not in labels
+            self.logout()
+
+            self.login(ADMIN_USERNAME)
+            rv = self.get_assert_metric(uri, "related_objects")
+            assert rv.status_code == 200
+            response = json.loads(rv.data.decode("utf-8"))
+            labels = {t["label"] for t in response["sqllab_tab_states"]["result"]}
+            assert "admin-only-tab" in labels
+            assert "alpha-only-tab" not in labels
+        finally:
+            db.session.delete(admin_tab)
+            db.session.delete(alpha_tab)
+            db.session.commit()
+
     def test_get_database_related_objects_not_found(self):
         """
         Database API: Test related objects not found
