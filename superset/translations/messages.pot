@@ -2835,6 +2835,9 @@ msgstr ""
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply theme"
+msgstr ""
+
 msgid "April"
 msgstr ""
 
@@ -4356,6 +4359,9 @@ msgstr ""
 msgid "Clear local theme"
 msgstr ""
 
+msgid "Clear override (inherit)"
+msgstr ""
+
 msgid "Clear search"
 msgstr ""
 
@@ -4681,6 +4687,9 @@ msgstr ""
 
 #, python-format
 msgid "Column names must be unique, but these appear more than once: %(names)s"
+msgstr ""
+
+msgid "Column options"
 msgstr ""
 
 msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
@@ -10627,6 +10636,9 @@ msgstr ""
 msgid "Mark a column as temporal in \"Edit datasource\" modal"
 msgstr ""
 
+msgid "Markdown options"
+msgstr ""
+
 msgid "Marker"
 msgstr ""
 
@@ -14076,6 +14088,9 @@ msgstr ""
 msgid "Row limit"
 msgstr ""
 
+msgid "Row options"
+msgstr ""
+
 msgid "Row settings"
 msgstr ""
 
@@ -16485,6 +16500,9 @@ msgid "Tables"
 msgstr ""
 
 msgid "Tabs"
+msgstr ""
+
+msgid "Tabs options"
 msgstr ""
 
 msgid "Tabular"

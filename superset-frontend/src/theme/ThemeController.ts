@@ -111,6 +111,12 @@ export class ThemeController {
   // Dashboard themes managed by controller
   private dashboardThemes: Map<string, Theme> = new Map();
 
+  // In-flight theme loads keyed by theme id, so concurrent requests for the
+  // same theme (e.g. many dashboard components sharing one component theme)
+  // share a single fetch instead of racing the cache.
+  private pendingDashboardThemes: Map<string, Promise<Theme | null>> =
+    new Map();
+
   private dashboardCrudTheme: AnyThemeConfig | null = null;
 
   // Tracks whether an explicit theme config override has been applied via
@@ -288,12 +294,21 @@ export class ThemeController {
   public async createDashboardThemeProvider(
     themeId: string,
   ): Promise<Theme | null> {
-    try {
-      // Check if we already have this dashboard theme cached
-      if (this.dashboardThemes.has(themeId)) {
-        return this.dashboardThemes.get(themeId)!;
-      }
+    // Check if we already have this dashboard theme cached
+    if (this.dashboardThemes.has(themeId)) {
+      return this.dashboardThemes.get(themeId)!;
+    }
+    const pending = this.pendingDashboardThemes.get(themeId);
+    if (pending) return pending;
+    const load = this.loadDashboardTheme(themeId).finally(() => {
+      this.pendingDashboardThemes.delete(themeId);
+    });
+    this.pendingDashboardThemes.set(themeId, load);
+    return load;
+  }
 
+  private async loadDashboardTheme(themeId: string): Promise<Theme | null> {
+    try {
       // Use the enhanced fetchCrudTheme method which includes validation if feature flag is enabled
       const themeConfig = await this.fetchCrudTheme(themeId);
 
