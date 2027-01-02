@@ -759,6 +759,35 @@ async def test_client_cancel_through_the_tool_wrapper_kills_the_browser(
         await wait_until(lambda: png_capture.admission._active == 0, timeout=5)
 
 
+@pytest.mark.asyncio
+async def test_client_cancellation_requests_kill_before_capture_timeout(
+    png_preview_enabled: Any,
+) -> None:
+    """Client cancellation requests a kill without relying on capture expiry."""
+    with (
+        patch.dict(
+            png_preview_enabled.config,
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 30},
+        ),
+        capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
+        patch.object(
+            png_capture.CaptureHandle,
+            "request_kill",
+            autospec=True,
+            side_effect=png_capture.CaptureHandle.request_kill,
+        ) as request_kill,
+    ):
+        task = asyncio.create_task(preview_through_auth_hook())
+        process = await first_browser()
+        request_kill.assert_not_called()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        request_kill.assert_called()
+        await wait_until(lambda: process.poll() is not None, timeout=5)
+        await wait_until(lambda: png_capture.admission._active == 0, timeout=5)
+
+
 @pytest.mark.parametrize("launch_stall", [0, 0.6])
 @pytest.mark.asyncio
 async def test_tool_deadline_shorter_than_capture_timeout_kills_the_browser(
