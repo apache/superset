@@ -93,4 +93,4 @@ class DeleteDatasetColumnCommand(BaseCommand):
             security_manager.raise_for_editorship(model.table)
         except SupersetSecurityException as ex:
             raise DatasetColumnForbiddenError() from ex
-        raise_if_managed_externally(self._model.table, DatasetColumnForbiddenError)
+        raise_if_managed_externally(model.table, DatasetColumnForbiddenError)
