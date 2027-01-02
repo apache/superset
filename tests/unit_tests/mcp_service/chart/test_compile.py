@@ -30,8 +30,20 @@ import numpy as np
 import pandas as pd
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
+from superset.common.chart_data import ChartDataResultType
 from superset.common.db_query_status import QueryStatus
+from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+from superset.db_engine_specs.mysql import MySQLEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.db_engine_specs.presto import PrestoEngineSpec
+from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+from superset.db_engine_specs.sqlite import SqliteEngineSpec
+from superset.db_engine_specs.trino import TrinoEngineSpec
 from superset.mcp_service.chart.compile import (
     _compile_chart,
     CompileResult,
@@ -51,7 +63,10 @@ from superset.mcp_service.chart.schemas import (
 from superset.mcp_service.chart.validation.dataset_validator import (
     build_dataset_context_from_orm,
 )
+from superset.mcp_service.middleware import _mcp_call_id_var
+from superset.mcp_service.utils.tool_errors import DATABASE_ERROR_MESSAGE
 from superset.utils.core import GenericDataType
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
     chart_data_command_result,
 )
@@ -578,9 +593,8 @@ def test_compile_chart_returns_database_error_when_wrapped_in_query_failed(
     mock_factory, mock_cmd_cls, mock_dataset_dao, mock_set_form_data
 ):
     """ChartDataCommand converts OperationalError to a string inside
-    ChartDataQueryFailedError (no __cause__ set). _classify_as_database_error
-    should use db_engine_spec.extract_errors() to detect the DB error."""
-    from superset.commands.chart.exceptions import ChartDataQueryFailedError
+    ChartDataQueryFailedError (no __cause__ set). The engine spec can still
+    identify a database connection failure."""
     from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
     from superset.mcp_service.chart.compile import _compile_chart
 
@@ -621,8 +635,458 @@ def test_compile_chart_returns_database_error_when_wrapped_in_query_failed(
     assert result.error_obj is not None
     assert result.error_obj.error_type == "database_connection_error"
     assert result.error_obj.error_code == "DATABASE_CONNECTION_ERROR"
-    assert "10.0.0.1" in result.error_obj.details
+    _assert_host_owned_failure(result, "10.0.0.1")
     mock_db.db_engine_spec.extract_errors.assert_called_once()
+
+
+_AGGREGATE_HINT = (
+    "The aggregate function is incompatible with the column type. "
+    "Check the column type or use an appropriate cast."
+)
+_COLUMN_HINT = (
+    "A referenced column does not exist in the underlying source. "
+    "Check dataset columns and metadata freshness."
+)
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        (BigQueryEngineSpec, "Unrecognized name: gone at [1:9]"),
+        (PrestoEngineSpec, "line 1:7: Column 'gone' cannot be resolved"),
+        (DuckDBEngineSpec, "no such column: gone"),
+        (SqliteEngineSpec, "no such column: gone"),
+        (
+            PostgresEngineSpec,
+            'postgresql error: column "gone" does not exist\nLINE 1: SELECT',
+        ),
+        (PostgresEngineSpec, 'column "gone" does not exist'),
+        (PostgresEngineSpec, 'Fehler: postgresql error: column "gone" does not exist'),
+    ],
+)
+def test_compile_chart_reuses_engine_errors_for_column_hint(
+    mocker: MockerFixture, spec: type[BaseEngineSpec], message: str
+) -> None:
+    """The connection check and the missing-column hint share the same lookup."""
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    command.return_value.run.side_effect = ChartDataQueryFailedError(message)
+    dataset = Mock()
+    dataset.database.db_engine_spec = spec
+    lookup = mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset
+    )
+    extract = mocker.spy(spec, "extract_errors")
+
+    result = _compile_chart({"metrics": []}, 1)
+
+    lookup.assert_called_once_with(1)
+    extract.assert_called_once()
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == "compile_error"
+    assert _COLUMN_HINT in result.error_obj.details
+    assert message.splitlines()[0] in result.error_obj.details
+    assert "LINE 1: SELECT" not in repr(result)
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        "",
+        "[SQL: SELECT private_column]",
+        "[parameters: {'key': 'private_value'}]",
+        "(Background on this error at: https://sqlalche.me/e/20/f405)",
+        "postgresql://user:secret@private.example/db",
+        "connection to server on socket '/private/db' failed",
+        'server at "db" (10.0.0.1), port 5432',
+        "password=private_value",
+    ],
+)
+def test_compile_chart_multiline_diagnostic(
+    mocker: MockerFixture, guest: bool, trailer: str
+) -> None:
+    """Keep Snowflake's second line without copying the query or connection data."""
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    dataset = Mock()
+    dataset.database.db_engine_spec = SnowflakeEngineSpec
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
+    mocker.patch(
+        "superset.utils.error_sanitization.is_sanitization_required", return_value=guest
+    )
+    diagnostic = (
+        "Error: snowflake error: 001003 (42000): SQL compilation error:\n"
+        "syntax error line 1 at position 14 unexpected 'FROM'."
+    )
+    command.return_value.run.side_effect = ChartDataQueryFailedError(
+        diagnostic + (f"\n{trailer}\nprivate continuation" if trailer else "")
+    )
+
+    result = _compile_chart({"metrics": []}, 1)
+
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == "compile_error"
+    expected = str(GENERIC_ERROR_MESSAGE) if guest else diagnostic
+    assert result.error_obj.details == expected
+    assert result.error is not None
+    assert expected in result.error
+    assert "private" not in result.error
+    assert ("unexpected 'FROM'" in result.error) == (not guest)
+
+
+@pytest.mark.parametrize("with_dataset", [True, False])
+@pytest.mark.parametrize(
+    ("spec", "message", "expected"),
+    [
+        (
+            TrinoEngineSpec,
+            "Max retries exceeded with url: /v1/statement "
+            "(Caused by Connection refused)",
+            "database_connection_error",
+        ),
+        (
+            TrinoEngineSpec,
+            "connection to server on socket '/private/db' failed: Connection refused",
+            "database_connection_error",
+        ),
+        (
+            MySQLEngineSpec,
+            "Error: mysql error: (2006, 'MySQL server has gone away')",
+            "database_connection_error",
+        ),
+        (
+            PostgresEngineSpec,
+            'Fehler: postgresql error: connection to server at "db" (10.0.0.1), '
+            "port 5432 failed: Connection refused",
+            "database_connection_error",
+        ),
+        (
+            PostgresEngineSpec,
+            "错误：postgresql error: connection refused",
+            "database_connection_error",
+        ),
+        (
+            TrinoEngineSpec,
+            "syntax error in SELECT 'connection refused'",
+            "compile_error",
+        ),
+        (
+            PostgresEngineSpec,
+            "Fehler: postgresql error: SELECT 'connection refused'",
+            "compile_error",
+        ),
+        (PostgresEngineSpec, "SELECT 'connection refused'", "compile_error"),
+    ],
+)
+def test_compile_chart_flattened_connection_error(
+    mocker: MockerFixture,
+    spec: type[BaseEngineSpec],
+    message: str,
+    expected: str,
+    with_dataset: bool,
+) -> None:
+    """A lost driver type or missing dataset must not expose connection details."""
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    command.return_value.run.side_effect = ChartDataQueryFailedError(message)
+    dataset = Mock()
+    dataset.database.db_engine_spec = spec
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_id",
+        return_value=dataset if with_dataset else None,
+    )
+
+    result = _compile_chart({"metrics": []}, 1)
+
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == expected
+    if expected == "database_connection_error":
+        _assert_host_owned_failure(result, message)
+        assert result.error_obj.details == DATABASE_ERROR_MESSAGE
+        assert "10.0.0.1" not in repr(result)
+        assert "5432" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("connection refused", "database_connection_error"),
+        ("[Errno 111] Connection refused", "database_connection_error"),
+        (
+            "Max retries exceeded with url: /v1/statement "
+            "(Caused by Connection refused)",
+            "database_connection_error",
+        ),
+        ("no such column: private_column", "compile_error"),
+        ("no such column: connection refused", "compile_error"),
+        ("SELECT 'connection refused'", "compile_error"),
+    ],
+)
+@pytest.mark.parametrize(
+    "route", ["raised", ChartDataResultType.FULL, ChartDataResultType.QUERY]
+)
+def test_compile_chart_semantic_view_connection_failure(
+    mocker: MockerFixture, message: str, expected: str, route: str
+) -> None:
+    """Classify raised and flattened errors without resolving a view as a dataset."""
+    context = Mock(queries=[], result_type=route)
+    mocker.patch(
+        "superset.mcp_service.chart.chart_helpers.build_query_context_from_form_data",
+        return_value=context,
+    )
+    mocker.patch("superset.charts.data.form_data.set_query_context_form_data")
+    lookup = mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id")
+    if route == "raised":
+        context.get_payload.side_effect = OperationalError(
+            "SELECT private_value", {}, Exception(message)
+        )
+    else:
+        context.get_payload.return_value = {
+            "queries": [{"error": f"{message}\npostgresql://private_value@host/db"}]
+        }
+
+    result = _compile_chart({"metrics": []}, 1, datasource_type="semantic_view")
+
+    lookup.assert_not_called()
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == expected
+    assert message not in repr(result)
+    assert "private_value" not in repr(result)
+    assert _COLUMN_HINT not in repr(result)
+
+
+@pytest.mark.parametrize("route", ["payload", "wrapped", "direct"])
+@pytest.mark.parametrize("guest", [False, True])
+@pytest.mark.parametrize(
+    ("driver_error", "error_cls", "connection", "details"),
+    [
+        ("function sum(text) does not exist", ProgrammingError, False, _AGGREGATE_HINT),
+        (
+            'column "private_column" does not exist',
+            ProgrammingError,
+            False,
+            _COLUMN_HINT,
+        ),
+        ("no such column: private_column", OperationalError, False, _COLUMN_HINT),
+        ("no such column: connection refused", OperationalError, False, _COLUMN_HINT),
+        ("syntax error near FROM", ProgrammingError, False, DATABASE_ERROR_MESSAGE),
+        ("statement timeout", OperationalError, False, DATABASE_ERROR_MESSAGE),
+        (
+            "syntax error in SELECT 'connection refused'",
+            OperationalError,
+            False,
+            DATABASE_ERROR_MESSAGE,
+        ),
+        (
+            "syntax error in SELECT 'connection refused', 'db: connection refused'",
+            ProgrammingError,
+            False,
+            DATABASE_ERROR_MESSAGE,
+        ),
+        ("connection timed out", OperationalError, True, DATABASE_ERROR_MESSAGE),
+        ("could not connect", OperationalError, True, DATABASE_ERROR_MESSAGE),
+        ("connection refused", OperationalError, True, DATABASE_ERROR_MESSAGE),
+        ("lost connection to server", OperationalError, True, DATABASE_ERROR_MESSAGE),
+        (
+            "connection to server on socket '/private/db' failed: Connection refused",
+            OperationalError,
+            True,
+            DATABASE_ERROR_MESSAGE,
+        ),
+    ],
+)
+def test_compile_chart_classifies_database_failures(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    route: str,
+    guest: bool,
+    driver_error: str,
+    error_cls: type[DBAPIError],
+    connection: bool,
+    details: str,
+) -> None:
+    """Exercise ChartDataCommand with both payload errors and raised exceptions."""
+    context: Mock = Mock(queries=[])
+    context.datasource.database.db_engine_spec = (
+        SqliteEngineSpec
+        if driver_error.startswith("no such column")
+        else PostgresEngineSpec
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.chart_helpers.build_query_context_from_form_data",
+        return_value=context,
+    )
+    mocker.patch("superset.charts.data.form_data.set_query_context_form_data")
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_id", return_value=context.datasource
+    )
+    mocker.patch(
+        "superset.utils.error_sanitization.is_sanitization_required", return_value=guest
+    )
+    private = "postgresql://private_user:private_password@internal.example/db"
+    error = error_cls(
+        "SELECT private_statement, 'connection refused'",
+        {"private_param": "private_value"},
+        Exception(f"{driver_error}\n{private}"),
+    )
+    if route == "payload":
+        context.get_payload.return_value = {
+            "queries": [{"error": PostgresEngineSpec.extract_error_message(error)}]
+        }
+    elif route == "wrapped":
+        context.get_payload.side_effect = error
+    else:
+        context.raise_for_access.side_effect = error
+
+    token = _mcp_call_id_var.set("compile-test")
+    try:
+        result = _compile_chart({"metrics": ["count"]}, dataset_id=1)
+    finally:
+        _mcp_call_id_var.reset(token)
+
+    assert not result.success
+    assert result.tier == "compile"
+    assert result.error_code == "CHART_COMPILE_FAILED"
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == (
+        "database_connection_error" if connection else "compile_error"
+    )
+    assert result.error_obj.error_code == (
+        "DATABASE_CONNECTION_ERROR" if connection else "CHART_COMPILE_FAILED"
+    )
+    assert result.error_obj.details
+    assert result.error
+    assert result.error_obj.details in result.error
+    assert result.error.endswith("(Error ID: compile-test)")
+    assert "call_id=compile-test, dataset_id=1" in caplog.text
+    assert driver_error in caplog.text
+
+    if not guest and not connection and route != "direct":
+        # ChartDataCommand reports a query failure to the signed-in caller.
+        assert driver_error in result.error_obj.details
+        if details != DATABASE_ERROR_MESSAGE:
+            assert details in result.error_obj.details
+    else:
+        # A bare driver exception has no public query message.
+        if guest and not connection and details == DATABASE_ERROR_MESSAGE:
+            details = str(GENERIC_ERROR_MESSAGE)
+        assert result.error_obj.details == details
+        assert driver_error not in repr(result)
+    for marker in (
+        "private_statement",
+        "private_param",
+        "private_value",
+        "private_password",
+        "internal.example",
+        "postgresql://",
+        "/private/db",
+    ):
+        assert marker not in repr(result)
+
+
+@pytest.mark.parametrize(
+    ("name", "attributes", "message", "details"),
+    [
+        (
+            "DatabaseError",
+            {"pgcode": "42883"},
+            "private_message",
+            DATABASE_ERROR_MESSAGE,
+        ),
+        ("DatabaseError", {"sqlstate": "42703"}, "private_message", _COLUMN_HINT),
+        ("UndefinedFunction", {}, "private_message", DATABASE_ERROR_MESSAGE),
+        ("UndefinedFunction", {}, "function AVG(text) does not exist", _AGGREGATE_HINT),
+        ("UndefinedFunction", {}, "function min(json) does not exist", _AGGREGATE_HINT),
+        ("UndefinedFunction", {}, "function max(json) does not exist", _AGGREGATE_HINT),
+        (
+            "UndefinedFunction",
+            {"pgcode": "42883"},
+            "could not identify an equality operator for type json",
+            DATABASE_ERROR_MESSAGE,
+        ),
+        (
+            "UndefinedFunction",
+            {"sqlstate": "42883"},
+            "функция scalar_x(text) не существует",
+            DATABASE_ERROR_MESSAGE,
+        ),
+        ("UndefinedColumn", {}, "private_message", _COLUMN_HINT),
+        (
+            "DatabaseError",
+            {"sqlstate": "42601"},
+            "private_message",
+            DATABASE_ERROR_MESSAGE,
+        ),
+        (
+            "UndefinedFunction",
+            {"pgcode": "42883"},
+            "function private_fn(text) does not exist",
+            DATABASE_ERROR_MESSAGE,
+        ),
+        (
+            "UndefinedFunction",
+            {"pgcode": "42883"},
+            "operator does not exist: private_type + integer",
+            DATABASE_ERROR_MESSAGE,
+        ),
+    ],
+)
+def test_compile_chart_uses_driver_diagnostics(
+    mocker: MockerFixture,
+    name: str,
+    attributes: dict[str, str],
+    message: str,
+    details: str,
+) -> None:
+    """Give guidance only for an unambiguous diagnostic from the driver."""
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    driver = type(name, (Exception,), attributes)(message)
+    command.return_value.run.side_effect = ProgrammingError(
+        "SELECT 'no such column: private_column'", {"key": "private_value"}, driver
+    )
+    result = _compile_chart({"metrics": []}, dataset_id=1)
+
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == "compile_error"
+    assert result.error_obj.error_code == "CHART_COMPILE_FAILED"
+    assert result.error_obj.details == details
+    assert "private_" not in repr(result)
+    assert "SELECT" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OperationalError(None, None, Exception(2006, "private_message")),
+        OperationalError(
+            None, None, Exception("private_message"), connection_invalidated=True
+        ),
+    ],
+)
+def test_compile_chart_recognizes_connection_failure_without_matching_text(
+    mocker: MockerFixture, error: OperationalError
+) -> None:
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    command.return_value.run.side_effect = error
+
+    result = _compile_chart({"metrics": []}, 1)
+
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == "database_connection_error"
+    _assert_host_owned_failure(result, "private_message")
 
 
 @patch("superset.charts.data.form_data.set_query_context_form_data")
@@ -631,10 +1095,7 @@ def test_compile_chart_returns_database_error_when_wrapped_in_query_failed(
 def test_compile_chart_returns_database_error_on_raw_sqlalchemy_error(
     mock_factory, mock_cmd_cls, mock_set_form_data
 ):
-    """When SQLAlchemyError escapes unwrapped, _compile_chart should
-    catch it and return a database_connection_error."""
-    from sqlalchemy.exc import OperationalError
-
+    """A direct SQLAlchemy connection timeout remains a connection error."""
     from superset.mcp_service.chart.compile import _compile_chart
 
     mock_factory.return_value.create.return_value = Mock()
@@ -1323,7 +1784,10 @@ def test_compile_chart_annotation_failure_preserves_error_classification(
     assert not result.success
     assert result.error_obj is not None
     assert result.error_obj.error_type == expected_error_type
-    assert message in result.error_obj.details
+    if validation_failure:
+        assert message in result.error_obj.details
+    else:
+        _assert_host_owned_failure(result, message)
 
 
 _POSTGRES_CONNECTION_REFUSED = (
@@ -1442,7 +1906,10 @@ def test_compile_chart_annotation_failure_uses_engine_error_patterns(
     assert not result.success
     assert result.error_obj is not None
     assert result.error_obj.error_type == expected_error_type
-    assert message in result.error_obj.details
+    if expected_error_type == "database_connection_error":
+        _assert_host_owned_failure(result, message)
+    else:
+        assert message in result.error_obj.details
 
 
 def test_compile_chart_annotation_dbapi_error_is_connection_error(
@@ -1509,11 +1976,11 @@ def test_compile_chart_annotation_failure_uses_annotation_engine_spec(
         assert "annotation layer" in result.error_obj.message
 
 
-def test_classify_as_database_error_stops_on_cyclic_cause_chain() -> None:
+def test_find_database_failure_stops_on_cyclic_cause_chain() -> None:
     """A cyclic ``__cause__`` chain ends the walk instead of looping forever."""
     from superset.commands.chart.exceptions import ChartDataQueryValidationError
     from superset.exceptions import QueryObjectValidationError
-    from superset.mcp_service.chart.compile import _classify_as_database_error
+    from superset.mcp_service.chart.compile import _find_database_failure
 
     outer = ChartDataQueryValidationError("Error: annotation failed")
     cause_reads = 0
@@ -1531,7 +1998,7 @@ def test_classify_as_database_error_stops_on_cyclic_cause_chain() -> None:
     inner = BoundedValidationError("annotation failed")
     outer.__cause__ = inner
     inner.__cause__ = outer
-    assert _classify_as_database_error(outer, {}, 1) is None
+    assert _find_database_failure(outer) is None
     assert cause_reads == 1
 
 
@@ -1628,9 +2095,11 @@ def test_compile_chart_mixed_timeseries_query_b_annotation_failure(
     assert not result.success
     assert result.error_obj is not None
     assert result.error_obj.error_type == expected_error_type
-    assert message in result.error_obj.details
     if expected_error_type == "database_connection_error":
+        _assert_host_owned_failure(result, message)
         assert "annotation layer's chart" in result.error_obj.message
+    else:
+        assert message in result.error_obj.details
 
 
 @pytest.mark.parametrize("source", ["dataset", "annotation"])
@@ -1638,11 +2107,8 @@ def test_classification_debug_log_identifies_candidate_engine_source(
     mocker: MockerFixture, source: str
 ) -> None:
     """Engine lookup failures identify the source, not an annotation dataset."""
-    from superset.commands.chart.exceptions import (
-        ChartDataQueryFailedError,
-        ChartDataQueryValidationError,
-    )
-    from superset.mcp_service.chart.compile import _classify_as_database_error
+    from superset.commands.chart.exceptions import ChartDataQueryValidationError
+    from superset.mcp_service.chart.compile import _database_failure_result
 
     failure = ChartDataQueryFailedError("query failed")
     exc: Exception = failure
@@ -1654,7 +2120,7 @@ def test_classification_debug_log_identifies_candidate_engine_source(
     mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
     mocker.patch(
         "superset.mcp_service.chart.compile._annotation_engine_specs",
-        return_value=([spec], True),
+        return_value=[spec],
     )
     if source == "annotation":
         exc = ChartDataQueryValidationError("annotation failed")
@@ -1662,12 +2128,13 @@ def test_classification_debug_log_identifies_candidate_engine_source(
         form_data["annotation_layers"] = [{"sourceType": "line", "value": 2}]
     debug = mocker.patch("superset.mcp_service.chart.compile.logger.debug")
 
-    assert _classify_as_database_error(exc, form_data, 1) is None
+    result = _database_failure_result(exc, form_data, 1, "table")
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == "compile_error"
     debug.assert_called_once_with(
-        "Failed to classify %s error via candidate engine specs (main dataset %s): %s",
+        "Failed to classify %s error via candidate engine specs (main dataset %s)",
         source,
         1,
-        exc,
     )
 
 

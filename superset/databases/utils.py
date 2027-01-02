@@ -43,13 +43,30 @@ if TYPE_CHECKING:
 # established or was dropped (1040 too many connections, 2002/2003 can't
 # connect, 2006 server gone away, 2013 lost connection during query).
 _CONNECTION_FAILURE_DB_CODES = {1040, 2002, 2003, 2006, 2013}
-_CONNECTION_FAILURE_PATTERN = re.compile(
-    r"too many connections|too many clients|could not connect|can't connect|"
-    r"connection refused|connection timed out|server closed the connection|"
-    r"lost connection|server has gone away|remaining connection slots|"
-    r"authentication failed",
-    re.IGNORECASE,
+CONNECTION_FAILURE_PHRASES = (
+    "too many connections",
+    "too many clients",
+    "could not connect",
+    "can't connect",
+    "connection refused",
+    "connection timed out",
+    "server closed the connection",
+    "lost connection",
+    "server has gone away",
+    "remaining connection slots",
+    "authentication failed",
 )
+_CONNECTION_FAILURE_PATTERN = re.compile(
+    "|".join(CONNECTION_FAILURE_PHRASES), re.IGNORECASE
+)
+
+
+def has_connection_error_code(ex: OperationalError) -> bool:
+    """Check the driver's numeric code independently of its diagnostic text."""
+    args = getattr(ex.orig, "args", ())
+    return bool(
+        args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES
+    )
 
 
 def is_connection_failure(ex: OperationalError) -> bool:
@@ -60,10 +77,7 @@ def is_connection_failure(ex: OperationalError) -> bool:
     column``, MySQL 1054, Postgres statement timeouts) that indicate a broken
     dataset rather than an unavailable database; those must keep propagating.
     """
-    if ex.connection_invalidated:
-        return True
-    args = getattr(ex.orig, "args", ())
-    if args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES:
+    if ex.connection_invalidated or has_connection_error_code(ex):
         return True
     return bool(_CONNECTION_FAILURE_PATTERN.search(str(ex.orig or ex)))
 

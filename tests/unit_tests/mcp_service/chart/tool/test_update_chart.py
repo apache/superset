@@ -2606,6 +2606,7 @@ class TestUpdateChartValidationGate:
         assert error["error_code"] == "CHART_COMPILE_FAILED"
         assert error["error_type"] == "compile_error"
         assert "boom" in error["details"]
+        assert "boom" in str(result.content)
         update.assert_not_called()
 
     @pytest.mark.asyncio

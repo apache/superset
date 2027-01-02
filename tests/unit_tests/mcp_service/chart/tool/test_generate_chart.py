@@ -610,7 +610,9 @@ class TestCompileChart:
         result = _compile_chart({"metrics": []}, dataset_id=1)
 
         assert result.success is False
-        assert "bad_col" in (result.error or "")
+        assert result.error_obj is not None
+        assert result.error_obj.error_type == "compile_error"
+        assert "bad_col" in result.error_obj.details
 
     @patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
     @patch("superset.common.query_context_factory.QueryContextFactory")
@@ -628,7 +630,9 @@ class TestCompileChart:
         result = _compile_chart({"metrics": []}, dataset_id=1)
 
         assert result.success is False
-        assert "syntax error" in (result.error or "")
+        assert result.error_obj is not None
+        assert result.error_obj.error_type == "compile_error"
+        assert "syntax error near FROM" in result.error_obj.details
 
     @patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
     @patch("superset.common.query_context_factory.QueryContextFactory")
@@ -1321,6 +1325,106 @@ async def test_generate_chart_revalidation_keeps_single_sanitized_name(
     assert len(name_calls) == 1
     assert result.success is True
     assert create.call_args.args[0]["slice_name"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize("save_chart", [False, True], ids=["preview", "save"])
+@pytest.mark.parametrize(
+    ("diagnostic", "hint"),
+    [
+        ("function sum(text) does not exist", "use an appropriate cast"),
+        (
+            "Fehler: postgresql error: function sum(text) does not exist",
+            "use an appropriate cast",
+        ),
+        (
+            'Erreur\u00a0: postgresql error: column "gone" does not exist',
+            "metadata freshness",
+        ),
+        ('column "gone" does not exist', "metadata freshness"),
+        ("syntax error near FROM", None),
+        ("SQL compilation error:\nsyntax error unexpected 'FROM'.", None),
+        (
+            "connection to server on socket '/private/db' failed: Connection refused",
+            None,
+        ),
+        (
+            'Fehler: postgresql error: connection to server at "db" (10.0.0.1), '
+            "port 5432 failed: Connection refused",
+            None,
+        ),
+    ],
+)
+async def test_generate_chart_compile_warning_matches_response(
+    guest: bool, save_chart: bool, diagnostic: str, hint: str | None
+) -> None:
+    """Client log notifications and structured errors obey the same guest rule."""
+    from superset.commands.chart.exceptions import ChartDataQueryFailedError
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    request = GenerateChartRequest(
+        dataset_id=7,
+        config=TableChartConfig(chart_type="table", columns=[ColumnRef(name="region")]),
+        preview_formats=["url"],
+        save_chart=save_chart,
+        chart_name="Regions",
+    )
+    ctx = AsyncMock()
+    dataset = Mock(id=7)
+    dataset.database.db_engine_spec = PostgresEngineSpec
+    with (
+        patch(
+            "superset.mcp_service.utils.tool_errors._mcp_call_id",
+            return_value="preview-7",
+        ),
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, roles=[], groups=[]),
+        ),
+        patch(
+            "superset.mcp_service.chart.validation.ValidationPipeline.validate_request_with_warnings",
+            return_value=Mock(is_valid=True, request=request, warnings={}, error=None),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+        patch(
+            "superset.mcp_service.chart.tool.generate_chart.has_dataset_access",
+            return_value=True,
+        ),
+        patch("superset.common.query_context_factory.QueryContextFactory"),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand"
+        ) as command,
+    ):
+        command.return_value.run.side_effect = ChartDataQueryFailedError(
+            f"{diagnostic}\npostgresql://user:password@private.example/db"
+        )
+        result = await generate_chart(request, ctx=ctx)
+
+    assert not result.success
+    assert result.error is not None
+    connection = "connection to server" in diagnostic
+    assert result.error.error_type == (
+        "database_connection_error" if connection else "compile_error"
+    )
+    ctx.warning.assert_awaited_once()
+    notification = ctx.warning.await_args.args[0]
+    assert notification.count("Chart compile check failed") == 1
+    assert notification.count("(Error ID: preview-7)") == 1
+    assert result.error.details in notification
+    for text in (result.error.details, notification):
+        assert (diagnostic in text) == (not guest and not connection)
+        if hint:
+            assert hint in text
+        assert "postgresql://" not in text
+        assert "password" not in text
+        assert "/private/db" not in text
+        assert "10.0.0.1" not in text
+        assert "5432" not in text
 
 
 @pytest.mark.asyncio
