@@ -1436,7 +1436,12 @@ def histogram_operator(
         parsed_bins = int(bins)
     except (TypeError, ValueError):
         parsed_bins = 5
-    parsed_column = get_column_label(column)
+    parsed_columns = [get_column_label(c) for c in ensure_is_array(column)]
+    parsed_column: Optional[Union[str, List[Optional[str]]]] = (
+        parsed_columns
+        if isinstance(column, list)
+        else (parsed_columns[0] if parsed_columns else None)
+    )
     parsed_groupby = [get_column_label(g) for g in groupby]
 
     options = {

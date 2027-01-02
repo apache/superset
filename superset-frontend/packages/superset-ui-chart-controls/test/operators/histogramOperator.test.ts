@@ -52,3 +52,25 @@ test('defaults to 5 bins', () => {
     options: omit(formData, ['viz_type', 'datasource']),
   });
 });
+
+test('passes through multiple columns as an array', () => {
+  const multiColumnFormData = {
+    ...formData,
+    column: ['avg', 'p90', 'p99', 'max'],
+  };
+  expect(histogramOperator(multiColumnFormData, {})).toEqual({
+    operation: 'histogram',
+    options: omit(multiColumnFormData, ['viz_type', 'datasource']),
+  });
+});
+
+test('unwraps a single-element column array to a scalar', () => {
+  const singleColumnArrayFormData = {
+    ...formData,
+    column: ['quantity'],
+  };
+  expect(histogramOperator(singleColumnArrayFormData, {})).toEqual({
+    operation: 'histogram',
+    options: omit(formData, ['viz_type', 'datasource']),
+  });
+});

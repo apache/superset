@@ -45,6 +45,25 @@ test('should build query with column and no metrics', () => {
   expect(query.metrics).toBeUndefined();
 });
 
+test('should query every selected column, including custom SQL ones', () => {
+  const adhocColumn = {
+    label: 'p90_ms',
+    sqlExpression: 'p90 * 1000',
+    expressionType: 'SQL' as const,
+  };
+  const queryContext = buildQuery({
+    ...baseFormData,
+    column: ['avg', adhocColumn],
+    groupby: ['category'],
+  });
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual(['category', 'avg', adhocColumn]);
+  expect(query.post_processing?.[0]).toMatchObject({
+    operation: 'histogram',
+    options: { column: ['avg', 'p90_ms'] },
+  });
+});
+
 test('should include groupby columns in query columns', () => {
   const queryContext = buildQuery({ ...baseFormData, groupby: ['category'] });
   const [query] = queryContext.queries;

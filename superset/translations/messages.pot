@@ -11935,7 +11935,10 @@ msgstr ""
 msgid "Numbers must be within %(min)s and %(max)s"
 msgstr ""
 
-msgid "Numeric column used to calculate the histogram."
+msgid ""
+"Numeric column(s) used to calculate the histogram. Selecting multiple "
+"columns (e.g. avg, p90, p99, max) plots each one as its own series on the "
+"same chart."
 msgstr ""
 
 msgid "Numeric tile property whose value picks each feature's breakpoint."

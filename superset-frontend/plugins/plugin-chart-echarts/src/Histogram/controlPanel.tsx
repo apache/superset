@@ -50,11 +50,14 @@ const config: ControlPanelConfig = {
             config: {
               ...dndGroupByControl,
               label: t('Column'),
-              multi: false,
-              description: t('Numeric column used to calculate the histogram.'),
+              multi: true,
+              description: t(
+                'Numeric column(s) used to calculate the histogram. ' +
+                  'Selecting multiple columns (e.g. avg, p90, p99, max) ' +
+                  'plots each one as its own series on the same chart.',
+              ),
               validators: [validateNonEmpty],
               freeForm: false,
-              disabledTabs: new Set(['saved', 'sqlExpression']),
               mapStateToProps: ({ datasource }) => ({
                 options: columnsByType(datasource, GenericDataType.Numeric),
               }),

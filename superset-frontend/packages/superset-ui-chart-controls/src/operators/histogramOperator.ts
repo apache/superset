@@ -16,7 +16,11 @@
  * specific language governing permissions and limitationsxw
  * under the License.
  */
-import { PostProcessingHistogram, getColumnLabel } from '@superset-ui/core';
+import {
+  PostProcessingHistogram,
+  ensureIsArray,
+  getColumnLabel,
+} from '@superset-ui/core';
 import { PostProcessingFactory } from './types';
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
@@ -25,7 +29,9 @@ export const histogramOperator: PostProcessingFactory<
 > = (formData, queryObject) => {
   const { bins, column, cumulative, groupby = [], normalize } = formData;
   const parsedBins = Number.isNaN(Number(bins)) ? 5 : Number(bins);
-  const parsedColumn = getColumnLabel(column);
+  const parsedColumns = ensureIsArray(column).map(getColumnLabel);
+  const parsedColumn =
+    parsedColumns.length > 1 ? parsedColumns : parsedColumns[0];
   const parsedGroupBy = groupby!.map(getColumnLabel);
   return {
     operation: 'histogram',

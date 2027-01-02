@@ -277,7 +277,7 @@ export type PostProcessingTreeRows =
 interface _PostProcessingHistogram {
   operation: 'histogram';
   options?: {
-    column: string;
+    column: string | string[];
     groupby: string[];
     bins: number;
     cumulative?: boolean;
