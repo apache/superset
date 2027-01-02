@@ -67,6 +67,7 @@ def _list(
         resource_uuid=options.resource_uuid,
         page=options.page,
         page_size=options.page_size,
+        server_only=options.server_only,
     )
     return PersistentListResult(
         entries=[
@@ -93,15 +94,19 @@ class SharedPersistentStateAccessor:
     Extension ID is resolved lazily on each operation from the current context.
     """
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str, *, server_only: bool = False) -> Any:
         """
         Get a value from shared persistent state.
 
         :param key: The key to retrieve.
+        :param server_only: If True, read the server-only entry for `key`
+            (see `PersistentSetOptions.server_only`) instead of the regular one.
         :returns: The stored value, or None if not found.
         """
         extension_id = _get_extension_id()
-        return ExtensionStorageDAO.get_decoded_value(extension_id, key, user_fk=None)
+        return ExtensionStorageDAO.get_decoded_value(
+            extension_id, key, user_fk=None, server_only=server_only
+        )
 
     @transaction()
     def set(
@@ -127,6 +132,7 @@ class SharedPersistentStateAccessor:
         extension_id = _get_extension_id()
         encrypt = options.encrypt if options is not None else False
         codec = options.codec if options is not None else DEFAULT_CODEC
+        server_only = options.server_only if options is not None else False
         frontend_access = (
             options.frontend_access if options is not None else DEFAULT_FRONTEND_ACCESS
         )
@@ -137,6 +143,7 @@ class SharedPersistentStateAccessor:
             codec=codec,
             user_fk=None,
             encrypt=encrypt,
+            server_only=server_only,
             frontend_access=frontend_access,
         )
 
@@ -155,14 +162,18 @@ class SharedPersistentStateAccessor:
         return _list(extension_id, user_fk=None, options=options)
 
     @transaction()
-    def remove(self, key: str) -> None:
+    def remove(self, key: str, *, server_only: bool = False) -> None:
         """
         Remove a value from shared persistent state.
 
         :param key: The key to remove.
+        :param server_only: If True, remove the server-only entry for `key`
+            instead of the regular one.
         """
         extension_id = _get_extension_id()
-        ExtensionStorageDAO.delete_by_key(extension_id, key, user_fk=None)
+        ExtensionStorageDAO.delete_by_key(
+            extension_id, key, user_fk=None, server_only=server_only
+        )
 
 
 class PersistentState(CorePersistentState):
@@ -177,16 +188,20 @@ class PersistentState(CorePersistentState):
     """
 
     @staticmethod
-    def get(key: str) -> Any:
+    def get(key: str, *, server_only: bool = False) -> Any:
         """
         Get a value from user-scoped persistent state.
 
         :param key: The key to retrieve.
+        :param server_only: If True, read the server-only entry for `key`
+            (see `PersistentSetOptions.server_only`) instead of the regular one.
         :returns: The stored value, or None if not found.
         """
         extension_id = _get_extension_id()
         user_id = get_current_user_id("persistent_state")
-        return ExtensionStorageDAO.get_decoded_value(extension_id, key, user_fk=user_id)
+        return ExtensionStorageDAO.get_decoded_value(
+            extension_id, key, user_fk=user_id, server_only=server_only
+        )
 
     @staticmethod
     @transaction()
@@ -209,6 +224,7 @@ class PersistentState(CorePersistentState):
         user_id = get_current_user_id("persistent_state")
         encrypt = options.encrypt if options is not None else False
         codec = options.codec if options is not None else DEFAULT_CODEC
+        server_only = options.server_only if options is not None else False
         frontend_access = (
             options.frontend_access if options is not None else DEFAULT_FRONTEND_ACCESS
         )
@@ -219,6 +235,7 @@ class PersistentState(CorePersistentState):
             codec=codec,
             user_fk=user_id,
             encrypt=encrypt,
+            server_only=server_only,
             frontend_access=frontend_access,
         )
 
@@ -240,15 +257,19 @@ class PersistentState(CorePersistentState):
 
     @staticmethod
     @transaction()
-    def remove(key: str) -> None:
+    def remove(key: str, *, server_only: bool = False) -> None:
         """
         Remove a value from user-scoped persistent state.
 
         :param key: The key to remove.
+        :param server_only: If True, remove the server-only entry for `key`
+            instead of the regular one.
         """
         extension_id = _get_extension_id()
         user_id = get_current_user_id("persistent_state")
-        ExtensionStorageDAO.delete_by_key(extension_id, key, user_fk=user_id)
+        ExtensionStorageDAO.delete_by_key(
+            extension_id, key, user_fk=user_id, server_only=server_only
+        )
 
     #: Shared (global) persistent state accessor.
     #: Data stored via this accessor is visible to all users of the extension.

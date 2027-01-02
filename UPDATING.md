@@ -1452,6 +1452,21 @@ assists people when migrating to a new version.
   backend `get_context().storage.*.shared` access are unchanged. See
   [Shared Storage from the Frontend](docs/developer_docs/extensions/storage.md#shared-storage-from-the-frontend).
 
+- Extension persistent storage gains server-only entries: backend code can
+  pass `server_only=True` to keep an entry, such as a second-factor secret,
+  out of reach of the storage REST API, including for its own user. A
+  migration adds `extension_storage.server_only`, false for every existing
+  row, and rebuilds the `uq_extension_storage_scoped_key` unique constraint
+  to include it. Downgrading past this migration deletes every server-only
+  entry, so the older REST API cannot serve them; back them up first if you
+  need to keep them. Before rolling the app back to an older version, run that
+  downgrade or delete the server-only entries. If they stay in the table, the
+  older REST API lets users list, read and overwrite them, and after rolling
+  forward again `get(key, server_only=True)` returns what the user wrote.
+  Write server-only entries only after every worker runs this version: an
+  older host ignores `server_only` on `set()` and writes a regular entry. See
+  [Server-Only Values](docs/developer_docs/extensions/storage.md#server-only-values).
+
 - `list` and `pages` are now reserved extension publisher names. An
   extension already published under either will fail manifest validation
   and the `superset-extensions` CLI will refuse to build it; the host owns

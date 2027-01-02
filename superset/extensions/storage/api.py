@@ -27,6 +27,10 @@ comes from the URL rather than from the extension itself, so every route goes
 through `storage_route`, and on the shared scope the DAOs serve only what
 each entry's own `frontend_access` allows (set by the extension's backend,
 default `none`). See `superset.extensions.storage.access`.
+
+Persistent entries that backend code wrote with `server_only=True` live in
+their own scope, which this API never reads, writes or deletes. A key here
+and a server-only key of the same name are two separate entries.
 """
 
 from __future__ import annotations

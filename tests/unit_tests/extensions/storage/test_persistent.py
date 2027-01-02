@@ -77,7 +77,7 @@ def test_persistent_state_get_returns_value(mock_dao: MagicMock, app: Flask) -> 
         result = PersistentState.get("prefs")
 
     mock_dao.get_decoded_value.assert_called_once_with(
-        "test-org.test-ext", "prefs", user_fk=42
+        "test-org.test-ext", "prefs", user_fk=42, server_only=False
     )
     assert result == {"theme": "dark"}
 
@@ -117,6 +117,7 @@ def test_persistent_state_set_encodes_value(
         codec="json",
         user_fk=42,
         encrypt=False,
+        server_only=False,
         frontend_access="none",
     )
 
@@ -141,6 +142,7 @@ def test_persistent_state_set_with_encrypt_option(
         codec="json",
         user_fk=42,
         encrypt=True,
+        server_only=False,
         frontend_access="none",
     )
 
@@ -166,6 +168,7 @@ def test_shared_accessor_set_with_encrypt_option(
         codec="json",
         user_fk=None,
         encrypt=True,
+        server_only=False,
         frontend_access="none",
     )
 
@@ -183,7 +186,7 @@ def test_persistent_state_remove_deletes_entry(
         PersistentState.remove("prefs")
 
     mock_dao.delete_by_key.assert_called_once_with(
-        "test-org.test-ext", "prefs", user_fk=42
+        "test-org.test-ext", "prefs", user_fk=42, server_only=False
     )
 
 
@@ -200,7 +203,7 @@ def test_shared_accessor_uses_null_user_fk(mock_dao: MagicMock, app: Flask) -> N
         result = accessor.get("config")
 
     mock_dao.get_decoded_value.assert_called_once_with(
-        "test-org.test-ext", "config", user_fk=None
+        "test-org.test-ext", "config", user_fk=None, server_only=False
     )
     assert result == "shared_value"
 
@@ -235,6 +238,7 @@ def test_persistent_state_list_decodes_entries_and_forwards_options(
         resource_uuid=None,
         page=0,
         page_size=10,
+        server_only=False,
     )
     assert result.count == 1
     assert len(result.entries) == 1
@@ -269,6 +273,7 @@ def test_persistent_state_list_forwards_custom_options(
         resource_uuid="uuid-1",
         page=2,
         page_size=25,
+        server_only=False,
     )
 
 
@@ -318,6 +323,7 @@ def test_shared_accessor_list_uses_null_user_fk(
         resource_uuid=None,
         page=0,
         page_size=10,
+        server_only=False,
     )
 
 
@@ -343,5 +349,5 @@ def test_shared_accessor_writes_backend_only_entries_by_default(
     assert mock_dao.set.call_args.kwargs["user_fk"] is None
     assert mock_dao.set.call_args.kwargs["frontend_access"] == "none"
     mock_dao.get_decoded_value.assert_called_once_with(
-        "test-org.test-ext", "config", user_fk=None
+        "test-org.test-ext", "config", user_fk=None, server_only=False
     )
