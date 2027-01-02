@@ -8068,7 +8068,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         SupersetError(
                             error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
                             message=_(
-                                "SQL Lab cannot resolve a Snowflake table source. "
+                                "Superset cannot resolve a Snowflake table source. "
                                 "Use a table name such as marts.orders."
                             ),
                             level=ErrorLevel.ERROR,

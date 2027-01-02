@@ -514,7 +514,10 @@ def test_sql_table_sources_in_rendered_script(
         sql="SELECT 1",
         executed_sql=script if stored else None,
     )
-    with pytest.raises(SupersetSecurityException, match="Use a table name"):
+    with pytest.raises(
+        SupersetSecurityException,
+        match=r"Superset cannot resolve a Snowflake table source\. Use a table name",
+    ):
         security_manager.raise_for_access(
             query=query,
             rendered_sql=None if stored else script,

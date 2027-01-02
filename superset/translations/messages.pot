@@ -14220,9 +14220,6 @@ msgstr ""
 msgid "SQL Lab cannot authorise a statement that could not be fully parsed. Qualify tables explicitly and avoid dynamic SQL inside stored-procedure or vendor-specific calls."
 msgstr ""
 
-msgid "SQL Lab cannot resolve a Snowflake table source. Use a table name such as marts.orders."
-msgstr ""
-
 msgid "SQL Lab queries"
 msgstr ""
 
@@ -16327,6 +16324,9 @@ msgid "Superset Chart"
 msgstr ""
 
 msgid "Superset Embedded SDK documentation."
+msgstr ""
+
+msgid "Superset cannot resolve a Snowflake table source. Use a table name such as marts.orders."
 msgstr ""
 
 msgid "Superset chart"

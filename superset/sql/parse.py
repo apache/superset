@@ -5956,11 +5956,17 @@ def _find_table_sources(  # noqa: C901
         # of blowing up the whole statement.
         return copy_reads + list(statement.find_all(exp.Table))
 
-    return copy_reads + [
-        source
-        for scope in scopes
-        for source in _find_scope_table_reads(scope, dialect, cte_forward_references)
-    ] + _find_function_argument_tables(scopes, dialect, cte_forward_references)
+    return (
+        copy_reads
+        + [
+            source
+            for scope in scopes
+            for source in _find_scope_table_reads(
+                scope, dialect, cte_forward_references
+            )
+        ]
+        + _find_function_argument_tables(scopes, dialect, cte_forward_references)
+    )
 
 
 def _is_plain_dynamic_identifier(node: Any) -> bool:
