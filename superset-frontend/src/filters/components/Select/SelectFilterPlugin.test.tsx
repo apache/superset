@@ -3760,3 +3760,88 @@ test('restoring a first-option filter also restores its exclude mode', async () 
     ),
   );
 });
+
+test.each([
+  ['has no options', [], {}, true],
+  ['has only NULL and blank options', [null, '  '], {}, true],
+  ['has a real option', [null, 'boy'], {}, false],
+  ['is required', [null], { formData: { enableEmptyFilter: true } }, false],
+  ['has a selection', [null], { filterState: { value: [null] } }, false],
+  ['is refreshing', [], { isRefreshing: true }, false],
+  [
+    'has a restored database search',
+    [],
+    {
+      formData: { searchAllOptions: true },
+      appliedOwnState: { search: 'york' },
+    },
+    false,
+  ],
+  [
+    'uses text matching',
+    [],
+    { formData: { operatorType: SelectFilterOperatorType.Contains } },
+    false,
+  ],
+  [
+    'has a blank first row in a capped list with more to search',
+    [''],
+    { formData: { searchAllOptions: true, rowLimit: 1 } },
+    false,
+  ],
+])('marks a filter that %s', (_, values, overrides: any, marked) => {
+  const props = {
+    ...selectMultipleProps,
+    filterState: { value: undefined },
+    ...overrides,
+    formData: {
+      ...selectMultipleProps.formData,
+      enableEmptyFilter: false,
+      defaultValue: undefined,
+      ...overrides.formData,
+    },
+    queriesData: [
+      {
+        ...selectMultipleProps.queriesData[0],
+        data: values.map(gender => ({ gender })),
+      },
+    ],
+  };
+  const { container } = render(
+    <SelectFilterPlugin
+      {...(transformProps(props as any) as any)}
+      setDataMask={jest.fn()}
+      appliedOwnState={overrides.appliedOwnState}
+      isRefreshing={!!overrides.isRefreshing}
+      showOverflow={false}
+    />,
+    { useRedux: true },
+  );
+  expect(!!container.querySelector('[data-filter-empty="true"]')).toBe(marked);
+});
+
+test('keeps an empty filter marked while its options reload', () => {
+  const props = {
+    ...selectMultipleProps,
+    filterState: { value: undefined },
+    formData: {
+      ...selectMultipleProps.formData,
+      enableEmptyFilter: false,
+      defaultValue: undefined,
+    },
+    queriesData: [{ ...selectMultipleProps.queriesData[0], data: [] }],
+  };
+  const plugin = (isRefreshing: boolean) => (
+    <SelectFilterPlugin
+      {...(transformProps(props as any) as any)}
+      setDataMask={jest.fn()}
+      isRefreshing={isRefreshing}
+      showOverflow={false}
+    />
+  );
+  const { container, rerender } = render(plugin(false), { useRedux: true });
+  rerender(plugin(true));
+  expect(
+    container.querySelector('[data-filter-empty="true"]'),
+  ).toBeInTheDocument();
+});
