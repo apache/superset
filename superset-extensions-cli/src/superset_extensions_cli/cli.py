@@ -622,9 +622,10 @@ def bundle(ctx: click.Context, output: Path | None) -> None:
         zip_path = output
 
     try:
+        output_path = zip_path.resolve()
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
             for file in dist_dir.rglob("*"):
-                if file.is_file():
+                if file.is_file() and file != output_path:
                     arcname = file.relative_to(dist_dir)
                     zipf.write(file, arcname)
     except Exception as ex:  # noqa: BLE001

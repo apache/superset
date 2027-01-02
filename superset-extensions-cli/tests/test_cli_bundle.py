@@ -249,3 +249,17 @@ def test_bundle_command_output_options(
     assert result.exit_code == 0
     assert f"✅ Bundle created: {filename}" in result.output
     assert_file_exists(isolated_filesystem / filename)
+
+
+@pytest.mark.cli
+def test_bundle_does_not_archive_itself(
+    cli_runner, isolated_filesystem, extension_setup_for_bundling
+):
+    extension_setup_for_bundling(isolated_filesystem)
+    with patch("superset_extensions_cli.cli.build"):
+        result = cli_runner.invoke(app, ["bundle", "-o", "dist/demo.supx"])
+
+    assert result.exit_code == 0
+    with zipfile.ZipFile(isolated_filesystem / "dist" / "demo.supx") as archive:
+        assert "demo.supx" not in archive.namelist()
+        assert "manifest.json" in archive.namelist()
