@@ -176,10 +176,12 @@ VERSION_SHA = _try_json_readsha(VERSION_INFO_FILE, VERSION_SHA_LENGTH)
 BUILD_NUMBER = None
 
 # Whether to expose precise build details (the git SHA and build number) to
-# all users via the "About" section and the bootstrap payload. When False
-# (default), these are only included for admins, so non-admin/anonymous viewers
-# cannot read the exact commit/build of the deployment. The release version
-# string is always included. Enable with SUPERSET_EXPOSE_BUILD_DETAILS.
+# all users via the "About" section, the bootstrap payload and the /version
+# endpoint. When False (default), these are only included for admins, so
+# non-admin/anonymous viewers cannot read the exact commit/build of the
+# deployment. The release version string is included for signed-in users on
+# the same three surfaces; when this is True, it is also included for anonymous
+# users. Enable with SUPERSET_EXPOSE_BUILD_DETAILS.
 EXPOSE_BUILD_DETAILS_TO_USERS = utils.cast_to_boolean(
     os.environ.get("SUPERSET_EXPOSE_BUILD_DETAILS", False)
 )

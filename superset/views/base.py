@@ -338,12 +338,16 @@ def menu_data(user: User) -> dict[str, Any]:
     # Get centralized version metadata. Precise build details (git SHA and
     # build number) let a viewer map the deployment to a specific commit/build,
     # so expose them only to admins unless the deployment opts in via
-    # EXPOSE_BUILD_DETAILS_TO_USERS. The release version string is always shown.
+    # EXPOSE_BUILD_DETAILS_TO_USERS. The release version string goes to
+    # signed-in users only, unless the deployment opts in the same way. The
+    # /version endpoint (superset/views/health.py) applies the same rules.
     expose_build_details = (
         app.config["EXPOSE_BUILD_DETAILS_TO_USERS"] or security_manager.is_admin()
     )
     version_metadata = visible_version_metadata(
-        get_version_metadata(), expose_build_details
+        get_version_metadata(),
+        expose_build_details,
+        expose_version_string=not user.is_anonymous,
     )
 
     return {
@@ -633,12 +637,16 @@ def _notification_methods() -> list[ReportRecipientType]:
 
 @cache_manager.cache.memoize(timeout=60)
 def cached_common_bootstrap_data(  # pylint: disable=unused-argument
-    user_id: int | None, locale: str | None
+    user_id: int | None, locale: str | None, signed_in: bool
 ) -> dict[str, Any]:
     """Common data always sent to the client
 
     The function is memoized as the return value only changes when user permissions
     or configuration values change.
+
+    ``signed_in`` is not read here; it is an argument so that it is part of the
+    cache key. Embedded guests and signed-out visitors both have no user id, and
+    ``menu_data`` builds a different payload for each.
     """
 
     # should not expose API TOKEN to frontend
@@ -747,11 +755,18 @@ def common_bootstrap_payload(gate_realtime: bool = True) -> dict[str, Any]:
     locale = get_locale()
     # Convert locale to string for proper cache key hashing
     locale_str = str(locale) if locale else None
-    payload = dict(cached_common_bootstrap_data(utils.get_user_id(), locale_str))
+    # A request with no user at all counts as signed out, as it does for /version
+    # (superset/views/health.py).
+    user = getattr(g, "user", None)
+    signed_in = user is not None and not user.is_anonymous
+    payload = dict(
+        cached_common_bootstrap_data(utils.get_user_id(), locale_str, signed_in)
+    )
     # Resolved outside the memoized payload: the themes come from config values
     # that a deployment may compute per request (``get_config_value`` calls a
-    # callable), and the cache key is only the user and the locale, so a cached
-    # slice can be the one built for a different request.
+    # callable), and the cache key is only the user, the locale and whether the
+    # request is signed in, so a cached slice can be the one built for a
+    # different request.
     payload.update(get_theme_bootstrap_data())
     frontend_config = payload.get("conf")
     if (

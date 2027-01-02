@@ -670,6 +670,16 @@ assists people when migrating to a new version.
   save. Any other refresh failure, such as a connection failure, keeps its
   previous status and message, and its response also carries `"saved": true`
   and that `ETag`.
+- The release version string is now included for signed-in users only, in
+  both the bootstrap payload (`menu_data.navbar_right.version_string`) and the
+  `/version` endpoint. For anonymous users, such as on the login page or an
+  embedded page, the bootstrap value is an empty string, and a request to
+  `/version` made without signing in gets `"version_string": ""`. Monitoring
+  that reads the version from `/version` needs to sign in. To include the
+  version string for anonymous users again, set
+  `EXPOSE_BUILD_DETAILS_TO_USERS = True` in `superset_config.py` (or the
+  `SUPERSET_EXPOSE_BUILD_DETAILS` environment variable), which also sends the
+  git SHA and build number to every user on both surfaces.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
@@ -4164,7 +4174,7 @@ When the MCP service has JWT auth enabled (`MCP_AUTH_ENABLED = True`), an audien
 
 ### Build details (git SHA / build number) are admin-only by default
 
-The git SHA and build number surfaced in the "About" section, the bootstrap payload, and the public `/version` endpoint are now only included for admin users by default; the release version string is still shown to everyone. To expose the build details to all users (the previous behavior), set the `SUPERSET_EXPOSE_BUILD_DETAILS` environment variable (or `EXPOSE_BUILD_DETAILS_TO_USERS = True` in `superset_config.py`).
+The git SHA and build number surfaced in the "About" section, the bootstrap payload, and the public `/version` endpoint are now only included for admin users by default. The release version string is still shown to signed-in users, but the bootstrap payload and the `/version` endpoint leave it out for anonymous users. To expose the build details and the version string to all users (the previous behavior), set the `SUPERSET_EXPOSE_BUILD_DETAILS` environment variable (or `EXPOSE_BUILD_DETAILS_TO_USERS = True` in `superset_config.py`).
 
 ### Helm chart adopts Kubernetes recommended labels (breaking upgrade)
 

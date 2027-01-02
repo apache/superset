@@ -18,6 +18,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from cachelib import SimpleCache
 from flask import current_app, g
 from flask_appbuilder.const import (
     AUTH_DB,
@@ -26,8 +27,11 @@ from flask_appbuilder.const import (
     AUTH_REMOTE_USER,
     AUTH_SAML,
 )
+from flask_login import AnonymousUserMixin
 
 from superset import config
+from superset.extensions import cache_manager
+from superset.security.guest_token import GuestToken, GuestUser
 from superset.views.base import cached_common_bootstrap_data, common_bootstrap_payload
 
 
@@ -38,7 +42,9 @@ def mock_user() -> None:
 
 def _get_bootstrap(user_id: int = 1) -> dict[str, Any]:
     with patch("superset.views.base.menu_data", return_value={}):
-        return cached_common_bootstrap_data(user_id=user_id, locale=None)
+        return cached_common_bootstrap_data(
+            user_id=user_id, locale=None, signed_in=True
+        )
 
 
 @pytest.mark.parametrize("configured", [False, True])
@@ -55,7 +61,9 @@ def test_bootstrap_exposes_excel_export_storage_capability(
             return_value=configured,
         ) as background_available,
     ):
-        payload = cached_common_bootstrap_data.uncached(user_id=1, locale=None)
+        payload = cached_common_bootstrap_data.uncached(
+            user_id=1, locale=None, signed_in=True
+        )
 
     background_available.assert_called_once_with()
     assert payload["conf"]["EXCEL_EXPORT_STORAGE_CONFIGURED"] is configured
@@ -342,7 +350,7 @@ def test_semantic_setup_documentation_config_in_bootstrap(
         patch("superset.views.base.menu_data", return_value={}),
     ):
         payload: dict[str, Any] = cached_common_bootstrap_data.uncached(
-            user_id=1, locale=None
+            user_id=1, locale=None, signed_in=True
         )
     assert payload["conf"]["SEMANTIC_LAYER_DOCUMENTATION_URL"] == url
 
@@ -374,7 +382,7 @@ def test_semantic_setup_documentation_drops_unsafe_url(
         caplog.at_level("WARNING", logger="superset.views.base"),
     ):
         payload: dict[str, Any] = cached_common_bootstrap_data.uncached(
-            user_id=1, locale=None
+            user_id=1, locale=None, signed_in=True
         )
     assert payload["conf"]["SEMANTIC_LAYER_DOCUMENTATION_URL"] is None
     assert [
@@ -427,6 +435,76 @@ def test_cached_payload_carries_no_theme(app_context: None) -> None:
     """The structural half of the rule above: whatever the memoized payload
     holds is reused for 60 seconds, so the theme must not be in it."""
     with patch("superset.views.base.menu_data", return_value={}):
-        payload = cached_common_bootstrap_data.uncached(user_id=1, locale=None)
+        payload = cached_common_bootstrap_data.uncached(
+            user_id=1, locale=None, signed_in=True
+        )
 
     assert "theme" not in payload
+
+
+_VERSION_METADATA: dict[str, Any] = {
+    "version_string": "4.0.0",
+    "version_sha": "abcdef12",
+    "build_number": "build-42",
+    "full_sha": "abcdef1234567890",
+}
+
+
+def _guest_user() -> GuestUser:
+    token: GuestToken = {
+        "user": {},
+        "resources": [],
+        "rls_rules": [],
+        "iat": 0.0,
+        "exp": 0.0,
+    }
+    return GuestUser(token=token, roles=[])
+
+
+def _version_string_for(user: Any) -> str:
+    """Load the common payload through the memoize cache as ``user``."""
+    g.user = user
+    payload: dict[str, Any] = common_bootstrap_payload()
+    return payload["menu_data"]["navbar_right"]["version_string"]
+
+
+@pytest.mark.parametrize("guest_first", [True, False])
+def test_common_bootstrap_payload_caches_guest_and_signed_out_apart(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    guest_first: bool,
+) -> None:
+    """Neither has a user id, but only the guest is signed in, so each must get
+    its own cached payload: the version string for the guest and a blank one
+    for the signed-out visitor, whichever loads first."""
+    # The unit-test app has a cache that stores nothing; give memoize one that
+    # keeps entries, so the second load can find the first one's.
+    monkeypatch.setitem(
+        current_app.extensions["cache"], cache_manager.cache, SimpleCache()
+    )
+    monkeypatch.setitem(current_app.config, "EXPOSE_BUILD_DETAILS_TO_USERS", False)
+
+    with (
+        patch(
+            "superset.views.base.get_version_metadata",
+            return_value=dict(_VERSION_METADATA),
+        ),
+        patch("superset.views.base.security_manager.is_admin", return_value=False),
+        # The menu itself is not under test, and building it needs a logged-in
+        # request.
+        patch("superset.views.base.appbuilder.menu.get_data", return_value={}),
+        patch(
+            "superset.views.base.can_access_realtime_notifications",
+            return_value=False,
+        ),
+        current_app.test_request_context(),
+    ):
+        if guest_first:
+            guest = _version_string_for(_guest_user())
+            signed_out = _version_string_for(AnonymousUserMixin())
+        else:
+            signed_out = _version_string_for(AnonymousUserMixin())
+            guest = _version_string_for(_guest_user())
+
+    assert guest == "4.0.0"
+    assert signed_out == ""

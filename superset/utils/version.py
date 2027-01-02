@@ -58,19 +58,25 @@ def get_version_metadata() -> dict[str, Any]:
 
 
 def visible_version_metadata(
-    metadata: dict[str, Any], expose_build_details: bool
+    metadata: dict[str, Any],
+    expose_build_details: bool,
+    expose_version_string: bool = True,
 ) -> dict[str, Any]:
     """Return version metadata for user-facing surfaces.
 
-    The release ``version_string`` is always included. Precise build details
-    (the git SHAs and build number), which let a viewer map the deployment to a
-    specific commit/build, are blanked out unless ``expose_build_details`` is
-    True (e.g. the viewer is an admin or the deployment opted in).
+    Precise build details (the git SHAs and build number), which let a viewer
+    map the deployment to a specific commit/build, are blanked out unless
+    ``expose_build_details`` is True (e.g. the viewer is an admin or the
+    deployment opted in). The release ``version_string`` is included unless
+    ``expose_version_string`` is False (e.g. the viewer is not signed in);
+    ``expose_build_details`` implies it.
     """
     if expose_build_details:
         return metadata
     redacted = {**metadata, "version_sha": "", "build_number": None}
     redacted.pop("full_sha", None)
+    if not expose_version_string:
+        redacted["version_string"] = ""
     return redacted
 
 

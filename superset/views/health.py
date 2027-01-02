@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from flask import Blueprint, current_app as app, jsonify
+from flask import Blueprint, current_app as app, g, jsonify
 
 from superset import talisman
 from superset.stats_logger import BaseStatsLogger
@@ -38,9 +38,11 @@ def health() -> FlaskResponse:
 def version() -> FlaskResponse:
     """
     Return version information. Precise build details (the git SHA and build
-    number) are only exposed to admins unless the deployment opts in via
-    EXPOSE_BUILD_DETAILS_TO_USERS; the release version string is always
-    included.
+    number) are only included for admins, and the release version string only
+    for signed-in users; a signed-out caller gets an empty ``version_string``.
+    A deployment that sets EXPOSE_BUILD_DETAILS_TO_USERS returns everything to
+    every caller. These are the rules ``menu_data`` applies to the bootstrap
+    payload.
     """
     from superset import security_manager
     from superset.utils.version import (
@@ -51,6 +53,12 @@ def version() -> FlaskResponse:
     expose_build_details = (
         app.config["EXPOSE_BUILD_DETAILS_TO_USERS"] or security_manager.is_admin()
     )
+    # A request with no user at all counts as signed out.
+    user = getattr(g, "user", None)
     return jsonify(
-        visible_version_metadata(get_version_metadata(), expose_build_details)
+        visible_version_metadata(
+            get_version_metadata(),
+            expose_build_details,
+            expose_version_string=user is not None and not user.is_anonymous,
+        )
     )

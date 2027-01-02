@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from superset.app import SupersetApp
 
 
+@patch("superset.views.base.g", MagicMock(user=MagicMock(is_anonymous=False)))
 @patch("superset.views.base.utils.get_user_id", return_value=1)
 @patch(
     "superset.views.base.cached_common_bootstrap_data", return_value={"test": "data"}
@@ -51,13 +52,14 @@ def test_common_bootstrap_payload_converts_locale_to_string(
     result = common_bootstrap_payload()
 
     # Verify cached_common_bootstrap_data was called with string locale
-    mock_cached.assert_called_once_with(1, "de_DE")
+    mock_cached.assert_called_once_with(1, "de_DE", True)
     # The wrapper copies the cached dict and injects `language_pack` after
     # the memoized call so the per-locale pack isn't duplicated per user.
     assert result["test"] == "data"
     assert "language_pack" in result
 
 
+@patch("superset.views.base.g", MagicMock(user=MagicMock(is_anonymous=False)))
 @patch("superset.views.base.utils.get_user_id", return_value=1)
 @patch(
     "superset.views.base.cached_common_bootstrap_data", return_value={"test": "data"}
@@ -73,7 +75,7 @@ def test_common_bootstrap_payload_handles_none_locale(
 
     common_bootstrap_payload()
 
-    mock_cached.assert_called_once_with(1, None)
+    mock_cached.assert_called_once_with(1, None, True)
 
 
 def test_common_bootstrap_payload_masks_websocket_without_realtime_permission(
@@ -144,7 +146,9 @@ _FULL_METADATA = {
 }
 
 
-def _menu_data_navbar(*, is_admin: bool, config_opt_in: bool) -> dict[str, Any]:
+def _menu_data_navbar(
+    *, is_admin: bool, config_opt_in: bool, is_anonymous: bool = False
+) -> dict[str, Any]:
     """Call menu_data with appbuilder isolated, returning navbar_right."""
     from superset.views import base as base_module
 
@@ -164,7 +168,8 @@ def _menu_data_navbar(*, is_admin: bool, config_opt_in: bool) -> dict[str, Any]:
             base_module.app.config,
             {"EXPOSE_BUILD_DETAILS_TO_USERS": config_opt_in},
         ):
-            return base_module.menu_data(MagicMock())["navbar_right"]
+            user = MagicMock(is_anonymous=is_anonymous)
+            return base_module.menu_data(user)["navbar_right"]
 
 
 def test_menu_data_exposes_build_details_to_admin() -> None:
@@ -187,6 +192,26 @@ def test_menu_data_exposes_build_details_when_config_opts_in() -> None:
     navbar_right = _menu_data_navbar(is_admin=False, config_opt_in=True)
     assert navbar_right["version_sha"] == "abcdef12"
     assert navbar_right["build_number"] == "build-42"
+
+
+def test_menu_data_omits_version_string_for_anonymous_user() -> None:
+    """Anonymous users (e.g. on the login page) get no version string."""
+    navbar_right = _menu_data_navbar(
+        is_admin=False, config_opt_in=False, is_anonymous=True
+    )
+    assert navbar_right["user_is_anonymous"] is True
+    assert navbar_right["version_string"] == ""
+    assert navbar_right["version_sha"] == ""
+    assert navbar_right["build_number"] is None
+
+
+def test_menu_data_keeps_version_string_for_anonymous_user_on_opt_in() -> None:
+    """The config opt-in sends the version details to anonymous users too."""
+    navbar_right = _menu_data_navbar(
+        is_admin=False, config_opt_in=True, is_anonymous=True
+    )
+    assert navbar_right["version_string"] == "4.0.0"
+    assert navbar_right["version_sha"] == "abcdef12"
 
 
 def test_scarf_analytics_is_exposed_to_frontend_config() -> None:
@@ -494,3 +519,33 @@ def test_language_pack_endpoint_rejects_invalid_lang(app: "SupersetApp") -> None
     with app.test_client() as client:
         resp = client.get("/language_pack/zz/")
         assert resp.status_code in (400, 404)
+
+
+@pytest.mark.parametrize(
+    "user, expected",
+    [
+        (MagicMock(is_anonymous=False), True),
+        (MagicMock(is_anonymous=True), False),
+        (None, False),
+    ],
+    ids=["signed-in", "signed-out", "no-user"],
+)
+def test_common_bootstrap_payload_passes_signed_in_to_cache_key(
+    user: MagicMock | None, expected: bool
+) -> None:
+    """Whether the request is signed in is part of the memoize arguments; a
+    request with no user at all counts as signed out."""
+    from superset.views.base import common_bootstrap_payload
+
+    with (
+        patch("superset.views.base.g", MagicMock(user=user)),
+        patch("superset.views.base.utils.get_user_id", return_value=None),
+        patch("superset.views.base.get_locale", return_value=None),
+        patch(
+            "superset.views.base.cached_common_bootstrap_data",
+            return_value={"test": "data"},
+        ) as mock_cached,
+    ):
+        common_bootstrap_payload()
+
+    mock_cached.assert_called_once_with(None, None, expected)
