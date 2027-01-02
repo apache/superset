@@ -603,17 +603,14 @@ def test_post_dataset_unexpected_error_returns_sanitized_500(
 
 def test_detect_datetime_formats_unexpected_error_is_logged_not_returned(
     session: Session,
+    client: FlaskClient,
+    full_api_access: None,
     mocker: MockerFixture,
 ) -> None:
     """
     Unexpected errors in ``detect_datetime_formats`` must be logged server-side
     and return a generic 500 message instead of raw exception text (CWE-209).
     """
-    from flask import current_app
-
-    from superset.datasets.api import DatasetRestApi
-    from superset.extensions import appbuilder
-
     dataset = _create_dataset("test_detect_dttm_error")
     secret = "postgresql://admin:s3cr3t@10.0.0.5:5432/secret_prod"  # noqa: S105
 
@@ -628,26 +625,18 @@ def test_detect_datetime_formats_unexpected_error_is_logged_not_returned(
     )
     mock_logger = mocker.patch("superset.datasets.api.logger")
 
-    api = next(
-        view for view in appbuilder.baseviews if isinstance(view, DatasetRestApi)
-    )
-    # ``detect_datetime_formats`` is not in ``include_route_methods``, so call
-    # past ``@protect`` directly (still exercising ``@safe`` and the body).
-    with current_app.test_request_context(
-        f"/api/v1/dataset/{dataset.id}/detect_datetime_formats", method="POST"
-    ):
-        response = DatasetRestApi.detect_datetime_formats.__wrapped__(api, dataset.id)
+    response = client.post(f"/api/v1/dataset/{dataset.id}/detect_datetime_formats")
 
     assert response.status_code == 500
     assert response.json == {
         "message": "An error occurred while processing the request."
     }
     assert secret not in response.get_data(as_text=True)
-    mock_find_by_id.assert_called_once_with(dataset.id)
+    mock_find_by_id.assert_called_once_with(str(dataset.id))
     mock_detect.assert_called_once_with(dataset, force=False)
     mock_logger.exception.assert_called_once_with(
         "Error detecting datetime formats for dataset %s",
-        dataset.id,
+        str(dataset.id),
     )
 
 
@@ -2504,3 +2493,60 @@ def test_duplicate_dataset_maps_command_errors(
         )
 
     assert response.status_code == expected_status
+
+
+@pytest.mark.parametrize("query,force", [("", False), ("?force=true", True)])
+def test_detect_datetime_formats(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    query: str,
+    force: bool,
+) -> None:
+    """An editor of the dataset can detect its formats, optionally forced."""
+    dataset = _create_dataset("test_detect_formats")
+    mocker.patch("superset.datasets.api.security_manager.raise_for_editorship")
+    detect = mocker.patch(
+        "superset.datasets.datetime_format_detector.DatetimeFormatDetector.detect_all_formats",
+        return_value={"ds": "%d/%m/%Y"},
+    )
+
+    response = client.post(
+        f"/api/v1/dataset/{dataset.id}/detect_datetime_formats{query}"
+    )
+
+    assert response.status_code == 200
+    assert response.json["formats"] == {"ds": "%d/%m/%Y"}
+    detect.assert_called_once_with(dataset, force=force)
+
+
+def test_detect_datetime_formats_requires_editorship(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Holding ``can_write`` isn't enough to detect formats of any dataset."""
+    from superset.exceptions import SupersetSecurityException
+
+    dataset = _create_dataset("test_detect_formats_forbidden")
+    mocker.patch(
+        "superset.datasets.api.security_manager.raise_for_editorship",
+        side_effect=SupersetSecurityException(MagicMock()),
+    )
+    detect = mocker.patch(
+        "superset.datasets.datetime_format_detector.DatetimeFormatDetector.detect_all_formats"
+    )
+
+    response = client.post(f"/api/v1/dataset/{dataset.id}/detect_datetime_formats")
+
+    assert response.status_code == 403
+    detect.assert_not_called()
+
+
+def test_detect_datetime_formats_uses_write_permission() -> None:
+    """The route is authorized by ``can_write``, which stock roles carry."""
+    from superset.datasets.api import DatasetRestApi
+
+    assert DatasetRestApi.method_permission_name["detect_datetime_formats"] == "write"
