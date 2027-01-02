@@ -666,7 +666,10 @@ const Chart = (props: ChartProps) => {
         boundActionCreators.removeToast(pdfProgressId.current);
       }
       pdfProgressId.current = message
-        ? boundActionCreators.addInfoToast(message, { duration: 0 }).payload.id
+        ? boundActionCreators.addInfoToast(message, {
+            duration: 0,
+            loading: true,
+          }).payload.id
         : undefined;
     },
     [boundActionCreators.addInfoToast, boundActionCreators.removeToast],
