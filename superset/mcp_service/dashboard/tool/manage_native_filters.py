@@ -36,6 +36,10 @@ from superset.dashboards.filter_scope import _is_divider
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import event_logger
 from superset.mcp_service.dashboard.constants import generate_id
+from superset.mcp_service.dashboard.hidden_filters import (
+    hidden_native_filters_enabled,
+    is_filter_hidden,
+)
 from superset.mcp_service.dashboard.schemas import (
     DividerSpec,
     FilterRangeSpec,
@@ -668,6 +672,27 @@ def _merge_filter_update(  # noqa: C901
     return merged
 
 
+def _merge_hidden(
+    hidden: bool | None, config: dict[str, Any], *, is_divider: bool
+) -> None:
+    """Apply a requested ``hidden`` value to a filter config in place.
+
+    ``None`` leaves the stored value untouched and ``False`` removes the key.
+    A request is silently ignored while the feature flag is off, so the stored
+    value is never written or cleared then.
+    """
+    if hidden is None or not hidden_native_filters_enabled():
+        return
+    if is_divider:
+        if hidden:
+            raise _FilterValidationError("Dividers cannot be hidden.")
+        return
+    if hidden:
+        config["hidden"] = True
+    else:
+        config.pop("hidden", None)
+
+
 def _filter_summary(
     conf: dict[str, Any], existing_ids: set[str] | None = None
 ) -> NativeFilterSummary:
@@ -693,6 +718,7 @@ def _filter_summary(
         filter_type=filter_type,
         targets=targets,
         cascade_parent_ids=native_filter_cascade_parent_ids(conf, existing_ids),
+        hidden=is_filter_hidden(conf),
     )
 
 
@@ -881,9 +907,9 @@ def _build_native_filters_payload(  # noqa: C901
                 f"Cannot update filter '{update_spec.id}': not found on the "
                 f"dashboard. Existing filter IDs: {sorted(current_by_id)}."
             )
-        modified.append(
-            _merge_filter_update(update_spec, existing, dashboard_chart_ids)
-        )
+        merged = _merge_filter_update(update_spec, existing, dashboard_chart_ids)
+        _merge_hidden(update_spec.hidden, merged, is_divider=_is_divider(merged))
+        modified.append(merged)
         updated_filter_ids.append(update_spec.id)
         if update_spec.cascade_parent_ids is not None:
             cascade_requested_ids.add(update_spec.id)
@@ -891,6 +917,8 @@ def _build_native_filters_payload(  # noqa: C901
     added_filter_ids: list[str] = []
     for new_spec in request.add:
         config = _build_new_filter_config(new_spec, dashboard_chart_ids)
+        if not isinstance(new_spec, DividerSpec):
+            _merge_hidden(new_spec.hidden, config, is_divider=False)
         modified.append(config)
         added_filter_ids.append(config["id"])
         if config.get("cascadeParentIds"):
@@ -1024,6 +1052,9 @@ def manage_native_filters(
     (except time-grain filters, time-column filters and dividers). Only direct
     parents are set; unknown parents and cycles are rejected. Removing a filter
     also removes it from the parents of the filters that depended on it.
+
+    ``hidden`` hides a filter from viewers but it still applies; not a security
+    control. Needs HIDDEN_NATIVE_FILTERS, else ignored.
 
     A concurrent metadata edit rejects the write instead of applying a payload
     validated against a stale snapshot. Re-read the dashboard and retry.

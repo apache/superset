@@ -100,6 +100,8 @@ export interface ChartProps {
   filterState?: FilterState;
   /** Per-dashboard `async_mode` override, threaded to self-contained charts. */
   asyncModeOverride?: AsyncModeOverride;
+  /** A viewer cannot see some filters that narrow this chart. */
+  hasHiddenFilters?: boolean;
 }
 
 export type Actions = {
@@ -222,6 +224,7 @@ function Chart({
     suppressLoadingSpinner,
     filterState,
     asyncModeOverride,
+    hasHiddenFilters,
   } = restProps;
 
   const renderStartTimeRef = useRef<number>(Logger.getTimestamp());
@@ -437,6 +440,7 @@ function Chart({
             suppressLoadingSpinner={suppressLoadingSpinner}
             source={dashboardId ? ChartSource.Dashboard : ChartSource.Explore}
             asyncModeOverride={asyncModeOverride}
+            hasHiddenFilters={hasHiddenFilters}
           />
         ) : (
           <Loading size={dashboardId ? 's' : 'm'} muted={!!dashboardId} />
@@ -448,6 +452,7 @@ function Chart({
       addFilter,
       annotationData,
       asyncModeOverride,
+      hasHiddenFilters,
       chartAlert,
       chartId,
       chartIsStale,

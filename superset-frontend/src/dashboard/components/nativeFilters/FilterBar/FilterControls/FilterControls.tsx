@@ -80,6 +80,16 @@ import {
   getFilterDisplayName,
   isHiddenSemanticCustomization,
 } from '../../utils';
+import {
+  useHiddenFilterPresence,
+  useIsViewerView,
+  useVisibleFilters,
+} from '../../hiddenFilters';
+import {
+  isFilterHidden,
+  isHiddenNativeFiltersEnabled,
+} from '../../hiddenFilterUtils';
+import AnimatedCollapse from '../HiddenFilters/AnimatedCollapse';
 import FilterControl from './FilterControl';
 import FilterDivider from './FilterDivider';
 
@@ -213,8 +223,22 @@ const FilterControls: FC<FilterControlsProps> = ({
 
   const filterIds = new Set(filtersWithValues.map(item => item.id));
 
-  const [filtersInScope, filtersOutOfScope] =
+  const [allFiltersInScope, allFiltersOutOfScope] =
     useSelectFiltersInScope(filtersWithValues);
+  // Hidden filters stay mounted in their portals, so they keep resolving
+  // defaults and applying values; they are only left out of what is rendered.
+  // When an editor turns on the viewer preview they collapse first, then leave.
+  const isViewerView = useIsViewerView();
+  const { keepHiddenRendered, hasToggled } =
+    useHiddenFilterPresence(isViewerView);
+  const filtersInScope = useVisibleFilters(
+    allFiltersInScope,
+    keepHiddenRendered,
+  );
+  const filtersOutOfScope = useVisibleFilters(
+    allFiltersOutOfScope,
+    keepHiddenRendered,
+  );
 
   const filteredChartCustomizationValues = useMemo(
     () =>
@@ -282,19 +306,52 @@ const FilterControls: FC<FilterControlsProps> = ({
   );
 
   const renderer = useCallback(
-    ({ id }: Filter | Divider, index: number | undefined) => {
+    (
+      { id, type, hidden }: Filter | Divider | (Filter & { hidden?: boolean }),
+      index?: number,
+    ) => {
       const filterIndex = filtersWithValues.findIndex(f => f.id === id);
-      const key = index ?? id;
-      return (
+      const hiddenFiltersEnabled = isHiddenNativeFiltersEnabled();
+      const key = hiddenFiltersEnabled ? id : (index ?? id);
+      const outPortal = (
         // Empty text node is to ensure there's always an element preceding
         // the OutPortal, otherwise react-reverse-portal crashes
-        <Fragment key={key}>
+        <>
           {'' /* eslint-disable-line react/jsx-curly-brace-presence */}
           <OutPortal node={portalNodes[filterIndex]} inView />
-        </Fragment>
+        </>
+      );
+      if (!hiddenFiltersEnabled) {
+        return <Fragment key={key}>{outPortal}</Fragment>;
+      }
+      // An OutPortal swaps its placeholder for the portal's DOM node, so
+      // filters added to or removed from the list around it need a real
+      // element of their own to be placed against.
+      if (!isFilterHidden({ type, hidden })) {
+        return (
+          <div key={key} css={{ display: 'contents' }}>
+            {outPortal}
+          </div>
+        );
+      }
+      return (
+        <AnimatedCollapse
+          key={key}
+          show={!isViewerView}
+          animateOnMount={hasToggled}
+          horizontal={filterBarOrientation === FilterBarOrientation.Horizontal}
+        >
+          {outPortal}
+        </AnimatedCollapse>
       );
     },
-    [filtersWithValues, portalNodes],
+    [
+      filtersWithValues,
+      portalNodes,
+      isViewerView,
+      hasToggled,
+      filterBarOrientation,
+    ],
   );
 
   const customizationRenderer = useCallback(

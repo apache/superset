@@ -34,6 +34,7 @@ from superset.mcp_service.chart.chart_helpers import (
     attach_accessible_dashboards,
     build_applied_dashboard_filters,
     ChartNotOnDashboardError,
+    count_fixed_dashboard_filters,
     get_cached_form_data,
     user_can_use_dashboard_context,
 )
@@ -229,17 +230,20 @@ async def _attach_dashboard_filters(
             await ctx.warning("Chart not on dashboard: %s" % (str(exc),))
             return ChartError(error=str(exc), error_type="ChartNotOnDashboard")
 
+        fixed_count = count_fixed_dashboard_filters(dashboard_id, result.id)
+
         if dashboard_filters is None:
             await ctx.warning(
                 "Dashboard %s filter configuration or layout is malformed; "
                 "dashboard filters applied to this chart could not be resolved."
                 % (dashboard_id,)
             )
-        elif dashboard_filters:
+        elif dashboard_filters or fixed_count:
             if result.filters is None:
                 result.filters = ChartFiltersInfo(dashboard_filters=dashboard_filters)
             else:
                 result.filters.dashboard_filters = dashboard_filters
+            result.filters.fixed_filter_count = fixed_count
     return None
 
 

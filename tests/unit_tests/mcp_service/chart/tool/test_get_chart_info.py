@@ -23,6 +23,7 @@ privacy behavior.
 import importlib
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -35,6 +36,7 @@ from superset.mcp_service.chart.chart_helpers import (
     _resolve_filter_operator_and_value,
     build_applied_dashboard_filters,
     ChartNotOnDashboardError,
+    count_fixed_dashboard_filters,
 )
 from superset.mcp_service.chart.schemas import (
     AppliedDashboardFilter,
@@ -955,3 +957,135 @@ def test_build_unsaved_chart_info_parse_error_hides_exception_text() -> None:
     assert "hunter2" not in result.error
     assert "db.internal" not in result.error
     assert "Failed to parse cached form_data" in result.error
+
+
+def _scoped_filter(
+    filter_id: str, name: str, *, hidden: bool = False
+) -> dict[str, Any]:
+    return {
+        "id": filter_id,
+        "name": name,
+        "type": "NATIVE_FILTER",
+        "filterType": "filter_select",
+        "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+        "targets": [{"column": {"name": name.lower()}, "datasetId": 7}],
+        "defaultDataMask": {
+            "filterState": {"value": ["EMEA"]},
+            "extraFormData": {
+                "filters": [{"col": name.lower(), "op": "IN", "val": ["EMEA"]}]
+            },
+        },
+        **({"hidden": True} if hidden else {}),
+    }
+
+
+def _hidden_filter_dashboard() -> MagicMock:
+    from superset.utils import json as std_json
+
+    dashboard = MagicMock()
+    dashboard.json_metadata = std_json.dumps(
+        {
+            "native_filter_configuration": [
+                _scoped_filter("NATIVE_FILTER-v", "Country"),
+                _scoped_filter("NATIVE_FILTER-h", "Region", hidden=True),
+            ]
+        }
+    )
+    dashboard.position_json = "{}"
+    dashboard.slices = [MagicMock(id=1)]
+    return dashboard
+
+
+def _flag(enabled: bool):
+    return patch(
+        "superset.is_feature_enabled",
+        side_effect=lambda flag: enabled and flag == "HIDDEN_NATIVE_FILTERS",
+    )
+
+
+def _viewer(editor: bool):
+    return patch(
+        "superset.dashboards.hidden_filters.user_can_edit_dashboard",
+        return_value=editor,
+    )
+
+
+def test_viewer_gets_no_hidden_filter_details_only_a_count():
+    dashboard = _hidden_filter_dashboard()
+    with (
+        _flag(True),
+        _viewer(False),
+        patch("superset.db") as mock_db,
+        patch("superset.security_manager"),
+    ):
+        mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = dashboard  # noqa: E501
+        applied = build_applied_dashboard_filters(dashboard_id=10, chart_id=1)
+        count = count_fixed_dashboard_filters(dashboard_id=10, chart_id=1)
+
+    assert [f.id for f in applied] == ["NATIVE_FILTER-v"]
+    assert count == 1
+    dumped = _json(native_filter_list=[f.model_dump() for f in applied])
+    for leaked in ("NATIVE_FILTER-h", "Region", "region"):
+        assert leaked not in dumped
+
+
+def test_editor_keeps_hidden_filter_details():
+    dashboard = _hidden_filter_dashboard()
+    with (
+        _flag(True),
+        _viewer(True),
+        patch("superset.db") as mock_db,
+        patch("superset.security_manager"),
+    ):
+        mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = dashboard  # noqa: E501
+        applied = build_applied_dashboard_filters(dashboard_id=10, chart_id=1)
+        count = count_fixed_dashboard_filters(dashboard_id=10, chart_id=1)
+
+    assert [f.id for f in applied] == ["NATIVE_FILTER-v", "NATIVE_FILTER-h"]
+    assert count == 0
+
+
+def test_flag_off_lists_every_filter_and_counts_nothing_without_a_query():
+    dashboard = _hidden_filter_dashboard()
+    with (
+        _flag(False),
+        _viewer(False),
+        patch("superset.db") as mock_db,
+        patch("superset.security_manager"),
+    ):
+        mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value = dashboard  # noqa: E501
+        applied = build_applied_dashboard_filters(dashboard_id=10, chart_id=1)
+        mock_db.session.query.reset_mock()
+        count = count_fixed_dashboard_filters(dashboard_id=10, chart_id=1)
+
+    assert len(applied) == 2
+    assert count == 0
+    mock_db.session.query.assert_not_called()
+
+
+def test_chart_filters_payload_has_no_fixed_count_key_unless_positive():
+    assert "fixed_filter_count" not in ChartFiltersInfo().model_dump()
+    assert (
+        ChartFiltersInfo(fixed_filter_count=2).model_dump()["fixed_filter_count"] == 2
+    )
+
+
+@pytest.mark.asyncio
+async def test_attach_dashboard_filters_reports_only_a_count_for_fixed_filters():
+    result = ChartInfo(id=1, slice_name="c")
+    ctx = SimpleNamespace(warning=AsyncMock())
+    with (
+        patch.object(
+            get_chart_info_module, "build_applied_dashboard_filters", return_value=[]
+        ),
+        patch.object(
+            get_chart_info_module, "count_fixed_dashboard_filters", return_value=2
+        ),
+    ):
+        error = await get_chart_info_module._attach_dashboard_filters(
+            result, dashboard_id=10, ctx=ctx
+        )
+
+    assert error is None
+    assert result.filters is not None
+    assert result.filters.fixed_filter_count == 2

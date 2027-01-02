@@ -71,6 +71,8 @@ import {
 import { ConfigModalContent } from './ConfigModalContent';
 import ConfigModalSidebar from './ConfigModalSidebar';
 import useDashboardTimeRangeLimits from './useDashboardTimeRangeLimits';
+import { HiddenFilterIdsContext } from './HiddenFilterIdsContext';
+import { isHiddenNativeFiltersEnabled } from '../hiddenFilters';
 
 export { filterSupportsDependencies };
 
@@ -537,6 +539,19 @@ function FiltersConfigModal({
     return titles;
   }, [filterIds, chartCustomizationIds, modalSaveLogic, formValuesVersion]);
 
+  const hiddenFilterIds = useMemo(
+    () =>
+      new Set(
+        isHiddenNativeFiltersEnabled()
+          ? filterIds.filter(id => {
+              const formValue = form.getFieldValue(['filters', id, 'hidden']);
+              return formValue ?? filterConfigMap[id]?.hidden;
+            })
+          : [],
+      ),
+    [filterIds, filterConfigMap, form, formValuesVersion],
+  );
+
   const debouncedHandleErroredItems = useMemo(
     () =>
       debounce(() => {
@@ -550,6 +565,13 @@ function FiltersConfigModal({
   const handleValuesChange = useCallback(
     (changedValues: Partial<NativeFiltersForm>) => {
       debouncedHandleErroredItems();
+      if (
+        Object.values(changedValues?.filters ?? {}).some(
+          item => item && 'hidden' in item,
+        )
+      ) {
+        setFormValuesVersion(prev => prev + 1);
+      }
       // DividerConfigForm doesn't call handleModifyItem on change the way
       // FiltersConfigForm does, so detect divider field changes here and mark
       // the divider as modified so canSave becomes true and the save payload
@@ -649,66 +671,70 @@ function FiltersConfigModal({
             layout="vertical"
             preserve
           >
-            <StyledMainFlex>
-              <ConfigModalSidebar
-                filterIds={filterIds}
-                chartCustomizationIds={chartCustomizationIds}
-                currentItemId={currentItemId}
-                filterOrderedIds={filterState.orderedIds}
-                filterRemovedItems={filterState.removedItems}
-                filterErroredItems={filterState.erroredIds}
-                customizationOrderedIds={customizationState.orderedIds}
-                customizationRemovedItems={customizationState.removedItems}
-                customizationErroredItems={customizationState.erroredIds}
-                activeCollapseKeys={activeCollapseKeys}
-                getItemTitle={modalSaveLogic.getItemTitle}
-                itemTitles={itemTitles}
-                onAddFilter={filterOperations.addFilter}
-                onAddCustomization={
-                  customizationOperations.addChartCustomization
-                }
-                onChange={setActiveItem}
-                onRearrange={handleRearrangeItems}
-                onRemove={handleRemoveItem}
-                restoreItem={restoreItem}
-                onCollapseChange={setActiveCollapseKeys}
-                onCrossListDrop={handleCrossListMove}
-              />
+            <HiddenFilterIdsContext.Provider value={hiddenFilterIds}>
+              <StyledMainFlex>
+                <ConfigModalSidebar
+                  filterIds={filterIds}
+                  chartCustomizationIds={chartCustomizationIds}
+                  currentItemId={currentItemId}
+                  filterOrderedIds={filterState.orderedIds}
+                  filterRemovedItems={filterState.removedItems}
+                  filterErroredItems={filterState.erroredIds}
+                  customizationOrderedIds={customizationState.orderedIds}
+                  customizationRemovedItems={customizationState.removedItems}
+                  customizationErroredItems={customizationState.erroredIds}
+                  activeCollapseKeys={activeCollapseKeys}
+                  getItemTitle={modalSaveLogic.getItemTitle}
+                  itemTitles={itemTitles}
+                  onAddFilter={filterOperations.addFilter}
+                  onAddCustomization={
+                    customizationOperations.addChartCustomization
+                  }
+                  onChange={setActiveItem}
+                  onRearrange={handleRearrangeItems}
+                  onRemove={handleRemoveItem}
+                  restoreItem={restoreItem}
+                  onCollapseChange={setActiveCollapseKeys}
+                  onCrossListDrop={handleCrossListMove}
+                />
 
-              <ConfigModalContent
-                currentItemId={currentItemId}
-                filterIds={filterIds}
-                chartCustomizationIds={chartCustomizationIds}
-                filterState={{
-                  orderedIds: filterState.orderedIds,
-                  renderedIds: filterState.renderedIds,
-                  removedItems: filterState.removedItems,
-                }}
-                customizationState={{
-                  orderedIds: customizationState.orderedIds,
-                  renderedIds: customizationState.renderedIds,
-                  removedItems: customizationState.removedItems,
-                }}
-                filterConfigMap={filterConfigMap}
-                chartCustomizationConfigMap={chartCustomizationConfigMap}
-                isItemActive={isItemActive}
-                expanded={expanded}
-                form={form}
-                configFormRef={configFormRef}
-                restoreItem={restoreItem}
-                getAvailableFilters={getAvailableFilters}
-                activeFilterPanelKey={activeFilterPanelKey}
-                handleActiveFilterPanelChange={handleActiveFilterPanelChange}
-                handleSetErroredFilters={handleSetErroredFilters}
-                handleSetErroredCustomizations={handleSetErroredCustomizations}
-                validateDependencies={filterOperations.validateDependencies}
-                getDependencySuggestion={
-                  filterOperations.getDependencySuggestion
-                }
-                handleModifyItem={handleModifyItem}
-                timeRangeLimits={formTimeRangeLimits}
-              />
-            </StyledMainFlex>
+                <ConfigModalContent
+                  currentItemId={currentItemId}
+                  filterIds={filterIds}
+                  chartCustomizationIds={chartCustomizationIds}
+                  filterState={{
+                    orderedIds: filterState.orderedIds,
+                    renderedIds: filterState.renderedIds,
+                    removedItems: filterState.removedItems,
+                  }}
+                  customizationState={{
+                    orderedIds: customizationState.orderedIds,
+                    renderedIds: customizationState.renderedIds,
+                    removedItems: customizationState.removedItems,
+                  }}
+                  filterConfigMap={filterConfigMap}
+                  chartCustomizationConfigMap={chartCustomizationConfigMap}
+                  isItemActive={isItemActive}
+                  expanded={expanded}
+                  form={form}
+                  configFormRef={configFormRef}
+                  restoreItem={restoreItem}
+                  getAvailableFilters={getAvailableFilters}
+                  activeFilterPanelKey={activeFilterPanelKey}
+                  handleActiveFilterPanelChange={handleActiveFilterPanelChange}
+                  handleSetErroredFilters={handleSetErroredFilters}
+                  handleSetErroredCustomizations={
+                    handleSetErroredCustomizations
+                  }
+                  validateDependencies={filterOperations.validateDependencies}
+                  getDependencySuggestion={
+                    filterOperations.getDependencySuggestion
+                  }
+                  handleModifyItem={handleModifyItem}
+                  timeRangeLimits={formTimeRangeLimits}
+                />
+              </StyledMainFlex>
+            </HiddenFilterIdsContext.Provider>
           </BaseForm>
         </StyledModalBody>
       </ErrorBoundary>

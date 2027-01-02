@@ -436,6 +436,28 @@ def test_get_dashboard_filter_context_static_defaults(
     assert ctx.extra_form_data["filters"][0]["val"] == ["US", "UK"]
 
 
+@pytest.mark.parametrize("flag_enabled", [True, False])
+@patch("superset.charts.data.dashboard_filter_context._check_dashboard_access")
+@patch("superset.charts.data.dashboard_filter_context.db")
+def test_get_dashboard_filter_context_applies_hidden_filter_default(
+    mock_db: MagicMock,
+    mock_check_access: MagicMock,
+    flag_enabled: bool,
+) -> None:
+    """A filter hidden from viewers still applies its default to the chart."""
+    hidden_filter = _make_filter(
+        flt_id="f1", name="Region", default_value=["EMEA"], target_column="region"
+    )
+    hidden_filter["hidden"] = True
+    _build_dashboard_mock(mock_db, [hidden_filter], [10])
+
+    with patch("superset.is_feature_enabled", return_value=flag_enabled):
+        ctx = get_dashboard_filter_context(dashboard_id=1, chart_id=10)
+
+    assert [f.status for f in ctx.filters] == [DashboardFilterStatus.APPLIED]
+    assert ctx.extra_form_data["filters"][0]["val"] == ["EMEA"]
+
+
 @patch("superset.charts.data.dashboard_filter_context._check_dashboard_access")
 @patch("superset.charts.data.dashboard_filter_context.db")
 def test_get_dashboard_filter_context_mixed_filter_types(
@@ -1254,3 +1276,40 @@ def test_get_dashboard_filter_context_accepts_null_native_filters(
 
     assert context.filters == []
     assert context.extra_form_data == {}
+
+
+@pytest.mark.parametrize(("editor", "expected"), [(False, ["EMEA"]), (True, ["APAC"])])
+@patch("superset.charts.data.dashboard_filter_context._check_dashboard_access")
+@patch("superset.charts.data.dashboard_filter_context.db")
+def test_active_data_mask_cannot_override_hidden_filter_for_viewers(
+    mock_db: MagicMock,
+    mock_check_access: MagicMock,
+    editor: bool,
+    expected: list[str],
+) -> None:
+    """A viewer's hidden filter keeps its saved value whatever mask is sent."""
+    hidden_filter = _make_filter(
+        flt_id="f1", name="Region", default_value=["EMEA"], target_column="region"
+    )
+    hidden_filter["hidden"] = True
+    _build_dashboard_mock(mock_db, [hidden_filter], [10])
+    mask = {
+        "f1": {
+            "extraFormData": {
+                "filters": [{"col": "region", "op": "IN", "val": ["APAC"]}]
+            }
+        }
+    }
+
+    with (
+        patch("superset.is_feature_enabled", return_value=True),
+        patch(
+            "superset.dashboards.hidden_filters.user_can_edit_dashboard",
+            return_value=editor,
+        ),
+    ):
+        ctx = get_dashboard_filter_context(
+            dashboard_id=1, chart_id=10, active_data_mask=mask
+        )
+
+    assert ctx.extra_form_data["filters"][0]["val"] == expected

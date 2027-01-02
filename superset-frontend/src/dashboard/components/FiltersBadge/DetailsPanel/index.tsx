@@ -20,7 +20,14 @@ import { KeyboardEvent, RefObject, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
-import { NoAnimationDropdown } from '@superset-ui/core/components';
+import { NoAnimationDropdown, Tooltip } from '@superset-ui/core/components';
+import { Icons } from '@superset-ui/core/components/Icons';
+import { styled } from '@apache-superset/core/theme';
+import HiddenFiltersInfoButton from 'src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/HiddenFiltersInfoButton';
+import {
+  getHiddenFiltersNoteText,
+  getHiddenFiltersTooltip,
+} from 'src/dashboard/components/nativeFilters/hiddenFilterUtils';
 import { Indicator } from 'src/dashboard/components/nativeFilters/selectors';
 import FilterIndicator from 'src/dashboard/components/FiltersBadge/FilterIndicator';
 import { RootState } from 'src/dashboard/types';
@@ -29,6 +36,8 @@ export interface DetailsPanelProps {
   appliedCrossFilterIndicators: Indicator[];
   appliedIndicators: Indicator[];
   incompatibleIndicators?: Indicator[];
+  /** Hidden filters narrowing this chart; viewers only get the count. */
+  hiddenFiltersCount?: number;
   onHighlightFilterSource: (path: string[]) => void;
   children: JSX.Element;
   popoverVisible: boolean;
@@ -38,10 +47,40 @@ export interface DetailsPanelProps {
   setPopoverPinned?: (pinned: boolean) => void;
 }
 
+const MutedLine = styled.div`
+  ${({ theme }) => `
+    display: flex;
+    align-items: center;
+    gap: ${theme.sizeUnit}px;
+    color: ${theme.colorTextSecondary};
+    font-size: ${theme.fontSizeSM}px;
+    cursor: default;
+  `}
+`;
+
+const HiddenFiltersLine = ({ count }: { count: number }) => (
+  <Tooltip
+    title={getHiddenFiltersTooltip()}
+    placement="left"
+    trigger={['hover', 'focus']}
+  >
+    <MutedLine data-test="chart-hidden-filters-note">
+      <Icons.EyeInvisibleOutlined iconSize="s" aria-hidden />
+      <span>{getHiddenFiltersNoteText(count)}</span>
+      <HiddenFiltersInfoButton
+        tooltip={getHiddenFiltersTooltip()}
+        ownTooltip={false}
+        data-test="chart-hidden-filters-info"
+      />
+    </MutedLine>
+  </Tooltip>
+);
+
 const DetailsPanelPopover = ({
   appliedCrossFilterIndicators = [],
   appliedIndicators = [],
   incompatibleIndicators = [],
+  hiddenFiltersCount = 0,
   onHighlightFilterSource,
   children,
   popoverVisible,
@@ -106,7 +145,11 @@ const DetailsPanelPopover = ({
     menuItems.push({
       key: 'grp-applied',
       type: 'group',
-      label: t('Applied filters (%d)', appliedIndicators.length),
+      // Matches the badge, which also counts hidden filters.
+      label: t(
+        'Applied filters (%d)',
+        appliedIndicators.length + hiddenFiltersCount,
+      ),
       children: appliedIndicators.map(indicator =>
         toMenuItem('applied', indicator),
       ),
@@ -127,6 +170,16 @@ const DetailsPanelPopover = ({
       children: incompatibleIndicators.map(indicator =>
         toMenuItem('incompatible', indicator),
       ),
+    });
+  }
+
+  if (hiddenFiltersCount > 0) {
+    if (menuItems.length > 0) {
+      menuItems.push({ type: 'divider' });
+    }
+    menuItems.push({
+      key: 'hidden-filters-note',
+      label: <HiddenFiltersLine count={hiddenFiltersCount} />,
     });
   }
 

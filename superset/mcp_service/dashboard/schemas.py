@@ -144,6 +144,13 @@ from superset.mcp_service.dashboard.constants import (
     GRID_MAX_ROW_UNITS,
     GRID_MIN_ROW_UNITS,
 )
+from superset.mcp_service.dashboard.hidden_filters import (
+    fixed_filter_count,
+    HIDDEN_FIELD_DESCRIPTION,
+    hidden_native_filters_enabled,
+    is_filter_hidden,
+    viewer_hidden_filter_ids,
+)
 from superset.mcp_service.dashboard.layout_placement import grid_units
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
@@ -792,6 +799,18 @@ class NativeFilterSummary(BaseModel):
             "choices (its dependencies). Empty when the filter is independent."
         ),
     )
+    hidden: bool = Field(
+        default=False,
+        description="Only present when true: hidden from viewers; still applies",
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_hidden_when_visible(self, serializer: Any) -> dict[str, Any]:
+        """Keep summaries of visible filters identical to the pre-``hidden`` shape."""
+        data = serializer(self)
+        if not self.hidden:
+            data.pop("hidden", None)
+        return data
 
 
 class NativeFilterValueSummary(NativeFilterSummary):
@@ -800,9 +819,9 @@ class NativeFilterValueSummary(NativeFilterSummary):
     available_values: NativeFilterAvailableValues | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_unrequested_choices(self, serializer: Any) -> dict[str, Any]:
+    def _omit_hidden_when_visible(self, serializer: Any) -> dict[str, Any]:
         """Keep metadata-only native filter summaries backward compatible."""
-        data = serializer(self)
+        data = super()._omit_hidden_when_visible(serializer)
         if self.available_values is None:
             data.pop("available_values", None)
         return data
@@ -909,6 +928,13 @@ class DashboardInfo(BaseModel):
             "for tenants that do."
         ),
     )
+    fixed_filter_count: int = Field(
+        default=0,
+        description=(
+            "Only present when positive: how many filters fixed by the "
+            "dashboard's editors apply to it. Viewers cannot see or change them."
+        ),
+    )
     cross_filters_enabled: bool | None = Field(
         None,
         description="Whether cross-filtering between charts is enabled.",
@@ -999,6 +1025,8 @@ class DashboardInfo(BaseModel):
         """
         # Get full serialization
         data = filter_user_directory_fields(serializer(self))
+        if not self.fixed_filter_count:
+            data.pop("fixed_filter_count", None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
@@ -2275,6 +2303,7 @@ def _extract_native_filters(
         for f in native_filters
         if isinstance(f, dict) and isinstance(f.get("id"), str)
     }
+    hidden_enabled = hidden_native_filters_enabled()
     summaries: list[NativeFilterSummary] = []
     for f in native_filters:
         if not isinstance(f, dict):
@@ -2295,9 +2324,54 @@ def _extract_native_filters(
                 filter_type="divider" if is_divider else f.get("filterType"),
                 targets=targets,
                 cascade_parent_ids=native_filter_cascade_parent_ids(f, existing_ids),
+                hidden=is_filter_hidden(f, enabled=hidden_enabled),
             )
         )
     return summaries
+
+
+def partition_native_filters_for_viewer(
+    dashboard: Any,
+    json_metadata_str: str | None,
+    *,
+    include_data_model_metadata: bool = False,
+) -> tuple[list[NativeFilterSummary], int]:
+    """Summarize native filters for the current user, and count the fixed ones.
+
+    Dashboard editors get every filter, with ``hidden`` flags, and a count of
+    0. Other users get only the visible filters, with hidden filters removed
+    from their ``cascade_parent_ids``, and learn about hidden filters solely
+    through the returned count (see ``fixed_filter_count``). With the feature
+    flag off, every filter is listed and the count is 0.
+    """
+    summaries = _extract_native_filters(
+        json_metadata_str, include_data_model_metadata=include_data_model_metadata
+    )
+    if not any(item.hidden for item in summaries):
+        return summaries, 0
+    metadata = _parse_json_metadata(json_metadata_str)
+    configs = [
+        conf
+        for conf in (metadata or {}).get("native_filter_configuration") or []
+        if isinstance(conf, dict)
+    ]
+    hidden_ids = viewer_hidden_filter_ids(dashboard, configs)
+    if not hidden_ids:
+        return summaries, 0
+    visible = [
+        item.model_copy(
+            update={
+                "cascade_parent_ids": [
+                    parent
+                    for parent in item.cascade_parent_ids
+                    if parent not in hidden_ids
+                ]
+            }
+        )
+        for item in summaries
+        if not item.hidden
+    ]
+    return visible, fixed_filter_count(dashboard, configs)
 
 
 def _extract_cross_filters_enabled(json_metadata_str: str | None) -> bool | None:
@@ -2691,6 +2765,11 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
     absolute_url = f"{base_url}{relative_url}" if relative_url else None
     json_metadata_str = getattr(dashboard, "json_metadata", None)
     position_json_str = getattr(dashboard, "position_json", None)
+    native_filters, fixed_count = partition_native_filters_for_viewer(
+        dashboard,
+        json_metadata_str,
+        include_data_model_metadata=include_data_model_metadata,
+    )
 
     info = DashboardInfo(
         id=dashboard.id,
@@ -2711,10 +2790,8 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         created_on_humanized=dashboard.created_on_humanized,
         changed_on_humanized=dashboard.changed_on_humanized,
         chart_count=len(dashboard.slices) if dashboard.slices else 0,
-        native_filters=_extract_native_filters(
-            json_metadata_str,
-            include_data_model_metadata=include_data_model_metadata,
-        ),
+        native_filters=native_filters,
+        fixed_filter_count=fixed_count,
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(
             json_metadata_str,
@@ -2765,6 +2842,11 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
     json_metadata_str = getattr(dashboard, "json_metadata", None)
     position_json_str = getattr(dashboard, "position_json", None)
     include_data_model_metadata = user_can_view_data_model_metadata()
+    native_filters, fixed_count = partition_native_filters_for_viewer(
+        dashboard,
+        json_metadata_str,
+        include_data_model_metadata=include_data_model_metadata,
+    )
 
     return DashboardInfo(
         id=dashboard_id,
@@ -2781,10 +2863,8 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
         certified_by=getattr(dashboard, "certified_by", None),
         certification_details=getattr(dashboard, "certification_details", None),
         deleted_at=getattr(dashboard, "deleted_at", None),
-        native_filters=_extract_native_filters(
-            json_metadata_str,
-            include_data_model_metadata=include_data_model_metadata,
-        ),
+        native_filters=native_filters,
+        fixed_filter_count=fixed_count,
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(json_metadata_str, position_json_str),
         is_managed_externally=getattr(dashboard, "is_managed_externally", None),
@@ -3023,6 +3103,7 @@ class BaseNewFilterSpec(_NativeFilterTypeFieldsSpec):
         None,
         description="Direct parent filter IDs that narrow this filter's choices.",
     )
+    hidden: bool | None = Field(None, description=HIDDEN_FIELD_DESCRIPTION)
 
     @field_validator("dataset_id", mode="before", check_fields=False)
     @classmethod
@@ -3250,6 +3331,7 @@ class NativeFilterUpdateSpec(BaseModel):
             "replaces current parents, [] clears."
         ),
     )
+    hidden: bool | None = Field(None, description=HIDDEN_FIELD_DESCRIPTION)
 
     @field_validator("default_time_range")
     @classmethod

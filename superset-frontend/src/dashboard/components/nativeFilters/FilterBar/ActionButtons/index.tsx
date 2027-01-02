@@ -43,6 +43,8 @@ interface ActionButtonsProps {
   isApplyDisabled: boolean;
   filterBarOrientation?: FilterBarOrientation;
   hasOutOfScopeRequiredFilters?: boolean;
+  /** Filters viewers cannot change; they do not enable Clear all. */
+  lockedFilterIds?: ReadonlySet<string>;
   applyDescribedBy?: string;
   missingRequiredFilterNames?: string[];
 }
@@ -131,6 +133,7 @@ const ActionButtons = ({
   filterBarOrientation = FilterBarOrientation.Vertical,
   chartCustomizationItems,
   hasOutOfScopeRequiredFilters = false,
+  lockedFilterIds,
   applyDescribedBy,
   missingRequiredFilterNames = [],
 }: ActionButtonsProps) => {
@@ -146,8 +149,9 @@ const ActionButtons = ({
 
   const isClearAllEnabled = useMemo(() => {
     const isVisibleMask = (id: string) =>
-      !isChartCustomization(id) ||
-      chartCustomizationItems?.some(item => item.id === id);
+      !lockedFilterIds?.has(id) &&
+      (!isChartCustomization(id) ||
+        chartCustomizationItems?.some(item => item.id === id));
     const hasSelectedChanges = Object.entries(dataMaskSelected).some(
       ([id, mask]) => {
         const hasValue = isDefined(mask?.filterState?.value);
@@ -173,7 +177,12 @@ const ActionButtons = ({
     });
 
     return hasSelectedChanges || hasAppliedChanges || hasChartCustomizations;
-  }, [dataMaskSelected, dataMaskApplied, chartCustomizationItems]);
+  }, [
+    dataMaskSelected,
+    dataMaskApplied,
+    chartCustomizationItems,
+    lockedFilterIds,
+  ]);
 
   const applyButtonElement = (
     <Button

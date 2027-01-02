@@ -32,6 +32,7 @@ import {
   RowValue,
 } from './Styles';
 import { useFilterDependencies } from './useFilterDependencies';
+import { useVisibleFilters } from '../hiddenFilters';
 import { DependencyValueProps, FilterCardRowProps } from './types';
 import { TooltipWithTruncation } from './TooltipWithTruncation';
 import { getFilterDisplayName } from '../utils';
@@ -55,7 +56,8 @@ const DependencyValue = ({
 };
 
 export const DependenciesRow = memo(({ filter }: FilterCardRowProps) => {
-  const dependencies = useFilterDependencies(filter);
+  // Viewers are not told about hidden parent filters.
+  const dependencies = useVisibleFilters(useFilterDependencies(filter));
   const [dependenciesRef, plusRef, elementsTruncated, hasHiddenElements] =
     useTruncation();
   const theme = useTheme();

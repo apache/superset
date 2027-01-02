@@ -18,6 +18,7 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
+import { isHiddenNativeFiltersEnabled } from '../hiddenFilterUtils';
 import type { CSSProperties, FC, ReactNode } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -99,7 +100,15 @@ export const DraggableFilter: FC<FilterTabTitleProps> = ({
           alt={t('Move icon')}
           viewBox="4 4 16 16"
         />
-        <div css={{ flex: 1 }}>{children}</div>
+        <div
+          css={
+            isHiddenNativeFiltersEnabled()
+              ? { flex: 1, minWidth: 0 }
+              : { flex: 1 }
+          }
+        >
+          {children}
+        </div>
       </Container>
     </div>
   );

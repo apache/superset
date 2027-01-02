@@ -38,6 +38,7 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset.common.chart_data import ChartDataResultType
 from superset.constants import NO_TIME_RANGE
 from superset.extensions import event_logger
+from superset.mcp_service.dashboard.hidden_filters import viewer_hidden_filter_ids
 from superset.mcp_service.dashboard.permalink import (
     build_dashboard_permalink_url,
     create_dashboard_permalink,
@@ -134,9 +135,19 @@ def _publish_filters_applied(dashboard_id: int, permalink_key: str) -> bool:
         return False
 
 
-def _describe_filters(configs: list[dict[str, Any]]) -> str:
-    """Render the dashboard's filters as a name/ID list for error messages."""
-    configs = [conf for conf in configs if conf.get("type") != "DIVIDER"]
+def _describe_filters(
+    configs: list[dict[str, Any]], hidden_ids: frozenset[str] = frozenset()
+) -> str:
+    """Render the dashboard's filters as a name/ID list for error messages.
+
+    Filters in ``hidden_ids`` are fixed for the caller and are not listed as
+    choices.
+    """
+    configs = [
+        conf
+        for conf in configs
+        if conf.get("type") != "DIVIDER" and conf.get("id") not in hidden_ids
+    ]
     if not configs:
         return "This dashboard has no native filters."
     described = ", ".join(
@@ -147,12 +158,20 @@ def _describe_filters(configs: list[dict[str, Any]]) -> str:
     return f"Filters on this dashboard: {described}."
 
 
-def _resolve_filter(reference: str, configs: list[dict[str, Any]]) -> dict[str, Any]:
+def _resolve_filter(
+    reference: str,
+    configs: list[dict[str, Any]],
+    hidden_ids: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     """Resolve a filter name or ID to its configuration.
 
     An exact ID match wins over a name match, so a filter whose display name
-    happens to equal another filter's ID cannot shadow that filter.
+    happens to equal another filter's ID cannot shadow that filter. Filters in
+    ``hidden_ids`` (hidden from a caller who cannot edit the dashboard) do not
+    resolve and never appear in an error message: to that caller they do not
+    exist.
     """
+    configs = [conf for conf in configs if conf.get("id") not in hidden_ids]
     for conf in configs:
         if conf.get("id") == reference:
             return conf
@@ -174,7 +193,7 @@ def _resolve_filter(reference: str, configs: list[dict[str, Any]]) -> dict[str, 
         )
     raise _FilterApplyError(
         f"No filter named '{reference}' was found on this dashboard. "
-        f"{_describe_filters(configs)}"
+        f"{_describe_filters(configs, hidden_ids)}"
     )
 
 
@@ -916,12 +935,15 @@ def _verified_select_data_mask(
 
 
 def _apply_one(  # noqa: C901
-    spec: ApplyFilterValueSpec, configs: list[dict[str, Any]], dashboard_id: int
+    spec: ApplyFilterValueSpec,
+    configs: list[dict[str, Any]],
+    dashboard_id: int,
+    hidden_ids: frozenset[str] = frozenset(),
 ) -> tuple[str, dict[str, Any], AppliedFilterSummary]:
     """Resolve one spec into a ``(filter_id, data_mask, summary)`` triple."""
     from superset.mcp_service.privacy import user_can_view_data_model_metadata
 
-    conf = _resolve_filter(spec.filter_name_or_id, configs)
+    conf = _resolve_filter(spec.filter_name_or_id, configs, hidden_ids)
     filter_id = conf.get("id")
     if not filter_id:
         raise _FilterApplyError(
@@ -1031,12 +1053,16 @@ def _build_data_mask(
     request: ApplyDashboardFiltersRequest,
     configs: list[dict[str, Any]],
     dashboard_id: int,
+    hidden_ids: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], list[AppliedFilterSummary]]:
-    """Translate the requested values into a dashboard ``dataMask``."""
+    """Translate the requested values into a dashboard ``dataMask``.
+
+    ``hidden_ids`` holds the filters the caller may not override.
+    """
     data_mask: dict[str, Any] = {}
     summaries: list[AppliedFilterSummary] = []
     for spec in request.filters:
-        filter_id, entry, summary = _apply_one(spec, configs, dashboard_id)
+        filter_id, entry, summary = _apply_one(spec, configs, dashboard_id, hidden_ids)
         if filter_id in data_mask:
             raise _FilterApplyError(
                 f"Filter '{summary.name or filter_id}' was given a value more "
@@ -1135,6 +1161,9 @@ async def apply_dashboard_filters(
     for filters the dashboard no longer defines, which are dropped. Omit the
     base key to start over. An unresolved base key fails without creating a link.
 
+    Hidden filters (not security controls) can only be set by dashboard
+    editors; for other users they do not exist here and keep their saved value.
+
     Select values are dataset-specific labels; a rejected request applies
     nothing. Name the listed value that most plausibly means what the user
     asked for (e.g. an abbreviation or alternate name), or the few that
@@ -1178,9 +1207,13 @@ async def apply_dashboard_filters(
             # rather than after its filter names have been read.
             dashboard = DashboardDAO.get_by_id_or_slug(request.dashboard_id)
             configs = current_native_filter_config(dashboard)
+            # Hidden filters are fixed for anyone who cannot edit the dashboard.
+            hidden_ids = frozenset(viewer_hidden_filter_ids(dashboard, configs))
 
         try:
-            data_mask, summaries = _build_data_mask(request, configs, dashboard.id)
+            data_mask, summaries = _build_data_mask(
+                request, configs, dashboard.id, hidden_ids
+            )
         except _FilterApplyError as exc:
             await ctx.warning("Filter values could not be applied: %s" % (exc,))
             return ApplyDashboardFiltersResponse(
@@ -1228,7 +1261,13 @@ async def apply_dashboard_filters(
             # receiver would dispatch it and fall back to every chart. Keep
             # only entries the current configuration still knows about so both
             # paths show the same state.
-            known_ids = {conf.get("id") for conf in configs if conf.get("id")}
+            # Entries for filters fixed for this caller are dropped too, so
+            # the dashboard default keeps applying.
+            known_ids = {
+                conf.get("id")
+                for conf in configs
+                if conf.get("id") and conf.get("id") not in hidden_ids
+            }
             inherited = {
                 filter_id: entry
                 for filter_id, entry in base_mask.items()

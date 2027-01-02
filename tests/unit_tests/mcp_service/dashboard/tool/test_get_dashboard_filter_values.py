@@ -4614,3 +4614,31 @@ def test_null_operator_filter_supports_direct_discovery(
     )
     assert _available(summaries[0]).values == ["Bikes"]
     assert meta.query_count == 1
+
+
+@pytest.mark.parametrize(("editor", "parents"), [(False, []), (True, ["country"])])
+def test_hidden_parent_id_is_only_listed_for_editors(
+    mocker: MockerFixture,
+    native_query: dict[str, Any],
+    editor: bool,
+    parents: list[str],
+) -> None:
+    """A viewer never sees a hidden parent's ID, though the child still works."""
+    mocker.patch(
+        "superset.is_feature_enabled",
+        side_effect=lambda flag: flag == "HIDDEN_NATIVE_FILTERS",
+    )
+    mocker.patch(
+        "superset.dashboards.hidden_filters.user_can_edit_dashboard",
+        return_value=editor,
+    )
+    summaries, _ = choices.discover_filter_values(
+        _dashboard(
+            _filter("country", hidden=True),
+            _filter("region", cascadeParentIds=["country"]),
+        ),
+        _request(filter_value_requests=[{"filter_id": "region"}]),
+    )
+    assert [s.id for s in summaries] == ["region"]
+    assert summaries[0].cascade_parent_ids == parents
+    assert _available(summaries[0]).values == ["Bikes"]

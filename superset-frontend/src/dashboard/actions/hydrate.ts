@@ -27,6 +27,12 @@ import { initSliceEntities } from 'src/dashboard/reducers/sliceEntities';
 import { getInitialState as getInitialNativeFilterState } from 'src/dashboard/reducers/nativeFilters';
 import { applyDefaultFormData } from 'src/explore/store';
 import { buildActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
+import {
+  getHiddenFilterIds,
+  isHiddenNativeFiltersEnabled,
+  omitFilterIds,
+  setViewerLockedFilterIds,
+} from 'src/dashboard/components/nativeFilters/hiddenFilterUtils';
 import { canDownloadData, findPermission } from 'src/utils/findPermission';
 import {
   canUserEditDashboard,
@@ -140,6 +146,17 @@ export const hydrateDashboard =
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
     const { user, common, dashboardState } = getState();
     const { metadata, position_data: positionData } = dashboard;
+    const canEdit = canUserEditDashboard(dashboard, user);
+    // Viewers always get a hidden filter's saved value: whatever a link,
+    // permalink or stored selection carries for it is dropped, and chart
+    // requests do not forward it from the URL either.
+    const viewerLockedIds =
+      !canEdit && isHiddenNativeFiltersEnabled()
+        ? getHiddenFilterIds(
+            (metadata?.native_filter_configuration ?? []) as JsonObject[],
+          )
+        : new Set<string>();
+    setViewerLockedFilterIds(viewerLockedIds);
     const regularUrlParams = extractUrlParams('regular');
     const reservedUrlParams = extractUrlParams('reserved');
     const editMode = reservedUrlParams.edit === 'true';
@@ -354,7 +371,13 @@ export const hydrateDashboard =
     metadata.global_chart_configuration = globalChartConfiguration;
 
     const { roles } = user;
-    const canEdit = canUserEditDashboard(dashboard, user);
+    const hydratedDataMask = omitFilterIds(dataMask, viewerLockedIds) as
+      | DataMaskStateWithId
+      | undefined;
+    const hydratedLinkTimeFilters = omitFilterIds(
+      linkTimeFilters,
+      viewerLockedIds,
+    ) as Record<string, string>;
     const crossFiltersEnabled = isCrossFiltersEnabled(
       metadata.cross_filters_enabled as boolean | undefined,
     );
@@ -439,12 +462,15 @@ export const hydrateDashboard =
             metadata.filter_bar_orientation || FilterBarOrientation.Vertical,
           crossFiltersEnabled,
         },
-        dataMask,
+        dataMask: hydratedDataMask,
         dashboardFilters,
         nativeFilters,
         dashboardState: {
           ...AUTO_REFRESH_STATE_DEFAULTS,
-          preselectNativeFilters: getUrlParam(URL_PARAMS.nativeFilters),
+          preselectNativeFilters: omitFilterIds(
+            getUrlParam(URL_PARAMS.nativeFilters) as JsonObject | null,
+            viewerLockedIds,
+          ),
           sliceIds: Array.from(sliceIds),
           directPathToChild,
           directPathLastUpdated: Date.now(),
@@ -478,7 +504,7 @@ export const hydrateDashboard =
           chartStates: chartStates || dashboardState?.chartStates || {},
         },
         dashboardLayout,
-        linkTimeFilters,
+        linkTimeFilters: hydratedLinkTimeFilters,
       },
     });
   };

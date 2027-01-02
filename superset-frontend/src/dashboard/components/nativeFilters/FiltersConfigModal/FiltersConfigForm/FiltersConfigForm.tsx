@@ -60,6 +60,12 @@ import {
   memo,
 } from 'react';
 import rison from 'rison';
+import { isHiddenNativeFiltersEnabled } from '../../hiddenFilters';
+import {
+  getStaleDefaultMessage,
+  getStaleDefaultValues,
+} from '../../hiddenFilterUtils';
+import HiddenFilterControl from './HiddenFilterControl';
 import { Alert } from '@apache-superset/core/components';
 import {
   PluginFilterSelectCustomizeProps,
@@ -99,6 +105,7 @@ import { useAsyncModeOverride } from 'src/utils/asyncMode';
 import { SingleValueType } from 'src/filters/components/Range/SingleValueType';
 import { RangeDisplayMode } from 'src/filters/components/Range/types';
 import {
+  getDefaultRowLimit,
   getFormData,
   FILTERS_WITH_ADHOC_FILTERS,
   limitsUnavailableMessage,
@@ -1399,6 +1406,77 @@ const FiltersConfigForm = (
     }
   }, [formValues, filterId, form, isRemoved, undoFormValues]);
 
+  const publishedStaleDefaults = useSelector<RootState, string[] | undefined>(
+    state => state.dashboardState?.hiddenFilterStaleDefaults?.[filterId],
+  );
+  const previewOptions = formFilter?.defaultValueQueriesData;
+  const staleDefaultValues = useMemo(() => {
+    if (
+      isChartCustomization ||
+      !isHiddenNativeFiltersEnabled() ||
+      !formFilter?.hidden ||
+      formFilter?.filterType !== 'filter_select'
+    ) {
+      return [];
+    }
+    // The options preview reflects unsaved edits; the filter bar's result
+    // stands in until the preview has loaded.
+    if (!Array.isArray(previewOptions) || previewOptions.length === 0) {
+      return publishedStaleDefaults ?? [];
+    }
+    return getStaleDefaultValues({
+      filterType: formFilter.filterType,
+      defaultValue: formFilter.defaultDataMask?.filterState?.value,
+      data: previewOptions[0]?.data,
+      column: formFilter.column,
+      rowLimit: getDefaultRowLimit(),
+      operatorType: formFilter.controlValues?.operatorType,
+      hasParentFilters: dependencies.length > 0,
+      defaultToFirstItem: !!formFilter.controlValues?.defaultToFirstItem,
+    });
+  }, [
+    isChartCustomization,
+    formFilter?.hidden,
+    formFilter?.filterType,
+    formFilter?.column,
+    formFilter?.defaultDataMask?.filterState?.value,
+    formFilter?.controlValues?.operatorType,
+    formFilter?.controlValues?.defaultToFirstItem,
+    previewOptions,
+    publishedStaleDefaults,
+    dependencies.length,
+  ]);
+
+  const hiddenFilterWarning = useMemo(() => {
+    if (
+      isChartCustomization ||
+      !isHiddenNativeFiltersEnabled() ||
+      !formFilter?.hidden
+    ) {
+      return null;
+    }
+    if (hasDefaultValue && staleDefaultValues.length > 0) {
+      return getStaleDefaultMessage(staleDefaultValues);
+    }
+    if (hasDefaultValue || formFilter?.controlValues?.defaultToFirstItem) {
+      return null;
+    }
+    return isRequired
+      ? t(
+          'This filter is hidden and requires a value, but has no default value. Viewers cannot pick one, so charts in its scope may show errors. Set a default value.',
+        )
+      : t(
+          'This filter is hidden but has no default value, so it is not narrowing any chart. Set a default value or show the filter.',
+        );
+  }, [
+    isChartCustomization,
+    formFilter?.hidden,
+    formFilter?.controlValues?.defaultToFirstItem,
+    hasDefaultValue,
+    isRequired,
+    staleDefaultValues,
+  ]);
+
   const showPreviewAlert =
     preview.needsSave &&
     (!hasDefaultValue ||
@@ -2597,6 +2675,14 @@ const FiltersConfigForm = (
                                 />
                               </StyledRowFormItem>
                             )}
+                          {!isChartCustomization && (
+                            <HiddenFilterControl
+                              filterId={filterId}
+                              initialValue={filterToEdit?.hidden}
+                              warning={hiddenFilterWarning}
+                              onChange={formChanged}
+                            />
+                          )}
                           <FormItem
                             name={['filters', filterId, 'defaultValue']}
                           >

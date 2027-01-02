@@ -136,6 +136,12 @@ def _effective_select_columns(
     ):
         columns.append("filter_state")
     if (
+        result.fixed_filter_count
+        and default_projection
+        and "fixed_filter_count" not in columns
+    ):
+        columns.append("fixed_filter_count")
+    if (
         result.tab_url is not None
         and (default_projection or request.tab is not None)
         and "tab_url" not in columns

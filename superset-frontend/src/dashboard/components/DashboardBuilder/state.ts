@@ -36,6 +36,10 @@ import {
   useChartCustomizationFromRedux,
   useSelectFiltersInScope,
 } from '../nativeFilters/state';
+import {
+  isFilterHidden,
+  useHiddenFiltersSummary,
+} from '../nativeFilters/hiddenFilters';
 import { toggleNativeFiltersBar } from '../../actions/dashboardState';
 
 export interface UseNativeFiltersResult {
@@ -45,6 +49,8 @@ export interface UseNativeFiltersResult {
   toggleDashboardFiltersOpen: (visible?: boolean) => void;
   nativeFiltersEnabled: boolean;
   hasFilters: boolean;
+  /** A viewer has nothing to see in the bar: every filter is hidden and none applies a value. */
+  hideBarForViewer?: boolean;
 }
 
 export const useNativeFilters = (): UseNativeFiltersResult => {
@@ -63,12 +69,19 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
   );
 
   const filters = useFilters();
+  const { isViewerView, hiddenTotalCount, hiddenInScopeCount } =
+    useHiddenFiltersSummary();
   const filterValues = useMemo(
     () => Object.values(filters) as (Filter | Divider)[],
     [filters],
   );
   const [filtersInScope] = useSelectFiltersInScope(filterValues);
   const expandFilters = getUrlParam(URL_PARAMS.expandFilters);
+  const hasNoViewerControls =
+    isViewerView &&
+    hiddenTotalCount > 0 &&
+    Object.values(filters).filter(filter => !isFilterHidden(filter)).length ===
+      0;
   const chartCustomizations = useChartCustomizationFromRedux();
 
   const nativeFiltersEnabled =
@@ -151,6 +164,7 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
       (isFeatureEnabled(FeatureFlag.FilterBarClosedByDefault) &&
         expandFilters === null) ||
       expandFilters === false ||
+      (hasNoViewerControls && chartCustomizations.length === 0) ||
       (filterValues.length === 0 &&
         chartCustomizations.length === 0 &&
         nativeFiltersEnabled)
@@ -163,6 +177,7 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
     dispatch,
     filterValues.length,
     chartCustomizations.length,
+    hasNoViewerControls,
     expandFilters,
     nativeFiltersEnabled,
   ]);
@@ -180,5 +195,9 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
     toggleDashboardFiltersOpen,
     nativeFiltersEnabled,
     hasFilters: filterValues.length > 0 || chartCustomizations.length > 0,
+    hideBarForViewer:
+      hasNoViewerControls &&
+      chartCustomizations.length === 0 &&
+      hiddenInScopeCount === 0,
   };
 };

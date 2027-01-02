@@ -18,6 +18,7 @@
  */
 import { JsonObject } from '@superset-ui/core';
 import { URL_PARAMS } from 'src/constants';
+import { sanitizeNativeFiltersParam } from '../components/nativeFilters/hiddenFilterUtils';
 
 const reservedQueryParams = new Set([
   'standalone',
@@ -40,6 +41,12 @@ export default function extractUrlParams(
       (urlParamType === 'reserved' && !reservedQueryParams.has(key))
     )
       return acc;
+    // A viewer's chart queries never carry a hidden filter's link value.
+    if (key === URL_PARAMS.nativeFilters.name) {
+      const sanitized = sanitizeNativeFiltersParam(value);
+      if (sanitized === null) return acc;
+      return { ...acc, [key]: sanitized };
+    }
     // if multiple url params share the same key (?foo=bar&foo=baz), they will appear as an array.
     // Only one value can be used for a given query param, so we just take the first one.
     if (Array.isArray(value)) {

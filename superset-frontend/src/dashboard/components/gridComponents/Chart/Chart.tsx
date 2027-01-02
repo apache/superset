@@ -94,6 +94,7 @@ import {
   getAppliedFilterValues,
 } from '../../../util/activeDashboardFilters';
 import getFormDataWithExtraFilters from '../../../util/charts/getFormDataWithExtraFilters';
+import { useChartHasHiddenFilters } from '../../nativeFilters/hiddenFilters';
 import { useChartCustomizationFromRedux } from '../../nativeFilters/state';
 import { PLACEHOLDER_DATASOURCE } from '../../../constants';
 import { DashboardDatasetsContext } from '../../../contexts/DashboardDatasetsContext';
@@ -279,6 +280,7 @@ const Chart = (props: ChartProps) => {
     [datasource, props.id],
   );
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
+  const hasHiddenFilters = useChartHasHiddenFilters(props.id);
   const showChartTimestamps: boolean = useSelector(
     (state: RootState) =>
       (state.dashboardInfo?.metadata as JsonObject)?.show_chart_timestamps ??
@@ -1110,6 +1112,7 @@ const Chart = (props: ChartProps) => {
             onChartStateChange={handleChartStateChange}
             suppressLoadingSpinner={suppressLoadingSpinner}
             filterState={dataMask[props.id]?.filterState}
+            hasHiddenFilters={hasHiddenFilters}
           />
         )}
       </ChartWrapper>

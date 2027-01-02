@@ -1,0 +1,93 @@
+---
+title: Hidden native filters
+---
+
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+# Hidden native filters
+
+Dashboard editors can apply a native filter to a dashboard without showing it
+to viewers. A hidden filter keeps applying its value to every chart in its
+scope, but it does not appear in the filter bar and viewers cannot change or
+clear it.
+
+This is useful for fixed constraints, such as one region or "exclude test
+accounts", when one dashboard serves several audiences.
+
+:::warning
+Hiding a filter is **not a security control**. It only changes what the filter
+bar shows. A determined viewer can still query the underlying data another
+way. Use [row-level security](/admin-docs/security/#row-level-security)
+to restrict the data a user can see.
+:::
+
+## Enabling the feature
+
+The feature is off by default. Turn it on with the `HIDDEN_NATIVE_FILTERS`
+feature flag in `superset_config.py`:
+
+```python
+FEATURE_FLAGS = {"HIDDEN_NATIVE_FILTERS": True}
+```
+
+With the flag off, dashboards behave as usual and any stored hidden setting is
+ignored.
+
+## Hiding a filter
+
+1. Edit the dashboard and open **Add or edit filters and controls**.
+2. Select the filter and open its **Settings** section.
+3. Turn on **Hide from viewers**, then save. The change applies to viewers as soon as you save. The confirmation message has a **View as viewer** button to preview it.
+
+Give a hidden filter a default value. A hidden filter with no default value
+narrows nothing, and a hidden filter that requires a value cannot be filled in
+by viewers. The configuration dialog warns you about both cases. If a hidden select filter's default value is no longer in the data, the dialog and the filter bar warn you too, and viewers see "No data matches the filters set by the dashboard owner." on the affected charts.
+
+Hiding and showing a filter again keeps its configuration and default value.
+The hidden setting is part of the dashboard definition, so it survives export,
+import and **Save as**.
+
+## What editors see
+
+Editors still see hidden filters in the filter bar, marked with a **Hidden** tag. Turn on **View as viewer** in the filter bar to preview the
+dashboard the way viewers see it. Nothing is saved.
+
+## What viewers see
+
+Viewers do not see hidden filters. The filter bar tells them how many filters
+the owner applies, without revealing the filters or their values, so the
+numbers on the dashboard are not unexplained.
+
+Hidden filters are still applied to cascading filters, permalinks, shared
+links, reports and alerts, CSV and Excel exports, Drill to detail, and
+embedded dashboards.
+
+## Limitations
+
+- A hidden filter appears in a chart's query. Viewers who can open **View
+  query** or **View in SQL Lab** on a chart see the condition it adds.
+- The dashboard API still returns hidden filter settings.
+- The chart data API can still be called directly with other filter values.
+- Other URL parameters are still forwarded to chart queries, so a dataset's
+  Jinja `url_param()` can read them.
+
+None of these change what hiding does: it only keeps the filter out of the
+filter bar and stops viewers from changing it. Use row-level security for
+anything that must stay out of reach.

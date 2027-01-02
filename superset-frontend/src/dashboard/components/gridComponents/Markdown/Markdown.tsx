@@ -48,6 +48,13 @@ import HoverMenu from 'src/dashboard/components/menu/HoverMenu';
 import ResizableContainer from 'src/dashboard/components/resizable/ResizableContainer';
 import MarkdownModeDropdown from 'src/dashboard/components/menu/MarkdownModeDropdown';
 import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
+import {
+  getHiddenFilterIds,
+  getHiddenFilterLinkMessage,
+  isBlockedByHiddenFilters,
+} from 'src/dashboard/components/nativeFilters/hiddenFilterUtils';
+import { isEmbedded } from 'src/dashboard/util/isEmbedded';
+import { addInfoToast } from 'src/components/MessageToasts/actions';
 import { resolveTransitiveChildIds } from 'src/dashboard/components/nativeFilters/dependencyGraph';
 import {
   getCascadeStagedState,
@@ -496,10 +503,21 @@ function Markdown({
       ) {
         return;
       }
-      const { nativeFilters, dataMask: appliedDataMask } = store.getState();
+      const {
+        nativeFilters,
+        dataMask: appliedDataMask,
+        dashboardInfo,
+        dashboardState,
+      } = store.getState();
+      // Viewers keep a hidden filter's saved value, as on page load.
+      const viewerLockedIds =
+        !dashboardInfo?.dash_edit_perm || dashboardState?.previewAsViewer
+          ? getHiddenFilterIds(Object.values(nativeFilters.filters))
+          : new Set<string>();
       // Like page-load hydration, ignore ids this dashboard does not
       // configure, such as an old link to a deleted filter, and entries that
       // are not masks.
+      let droppedHiddenCount = 0;
       const linked = Object.entries(filters).flatMap(([filterId, mask]) => {
         if (
           !Object.prototype.hasOwnProperty.call(
@@ -508,6 +526,10 @@ function Markdown({
           ) ||
           !isPlainObject(mask)
         ) {
+          return [];
+        }
+        if (viewerLockedIds.has(filterId)) {
+          droppedHiddenCount += 1;
           return [];
         }
         const fields = Object.fromEntries(
@@ -527,12 +549,22 @@ function Markdown({
       // plugins do not re-derive one from the other. So does a link with no
       // usable entries. Full masks replace the applied one, so nothing stale
       // from the old mask is left behind.
+      if (isBlockedByHiddenFilters(droppedHiddenCount, linked.length)) {
+        event.preventDefault();
+        dispatch(addInfoToast(getHiddenFilterLinkMessage()));
+        return;
+      }
       if (
         !linked.length ||
         linked.some(
           ([, fields]) => !fields.filterState || isEmpty(fields.extraFormData),
         )
       ) {
+        // A page load would take an embedded guest out of the dashboard.
+        if (droppedHiddenCount > 0 && isEmbedded()) {
+          event.preventDefault();
+          dispatch(addInfoToast(getHiddenFilterLinkMessage()));
+        }
         return;
       }
       event.preventDefault();
