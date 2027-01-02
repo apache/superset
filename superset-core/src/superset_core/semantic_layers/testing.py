@@ -226,11 +226,12 @@ class SemanticProviderConformance:
         for selection in query.dimensions:
             # Bind by name and provider ID: context support may be narrower.
             try:
-                catalog_selection(selection, catalog)
+                bound: DimensionSelection = catalog_selection(selection, catalog)
             except SemanticQueryRejectedError:
                 raise AssertionError(
                     f"{case}: {selection.name} is not a catalog member at its grain"
                 ) from None
+            _assert_calendar_type(bound, expected)
         assert set(query.metrics) <= semantic_view.get_metrics()
         if case == "grain":
             assert any(dimension.grain is not None for dimension in query.dimensions)
@@ -381,7 +382,9 @@ class SemanticProviderConformance:
         bucket's second distinct native value and the grained result must equal
         the same bound on the native leaf: comparing bucket starts with the
         bound drops the first bucket, truncating both sides keeps it whole.
-        Otherwise the bound is one second (one day for DATE members) after the
+        Without a native reference, calendars skip the range check because
+        their period end cannot be inferred. For standard grains without a
+        reference the bound is one second (one day for DATE members) after the
         bucket starts and the bucket must survive, and a second bound in the
         bucket's last second (last day) must drop or change the bucket, which
         keeping it whole would not. Later buckets must be unchanged either way.
@@ -437,8 +440,10 @@ class SemanticProviderConformance:
             bound, native = _splitting_bound(
                 semantic_view, query, target, catalog, starts
             )
-            if bound is None:
-                pytest.skip("grained filter: the grain is the member's precision")
+            if bound is None or (
+                native is None and target.grain and target.grain.kind == "calendar"
+            ):
+                pytest.skip("range_raw: no finer bound or no calendar native reference")
             assert bound is not None  # pytest.skip raises; narrows for type checkers
             leaf = Filter(
                 PredicateType.WHERE, target, Operator.GREATER_THAN_OR_EQUAL, bound
@@ -887,6 +892,7 @@ class SemanticProviderConformance:
             assert sorted(actual.column_names) == sorted(names), (
                 f"{label}: expected columns {names}, got {actual.column_names}"
             )
+            _assert_calendar_type(regrained, actual)
             assert actual.schema.field(target.name).type == (
                 expected.schema.field(target.name).type
             ), (
@@ -1219,6 +1225,14 @@ def _assert_normalized_or_witness(
     ), "or fixture requires an outer AND comparison"
 
 
+def _assert_calendar_type(selection: DimensionSelection, table: pa.Table) -> None:
+    """Even a matching fixture cannot substitute a label for a native start."""
+    if selection.grain is not None and selection.grain.kind == "calendar":
+        assert table.schema.field(selection.name).type == selection.type, (
+            f"{selection.name} bucket type must be {selection.type}"
+        )
+
+
 def _assert_result_equal(actual: pa.Table, expected: pa.Table) -> None:
     """Compare named typed columns and row order, not field order/nullability."""
     assert len(actual.column_names) == len(set(actual.column_names)), (
@@ -1250,8 +1264,8 @@ def _assert_late_bound_trims_bucket(
     comes from its grain, so a fixture that skips a period cannot place the bound
     in the gap.
     """
-    assert query.metrics, "range_raw: the grain fixture must select a metric"
     assert target.grain is not None  # callers pass the grained target
+    assert query.metrics, "range_raw: the grain fixture must select a metric"
     first: date = starts[0]
     late: date = (
         first

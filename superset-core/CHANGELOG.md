@@ -174,11 +174,25 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   host adds without a grain takes the catalog's `ungrained_filter`, and a
   provider whose metrics answer a member only by whole periods must refuse a
   bound inside a period with `UNALIGNED_TIME_RANGE`, judged from the metrics.
-- A grain's identity is its whole `representation` string. Unprefixed values
-  are ISO 8601 durations. The `<kind>:<name>` form (for example
-  `calendar:fiscal_year`) is reserved for named calendars and other bucket
-  kinds and must not be emitted yet; `native` and `reject` are never grain
-  representations.
+- Standard grains keep their exact ISO duration IDs. Use
+  `Grain.calendar("fiscal_year", label="Fiscal year", nominal_duration="P1Y")`
+  for a model-defined calendar. The sole ID is `representation`, here
+  `calendar:fiscal_year`. Names are case sensitive (1–255 UTF-8 bytes).
+  `Grains.get` decodes canonical IDs; `native` and `reject` remain defaults,
+  not IDs. Use `Grains.declare` before freezing a catalog to reject duplicates.
+  `Dimension.grain_options` exposes labels and optional ordering hints, never
+  the provider's `definition` revision. Bind with `catalog_selection` to
+  recover the current definition. Return period starts in the member's
+  declared date or timestamp type, never infer boundaries from the hint.
+  The conformance kit checks raw ranges for calendars against a native
+  reference and skips that check if the reference is unavailable.
+  Do not advertise calendars to a duration-only host. The host must bind
+  named IDs and account for definition changes before reading cached results.
+  No reset accompanies the SDK alone. At the paired Cube rollout, reselect
+  and save all Cube charts and independently reconfirm each Cube target of
+  dashboard time-grain filters and chart customizations once, even if the
+  chart has no time field or the control has no default. Other providers
+  keep their selections.
 - A provider must bump its `result_cache_version` whenever the result of an
   unchanged query changes meaning, for example when it changes how a filter
   leaf is compared.

@@ -1,5 +1,6 @@
 ---
 title: Semantic Layers
+description: Define semantic layer connections, catalog members and query behavior in a Superset extension.
 sidebar_position: 4
 ---
 
@@ -308,13 +309,27 @@ boundaries, the zone used to bucket TIMESTAMP values, and how naive range
 bounds compare with zone-aware columns follow the provider's own conventions,
 which the provider declares and documents, like its week start.
 
-A grain's identity is its whole `representation` string; `name` is display
-only. Unprefixed representations are ISO 8601 durations. The form
-`<kind>:<name>` (for example `calendar:fiscal_year`) is reserved for named
-calendars and other bucket kinds and must not be emitted yet. `native` and
-`reject` are never grain representations. `Grain` parses every representation
-as an ISO duration, so the reserved form cannot be constructed until it is
-defined.
+A grain's identity is its whole `representation` string. Standard grains keep
+their ISO 8601 durations. `native` and `reject` are defaults, never grain IDs.
+For a model-defined calendar, pass the exact, case-sensitive provider keyword
+to `Grain.calendar("fiscal_year", label="Fiscal year", nominal_duration="P1Y")`.
+Its ID is `calendar:fiscal_year`, distinct from `P1Y`. The SDK percent-encodes
+the UTF-8 name (1–255 bytes) and `Grains.get` decodes the canonical ID.
+Use `Grains.declare` on the original sequence to catch duplicate IDs before
+converting to a set.
+
+`Dimension.grain_options` lists the choices supported by that member. Use the
+metric-compatible member for a specific query. Only standard options have a
+`duration`. A calendar's optional `nominal_duration` orders the choices; never
+use it to calculate boundaries. Return period starts in the field's declared
+date or timestamp type. Supply an immutable `definition` string covering the
+boundary rules or their revision; it stays out of the ID and option metadata.
+
+:::caution
+Do not advertise named grains to a duration-only host. The host must resolve
+the ID against the current catalog and account for definition changes before
+using cached results. Installing the SDK alone does not enable this support.
+:::
 
 Providers bind every operand with `catalog_selection(selection, dimensions)`:
 
@@ -357,7 +372,8 @@ out. From the `grain` fixture it also checks that a grained `>=` with a bound
 inside the first bucket returns what the same bound on the native leaf returns
 (so it compares raw values, neither dropping nor keeping the whole bucket).
 When it cannot probe the native member (the metrics allow no native operand,
-or the provider refuses the native probe or native range), it instead checks
+or the provider refuses the native probe or native range), it skips the
+calendar range check. For standard grains it instead checks
 that a bound in the first bucket's last second (last day), computed from the
 grain, drops or changes that bucket, so a provider that keeps the whole bucket
 fails. A provider may instead refuse

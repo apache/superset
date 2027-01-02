@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The semantic-layer SDK adds named calendar grains. Upgrading the SDK alone
+  requires no action. When the Cube provider and host enable named calendars
+  together, reselect and save every Cube chart, even without a time field.
+  Separately confirm and save each Cube target of dashboard time-grain filters
+  and chart customizations, including controls with no default. Saving a chart
+  does not update its controls. This one-time reset applies only to Cube:
+  old durations cannot say which calendar the author intended.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
