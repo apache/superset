@@ -1609,3 +1609,111 @@ def test_table_legacy_column_formats_survive_unrelated_draft_saves(
             assert widget.props["dataBinding"]["filters"] == [
                 {"column": "region", "op": "=", "value": "FR"}
             ]
+
+
+@pytest.mark.parametrize(
+    ("actor_id", "expected_status"),
+    [(7, 403), (5, 422)],
+    ids=["canvas-viewer", "canvas-editor"],
+)
+def test_duplicating_a_canvas_whose_widgets_are_shared_only_through_it(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    mocker: MockerFixture,
+    actor_id: int,
+    expected_status: int,
+) -> None:
+    """The typical shared canvas: access to the canvas, not its widgets.
+
+    The definition read presents the widget through the canvas, but
+    duplicating is editors-only, as dashboard copy is: a copy would make
+    a viewer the editor of the placed widgets (or of copies of them),
+    so they could reshare widgets that were only shared with them
+    through this canvas, and the viewer is refused with 403. The
+    canvas's editor (subject 5) may duplicate in principle, but placing
+    a widget they have no direct access to is refused by creation's
+    placeability check with 422, exactly as creating that canvas by
+    hand would be. Either way nothing is made.
+    """
+    from uuid import uuid4
+
+    from sqlalchemy import select
+
+    from superset.models.canvas import Canvas
+    from superset.subjects.models import Subject
+    from superset.widgets.models import Widget
+    from tests.unit_tests.canvas.fixtures import canvas as definition, node
+
+    owner = Subject(id=6, label="owner", type=1)
+    viewer = Subject(id=7, label="viewer", type=1)
+    widget = Widget(
+        uuid=uuid4(),
+        widget_type="chart",
+        schema_version=1,
+        name="Sales",
+        description="Quarterly sales",
+        props={"title": "Sales"},
+        revision=1,
+        editors=[owner],
+    )
+    canvas.viewers = [viewer]
+    canvas.definition = json.dumps(
+        definition(
+            {
+                "a": node(
+                    str(widget.uuid),
+                    layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+                )
+            }
+        )
+    )
+    session.add(widget)
+    session.commit()
+
+    # The caller is the canvas viewer (subject 7) or its editor
+    # (subject 5); neither has direct access to the widget.
+    mocker.patch(
+        "superset.widgets.filters.security_manager.is_admin", return_value=False
+    )
+    mocker.patch("superset.widgets.filters.get_user_id", return_value=actor_id)
+    mocker.patch("superset.subjects.filters.get_user_id", return_value=actor_id)
+    mocker.patch(
+        "superset.subjects.utils.get_user_subject_ids_subquery",
+        return_value=select(Subject.id).where(Subject.id == actor_id),
+    )
+    mocker.patch(
+        "superset.security_manager.is_admin",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.subjects.utils.get_user_subject_ids", return_value=[actor_id]
+    )
+    # is_editor resolves the caller's subjects through get_user_id;
+    # without it every non-admin looks like a non-editor.
+    mocker.patch("superset.security.manager.get_user_id", return_value=actor_id)
+    # The fixture stubs the editorship check out; restore the real one so
+    # the caller's subjects are what decide the duplicate.
+    from superset import security_manager
+    from superset.security.manager import SupersetSecurityManager
+
+    mocker.patch.object(
+        security_manager,
+        "raise_for_editorship",
+        lambda resource: SupersetSecurityManager.raise_for_editorship(
+            security_manager,
+            resource,
+        ),
+    )
+
+    definition_response = client.get(URL)
+    assert definition_response.status_code == 200, definition_response.json
+    response = client.post("/api/v1/canvas/100/duplicate", json={})
+
+    assert response.status_code == expected_status, response.json
+    # Nothing was copied: no new canvas, and no widget clone either.
+    assert session.query(Canvas).count() == 1
+    assert session.query(Widget).count() == 1
+    session.refresh(widget)
+    assert [subject.id for subject in widget.editors] == [owner.id]

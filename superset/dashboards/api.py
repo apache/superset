@@ -77,6 +77,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardCopyError,
     DashboardCreateFailedError,
     DashboardDeleteFailedError,
+    DashboardDeleteFailedReportsExistError,
     DashboardForbiddenError,
     DashboardInvalidError,
     DashboardNativeFiltersUpdateFailedError,
@@ -284,6 +285,7 @@ from superset.versioning.api_helpers import (
 )
 from superset.versioning.etag import set_version_etag
 from superset.versioning.schemas import VersionListItemSchema
+from superset.views.base import generate_download_headers
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     parse_json_form_field,
@@ -1934,6 +1936,11 @@ class DashboardRestApi(
             return self.response_404()
         except DashboardForbiddenError:
             return self.response_403()
+        except DashboardDeleteFailedReportsExistError as ex:
+            # Expected when a user tries to delete a dashboard that's still
+            # attached to an alert/report, so it isn't logged as an error.
+            logger.info("Refused to delete dashboard %s: alerts or reports exist", pk)
+            return self.response_422(message=str(ex))
         except DashboardDeleteFailedError as ex:
             logger.error(
                 "Error deleting model %s: %s",
@@ -3304,18 +3311,14 @@ class DashboardRestApi(
                 return Response(
                     pdf_data,
                     mimetype="application/pdf",
-                    headers={
-                        "Content-Disposition": f'attachment; filename="{filename}.pdf"'
-                    },
+                    headers=generate_download_headers("pdf", filename),
                     direct_passthrough=True,
                 )
             if download_format == "png":
                 return Response(
                     FileWrapper(image),
                     mimetype="image/png",
-                    headers={
-                        "Content-Disposition": f'attachment; filename="{filename}.png"'
-                    },
+                    headers=generate_download_headers("png", filename),
                     direct_passthrough=True,
                 )
         return self.response_404()

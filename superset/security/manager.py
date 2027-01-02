@@ -113,6 +113,8 @@ from superset.constants import (
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
+    OAuth2Error,
+    OAuth2RedirectError,
     SemanticViewGuestRLSUnsupportedError,
     SupersetGenericErrorException,
     SupersetSecurityException,
@@ -1312,6 +1314,26 @@ def _any_row_expanding_result_type(query_context: "QueryContext") -> bool:
         )
         in _ROW_EXPANDING_RESULT_TYPES
         for query in query_context.queries
+    )
+
+
+def _datasource_metadata_only(query_context: Optional["QueryContext"]) -> bool:
+    """
+    Whether every query in the context asks only for datasource metadata and
+    selects nothing (``QueryObject.is_datasource_metadata_request``: column or
+    time grain options, with no columns, metrics, filters, ordering or time
+    column of its own). Such a query is answered from the datasource
+    definition on every execution path. A context with no queries, or a query
+    that does not carry the property, is not metadata-only.
+    """
+    if query_context is None:
+        return False
+    queries = getattr(query_context, "queries", None)
+    if not isinstance(queries, (list, tuple)) or not queries:
+        return False
+    return all(
+        getattr(query, "is_datasource_metadata_request", False) is True
+        for query in queries
     )
 
 
@@ -3678,6 +3700,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # the view-menu name from the class name; without this entry
         # _is_gamma_pvm grants its permissions to stock Gamma and Alpha.
         "UserRegistrationsRestAPI",
+        # Cache invalidation deletes cached query results for arbitrary
+        # datasource uids with no per-datasource access check, so it is
+        # admin-only like can_warm_up_cache. FAB derives the view-menu name
+        # from the class name; without this entry _is_gamma_pvm and
+        # _is_alpha_pvm grant can_invalidate to stock Gamma and Alpha.
+        "CacheRestApi",
         "User's Statistics",
         # Guarding all AB_ADD_SECURITY_API = True REST APIs
         "RoleRestAPI",
@@ -3737,6 +3765,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # being in GAMMA_READ_ONLY_MODEL_VIEWS makes _is_alpha_only withhold
         # can_query from Gamma.
         "can_query",
+        # The Explore datasource helpers are read operations too: column
+        # value suggestions, SQL expression validation and compatible member
+        # discovery, each still gated on access to the specific datasource.
+        # Without these, _is_alpha_only withholds them from Gamma the same
+        # way it withheld can_query.
+        "can_get_column_values",
+        "can_validate_expression",
+        "can_compatible",
     }
 
     ALPHA_ONLY_PERMISSIONS = {
@@ -4540,6 +4576,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         form_data: dict[str, Any],
         dashboard: "Dashboard",
         datasource: "BaseDatasource | Explorable",
+        query_context: Optional["QueryContext"] = None,
     ) -> bool:
         """
         Return True if the form_data is performing a supported drill operation
@@ -4548,16 +4585,35 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         :param form_data: The form_data included in the request.
         :param dashboard: The dashboard the user is drilling from.
         :param datasource: The datasource being queried
+        :param query_context: The query context of the request, if any
         :returns: Whether the user has drill access.
         """
 
         from superset.models.slice import Slice
 
-        # Drill to Detail: no slice/chart context, dataset must belong to the dashboard
+        # Drill to Detail: no slice/chart context, dataset must belong to the
+        # dashboard, and the caller needs the same ``can_samples`` permission
+        # on ``Datasource`` that ``/datasource/samples`` enforces
+        # (``Datasource.samples`` in ``superset/views/datasource/views.py``).
+        # Embedded dashboard display controls use this path too, for column
+        # and time grain options only. A guest request whose every query is
+        # typed that way and selects nothing
+        # (``QueryObject.is_datasource_metadata_request``) keeps the
+        # dashboard-membership check alone; without a query context the
+        # permission is required.
+        # Queries are read for guests only: non-guest callers are authorized
+        # from the datasource and form data alone (see the chart-data
+        # semantic preflight in ``QueryContextFactory.create``), so a
+        # non-guest viewer who reaches the dataset only through the dashboard
+        # needs ``can_samples`` for these option lookups as well.
         if (
             form_data.get("slice_id") is None
             and form_data.get("chart_id") is None
             and dashboard.has_member_datasource(datasource)
+            and (
+                self.can_access("can_samples", "Datasource")
+                or (self.is_guest_user() and _datasource_metadata_only(query_context))
+            )
         ):
             return True
 
@@ -7473,6 +7529,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         *,
         allow_editorship: bool = True,
         through_dashboard: bool = True,
+        query_context: Optional["QueryContext"] = None,
     ) -> bool:
         """
         Whether the current user may read ``datasource`` on a request with
@@ -7484,6 +7541,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         :param allow_editorship: As in :meth:`raise_for_access`
         :param through_dashboard: When False, the access a dashboard named in
             ``form_data`` gives to its charts' datasources does not count
+        :param query_context: The request's query context, if any. Only the
+            chartless dashboard leg reads it (see :meth:`has_drill_access`);
+            without it that leg requires ``can_samples`` on ``Datasource``
         :returns: Whether the user may read the datasource
         """
         # pylint: disable=import-outside-toplevel
@@ -7610,7 +7670,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                 )
                             )
                             # D2D or Drill By
-                            or self.has_drill_access(form_data, dashboard_, datasource)
+                            or self.has_drill_access(
+                                form_data,
+                                dashboard_,
+                                datasource,
+                                query_context=query_context,
+                            )
                         )
                     )
                 )
@@ -7621,6 +7686,56 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             # and promiscuous mode is enabled.
             or has_promiscuous_chart_access()
         )
+
+    @staticmethod
+    def _qualify_catalog_reference(
+        database: "Database",
+        table: Table,
+        default_catalog: str | None,
+        default_schema: str | None,
+    ) -> tuple[set[Table], bool]:
+        """
+        Qualify a table with the catalog and schema the engine reads it from.
+
+        A table naming a catalog but no schema (``catalog..table``) is not read
+        from the default schema of the connection: the engine says which schema
+        it reads (``BaseEngineSpec.get_catalog_reference_schema``). Qualifying it
+        with the default schema would check access to a schema other than the one
+        the query reads. When the engine does not say, the table is checked in
+        every schema of the catalog, so access to only some of them is not enough.
+
+        :param default_schema: The schema other under-qualified tables resolve to
+        :returns: The qualified tables, and whether their schema is unknown (the
+            schemas of the catalog could not be listed), in which case none of
+            them names a schema
+        """
+        catalog = table.catalog or default_catalog
+        if (
+            not table.catalog
+            or table.schema
+            or not database.db_engine_spec.supports_catalog
+        ):
+            return {table.qualify(catalog=catalog, schema=default_schema)}, False
+
+        if named_schema := database.db_engine_spec.get_catalog_reference_schema(
+            table.catalog
+        ):
+            return {table.qualify(catalog=catalog, schema=named_schema)}, False
+
+        try:
+            schemas = database.get_all_schema_names(catalog=table.catalog)
+        except (OAuth2RedirectError, OAuth2Error):
+            raise
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Unable to list the schemas of catalog %s", table.catalog, exc_info=True
+            )
+            schemas = set()
+        if not schemas:
+            return {table.qualify(catalog=catalog)}, True
+        return {
+            table.qualify(catalog=catalog, schema=schema) for schema in schemas
+        }, False
 
     def raise_for_access(  # noqa: C901
         # pylint: disable=too-many-arguments,too-many-branches,too-many-locals,too-many-statements
@@ -7846,6 +7961,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             ):
                 return
 
+            # Tables naming a catalog whose schema could not be determined
+            unresolved_tables: set[Table] = set()
+            expanded_references: set[tuple[str | None, str]] = set()
+
             # Type narrow: this path only applies to SQL Lab Query objects
             if query and hasattr(query, "sql") and hasattr(query, "catalog"):
                 # Getting the default schema for a query is hard. Users can select the
@@ -7985,13 +8104,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                             level=ErrorLevel.ERROR,
                         )
                     )
-                tables = {
-                    table_.qualify(
-                        catalog=query.catalog or default_catalog,
-                        schema=default_schema,
+                tables = set()
+                for table_ in parse_result.tables:
+                    qualified, unresolved = self._qualify_catalog_reference(
+                        database,
+                        table_,
+                        query.catalog or default_catalog,
+                        default_schema,
                     )
-                    for table_ in parse_result.tables
-                }
+                    tables |= qualified
+                    if len(qualified) > 1:
+                        expanded_references.add((table_.catalog, table_.table))
+                    if unresolved:
+                        unresolved_tables |= qualified
             elif table:
                 # Make sure table has the default catalog, and (when an
                 # under-qualified Table was passed) the database's default
@@ -8000,11 +8125,21 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # resolving them against the engine spec lets those still
                 # match a registered dataset. If the engine cannot supply a
                 # default the strict-deny rule below fires and we fail closed.
+                #
+                # A catalog-only table (``catalog..table``) is read from the
+                # schema its catalog gives it, not the connection's default
+                # schema (see ``_qualify_catalog_reference``).
                 table_catalog = table.catalog or default_catalog
                 schema_default = (
                     None if table.schema else database.get_default_schema(table_catalog)
                 )
-                tables = {table.qualify(catalog=table_catalog, schema=schema_default)}
+                tables, unresolved = self._qualify_catalog_reference(
+                    database, table, table_catalog, schema_default
+                )
+                if len(tables) > 1:
+                    expanded_references.add((table.catalog, table.table))
+                if unresolved:
+                    unresolved_tables |= tables
 
             denied = set()
 
@@ -8067,6 +8202,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             # are skipped and every referenced table must resolve to a
             # registered Superset dataset the user can access. Other callers
             # keep the existing semantics.
+            datasets_by_reference: dict[
+                tuple[str | None, str], dict[str | None, list[SqlaTable]]
+            ] = {}
             for table_ in tables:
                 # Normalize a self-referential catalog to ``None`` so both
                 # checks below agree -- matching how the permission/dataset
@@ -8126,16 +8264,36 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # SqlaTables in any schema, which the database engine may
                 # then resolve to a different schema via search_path. The
                 # dataset-match check would be against the wrong row.
-                if force_dataset_match and not table_.schema:
+                if (force_dataset_match or table_ in unresolved_tables) and (
+                    not table_.schema
+                ):
                     denied.add(table_)
                     continue
 
-                datasources = SqlaTable.query_datasources_by_name(
-                    database,
-                    table_.table,
-                    schema=table_.schema,
-                    catalog=effective_catalog,
-                )
+                reference = (effective_catalog, table_.table)
+                if reference in expanded_references:
+                    # Fetch once per expanded reference, but authorize each exact
+                    # schema separately. A dataset in another schema is no grant.
+                    if reference not in datasets_by_reference:
+                        by_schema: dict[str | None, list[SqlaTable]] = {}
+                        for candidate in SqlaTable.query_datasources_by_name(
+                            database, table_.table, catalog=effective_catalog
+                        ):
+                            if candidate.catalog == effective_catalog:
+                                by_schema.setdefault(candidate.schema, []).append(
+                                    candidate
+                                )
+                        datasets_by_reference[reference] = by_schema
+                    datasources = datasets_by_reference[reference].get(
+                        table_.schema, []
+                    )
+                else:
+                    datasources = SqlaTable.query_datasources_by_name(
+                        database,
+                        table_.table,
+                        schema=table_.schema,
+                        catalog=effective_catalog,
+                    )
                 for datasource_ in datasources:
                     # Under strict scoping the statement names a physical table
                     # directly, so only a physical dataset describes the same
@@ -8213,7 +8371,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             self.raise_for_unsupported_guest_rls(datasource)
 
             if not self.has_datasource_access(
-                datasource, form_data, allow_editorship=allow_editorship
+                datasource,
+                form_data,
+                allow_editorship=allow_editorship,
+                query_context=query_context,
             ):
                 raise SupersetSecurityException(
                     self.get_datasource_access_error_object(datasource)

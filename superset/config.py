@@ -857,9 +857,6 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # doesn't work with all nested types.
     # @lifecycle: development
     "PRESTO_EXPAND_DATA": False,
-    # Enable Table V2 time comparison feature
-    # @lifecycle: development
-    "TABLE_V2_TIME_COMPARISON_ENABLED": False,
     # Shows the Tree query mode in Table V2 (AG Grid table)
     # @lifecycle: development
     "TABLE_V2_TREE_MODE_ENABLED": False,
@@ -3553,6 +3550,8 @@ SESSION_SERVER_SIDE = False
 # SESSION_SERVER_SIDE = True
 # SESSION_TYPE = "redis"
 # SESSION_REDIS = Redis(host="localhost", port=6379, db=0)
+#
+# With SESSION_TYPE = "sqlalchemy" the sessions are stored in the metadata database.
 #
 # Other possible config options and backends:
 # # https://flask-session.readthedocs.io/en/latest/config.html

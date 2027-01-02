@@ -99,6 +99,12 @@ PATTERNS = {
         # frontend tree; a change to one must run the Python side too.
         r"^superset-frontend/src/features/canvas/gridCases\.json$",
         r"^superset-frontend/src/dashboard/util/tabUrlNamesCases\.json$",
+        # tests/unit_tests/mcp_service/chart/test_chart_guidance.py reads the
+        # frontend's chart keys, so a new chart type must run the Python side.
+        r"^superset-frontend/packages/superset-ui-core/src/chart/types/VizType\.ts$",
+        r"^superset-frontend/plugins/preset-chart-deckgl/src/preset\.ts$",
+        r"^superset-frontend/src/visualizations/presets/",
+        r"^superset-frontend/src/setup/setupPlugins(Extra)?\.ts$",
         # Python tests read these docs inputs; docs-only edits must run them.
         r"^docs/admin_docs/configuration/mcp-server\.mdx$",
         r"^docs/admin_docs/security/security\.mdx$",
@@ -218,6 +224,7 @@ PATTERNS = {
         r"^superset/integrations/teams/models\.py$",
         r"^superset/utils/core\.py$",
         r"^superset/utils/database\.py$",
+        r"^superset/utils/metadata\.py$",
         r"^tests/integration_tests/",
     ],
     # The Translations workflow's catalog checks (babel-extract, and the
@@ -687,16 +694,24 @@ def last_evaluated_sha(
     return before_sha
 
 
+def write_output(name: str, value: str) -> None:
+    """Appends one `name=value` line to the step's output file."""
+    output_path = os.getenv("GITHUB_OUTPUT") or "/tmp/GITHUB_OUTPUT.txt"  # noqa: S108
+    with open(output_path, "a", encoding="utf-8") as output_file:
+        print(f"{name}={value}", file=output_file)
+
+
 def push_changed_files(repo: str, sha: str) -> Optional[list[str]]:
     """Files a push event changes, or None when every group should run."""
     event = get_push_event()
     before_sha = event.get("before")
+    last_covered: Optional[str] = None
     if (
         before_sha
         and before_sha != ZERO_SHA
         and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
     ):
-        before_sha = last_evaluated_sha(
+        before_sha = last_covered = last_evaluated_sha(
             repo,
             sha,
             before_sha,
@@ -714,6 +729,11 @@ def push_changed_files(repo: str, sha: str) -> Optional[list[str]]:
         # like workflow_dispatch/schedule: every group is changed.
         print("forced or new-branch push, assuming all changed")
         return None
+    if last_covered:
+        # The commit this run is diffed from, for jobs that report which
+        # commits a run covers. Not written when every group runs instead (no
+        # earlier run in reach, or a forced push): the base is unknown there.
+        write_output("last-evaluated-sha", last_covered)
     files = changed_files_push(repo, sha, before_sha)
     print("Files touched by push:")
     print_files(files)

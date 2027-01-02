@@ -51,3 +51,33 @@ test('leaves increaseColor and decreaseColor undefined when unset', () => {
   expect(result.increaseColor).toBeUndefined();
   expect(result.decreaseColor).toBeUndefined();
 });
+
+test.each([
+  ['a loss against zero', -500, 0, -1],
+  ['a loss against no value', -500, null, -1],
+  ['zero against a loss', 0, -400, 1],
+  ['a gain against zero', 500, 0, 1],
+  ['zero against a gain', 0, 400, -1],
+])(
+  'the comparison of %s takes the direction of the change',
+  (_, current, previous, percent) => {
+    const result = transformProps(
+      new ChartProps({
+        width: 400,
+        height: 300,
+        formData: {
+          datasource: '1__table',
+          viz_type: 'pop_kpi',
+          metric: 'count',
+          time_compare: ['1 year ago'],
+        },
+        queriesData: [
+          { data: [{ count: current, 'count__1 year ago': previous }] },
+        ],
+        datasource: { metrics: [] },
+      } as unknown as ConstructorParameters<typeof ChartProps>[0]),
+    );
+
+    expect(result.percentDifferenceNumber).toBe(percent);
+  },
+);

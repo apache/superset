@@ -1910,6 +1910,43 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # channel observes, so the call changes shared state even though it
             # reads like a SELECT.
             "PG_NOTIFY",
+            # Replication slot and origin management: creating, copying,
+            # advancing or consuming a slot (pg_logical_slot_get_changes
+            # advances it) changes shared replication state.
+            "PG_CREATE_PHYSICAL_REPLICATION_SLOT",
+            "PG_CREATE_LOGICAL_REPLICATION_SLOT",
+            "PG_COPY_PHYSICAL_REPLICATION_SLOT",
+            "PG_COPY_LOGICAL_REPLICATION_SLOT",
+            "PG_REPLICATION_SLOT_ADVANCE",
+            "PG_LOGICAL_SLOT_GET_CHANGES",
+            "PG_LOGICAL_SLOT_GET_BINARY_CHANGES",
+            "PG_SYNC_REPLICATION_SLOTS",
+            "PG_REPLICATION_ORIGIN_CREATE",
+            "PG_REPLICATION_ORIGIN_DROP",
+            "PG_REPLICATION_ORIGIN_ADVANCE",
+            "PG_REPLICATION_ORIGIN_SESSION_SETUP",
+            "PG_REPLICATION_ORIGIN_SESSION_RESET",
+            "PG_REPLICATION_ORIGIN_XACT_SETUP",
+            "PG_REPLICATION_ORIGIN_XACT_RESET",
+            # Recovery, WAL and backup control.
+            "PG_PROMOTE",
+            "PG_WAL_REPLAY_PAUSE",
+            "PG_WAL_REPLAY_RESUME",
+            "PG_BACKUP_START",
+            "PG_BACKUP_STOP",
+            "PG_LOG_STANDBY_SNAPSHOT",
+            "PG_LOG_BACKEND_MEMORY_CONTEXTS",
+            # Catalog writers.
+            "PG_IMPORT_SYSTEM_COLLATIONS",
+            "PG_EXTENSION_CONFIG_DUMP",
+            # Statistics resets, siblings of pg_stat_reset.
+            "PG_STAT_RESET_SHARED",
+            "PG_STAT_RESET_SINGLE_TABLE_COUNTERS",
+            "PG_STAT_RESET_SINGLE_FUNCTION_COUNTERS",
+            "PG_STAT_RESET_SLRU",
+            "PG_STAT_RESET_REPLICATION_SLOT",
+            "PG_STAT_RESET_SUBSCRIPTION_STATS",
+            "PG_STAT_STATEMENTS_RESET",
         }
     )
 
@@ -1945,6 +1982,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "REFRESH",  # REFRESH MATERIALIZED VIEW
             "REINDEX",
             "VACUUM",
+            # ClickHouse SYSTEM STOP/START MERGES, FLUSH LOGS, RELOAD, DROP
+            # CACHE, etc. control server state and have no structured node.
+            "SYSTEM",
             # StarRocks/MySQL-family admin and job-control commands that
             # sqlglot has no structured node for, so every form always falls
             # back to an opaque exp.Command with one of these heads:
@@ -2116,6 +2156,17 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             Dialects.POSTGRES,
             Dialects.REDSHIFT,
             Dialects.TSQL,
+        }
+    )
+
+    # SQLite pragmas whose assignment form writes to the database file header
+    # or changes its on-disk journal mode. Names are uppercased for comparison.
+    _WRITE_PRAGMA_NAMES: frozenset[str] = frozenset(
+        {
+            "USER_VERSION",
+            "APPLICATION_ID",
+            "SCHEMA_VERSION",
+            "JOURNAL_MODE",
         }
     )
 
@@ -3092,6 +3143,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # object. Structured on Snowflake, so the exp.Command fallback
             # never sees it there.
             exp.Undrop,
+            # Spark `CACHE TABLE` / `UNCACHE TABLE` materialize or evict a
+            # table in the shared cache (`CACHE TABLE t AS SELECT ...` also
+            # registers a new view). Structured nodes, so the exp.Command
+            # fallback never sees them.
+            exp.Cache,
+            exp.Uncache,
         )
 
         if self._parsed.find(*mutating_nodes):
@@ -3123,6 +3180,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "IMPORT_DATABASE",
                 "COPY_DATABASE",
             }:
+                return True
+            # SQLite header pragmas such as `PRAGMA user_version = 42` (or the
+            # call form `PRAGMA user_version(42)`) write to the database file.
+            # Both forms parse to an `exp.EQ` body, as does the read-only
+            # `table_info(t)`, so they are matched by name; the bare form
+            # (`PRAGMA user_version`) parses to an `exp.Var` and stays a read.
+            if (
+                isinstance(pragma_body, exp.EQ)
+                and pragma_body.this.name.upper() in self._WRITE_PRAGMA_NAMES
+            ):
                 return True
 
         if self._has_select_into_table():
@@ -3826,6 +3893,30 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if not orderby and (distinct := select.args.get("distinct")):
             result = f"{generator.generate(distinct.copy())} {result}"
         return result
+
+    def format_where_clause(self) -> str:
+        """Unwrap a synthetic ``SELECT 1 WHERE <condition>`` using its parsed WHERE.
+
+        The condition is parsed in predicate position, so a dialect that reads
+        ``name = <expr>`` in a select list as an alias keeps it a comparison.
+        Any clause besides the WHERE means the text was more than one
+        condition, and is refused rather than dropped.
+        """
+        select = self._parsed
+        if not isinstance(select, exp.Select):
+            raise SupersetParseError("Expected a SELECT statement")
+        where = select.args.get("where")
+        if where is None or any(
+            value
+            for key, value in select.args.items()
+            if key not in ("expressions", "where")
+        ):
+            raise SupersetParseError("Expected a single WHERE condition")
+        condition = where.this.copy()
+        condition.add_comments(where.comments)
+        return _normalized_generator(
+            self._dialect, pretty=False, comments=True
+        ).generate(condition)
 
     def get_settings(self) -> dict[str, str | bool]:
         """
@@ -5577,6 +5668,37 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
+def _find_copy_read_tables(statement: exp.Copy) -> list[exp.Table]:
+    """
+    Find the bare table a ``COPY`` unload reads, if any.
+
+    A COPY unload reads a bare table without building a SELECT scope for
+    scope traversal to walk, so the read table is taken directly off the
+    node: ``COPY <table> TO ...`` (kind=False) reads its target, and
+    ``COPY INTO @stage/'<location>' FROM <table>`` reads the table in
+    ``files`` while its target is the stage/location pseudo-table (a
+    variable for ``@stage``, a literal for a quoted location). The load
+    forms write their target, which extraction leaves out like other
+    write targets. A query-form unload is covered by scope traversal
+    instead.
+    """
+    target = statement.this
+    if isinstance(target, exp.Schema):
+        target = target.this
+    if isinstance(target, exp.Table) and isinstance(
+        target.this, (exp.Var, exp.Literal)
+    ):
+        return [
+            source
+            for source in statement.args.get("files") or []
+            if isinstance(source, exp.Table)
+            and not isinstance(source.this, (exp.Var, exp.Literal))
+        ]
+    if statement.args.get("kind") is False and isinstance(target, exp.Table):
+        return [target]
+    return []
+
+
 def _find_table_sources(  # noqa: C901
     statement: exp.Expression,
     dialect: Dialects | None,
@@ -5625,6 +5747,9 @@ def _find_table_sources(  # noqa: C901
         if isinstance(inner, exp.Expression):
             return _find_table_sources(inner, dialect, cte_forward_references)
         return []
+    copy_reads = (
+        _find_copy_read_tables(statement) if isinstance(statement, exp.Copy) else []
+    )
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -5650,9 +5775,9 @@ def _find_table_sources(  # noqa: C901
         # scope traversal raise rather than just skip that operand. Fall
         # back to a flat scan so table extraction stays best-effort instead
         # of blowing up the whole statement.
-        return list(statement.find_all(exp.Table))
+        return copy_reads + list(statement.find_all(exp.Table))
 
-    return [
+    return copy_reads + [
         source
         for scope in scopes
         for source in _find_scope_table_reads(scope, dialect, cte_forward_references)

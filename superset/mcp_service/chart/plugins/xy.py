@@ -29,6 +29,7 @@ from superset.mcp_service.chart.chart_utils import (
     create_metric_object,
     map_xy_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -214,6 +215,50 @@ class XYChartPlugin(BaseChartPlugin):
 
     chart_type = "xy"
     display_name = "Line / Bar / Area / Scatter Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "trend",
+            "comparison",
+            "part_to_whole",
+            "correlation",
+        ),
+        question=(
+            "How does a value change over time (line, area), or differ between "
+            "categories (bar)?"
+        ),
+        data=(
+            "One `x` column and one or more numeric `y` metrics. Set `time_grain` "
+            "for a temporal `x`. Use `kind` 'line' for ordered x values, 'bar' for "
+            "categories, 'area' with `stacked` for additive parts over time, and "
+            "'scatter' for unconnected points. Keep `group_by` to about 7 series, "
+            "or set `series_limit`."
+        ),
+        method=(
+            "Each `y` metric is aggregated per `x` value and series, so 'scatter' "
+            "also draws one aggregated point per `x` value, not one point per row. "
+            "Position on a common scale is the encoding people read most "
+            "accurately. A bar encodes its value as length, so its axis must "
+            "include zero; a line may start elsewhere. A stacked total is only "
+            "meaningful for additive metrics. The time grain sets the smoothing: a "
+            "coarse grain hides cycles shorter than twice its length, and the "
+            "first and last buckets may be incomplete."
+        ),
+        avoid=(
+            "Lines across unordered categories, which imply a trend that does not "
+            "exist; stacking averages, ratios or distinct counts; metrics with "
+            "different units on one axis; more than about 7 overlapping series."
+        ),
+        alternatives={
+            "mixed_timeseries": ("two metrics with different units share a time axis"),
+            "histogram": (
+                "the spread of one numeric column matters, not its aggregate"
+            ),
+            "bubble_v2": (
+                "the relation between two measures is wanted, one point per entity"
+            ),
+            "waterfall": ("the steps that add up to a net change matter"),
+        },
+    )
     resizes_saved_preview = True
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "echarts_timeseries_line": "Line Chart",
