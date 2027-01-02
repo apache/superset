@@ -900,6 +900,17 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             raise
 
     @classmethod
+    def get_dbapi_mapped_exception(cls, exception: Exception) -> Exception:
+        """
+        Keep an HTTP 401 as the raw ``HttpError``: the OAuth2 refresh and retry
+        wrappers recognize it through ``needs_oauth2``, which a mapped Superset
+        exception would no longer satisfy.
+        """
+        if cls.needs_oauth2(exception):
+            return exception
+        return super().get_dbapi_mapped_exception(exception)
+
+    @classmethod
     def get_dbapi_exception_mapping(cls) -> dict[type[Exception], type[Exception]]:
         # pylint: disable=import-outside-toplevel
         from requests import exceptions as requests_exceptions
@@ -915,6 +926,8 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
             ) -> type[Exception] | None:
                 if static := static_mapping.get(item):
                     return static
+                if issubclass(item, trino_exceptions.HttpError):
+                    return SupersetDBAPIConnectionError
                 if issubclass(item, trino_exceptions.InternalError):
                     return SupersetDBAPIDatabaseError
                 if issubclass(item, trino_exceptions.OperationalError):

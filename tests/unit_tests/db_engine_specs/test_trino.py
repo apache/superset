@@ -2482,15 +2482,47 @@ def test_get_dbapi_exception_mapping_matches_subclasses(
     assert mapping.get(exception) == SupersetDBAPIOperationalError
 
 
-@pytest.mark.parametrize("exception", [Http502Error, IntegrityError])
+@pytest.mark.parametrize("exception", [HttpError, Http502Error])
+def test_get_dbapi_exception_mapping_maps_http_errors(
+    exception: type[Exception],
+) -> None:
+    """
+    Trino's client raises ``HttpError`` (and its 5xx subclasses) when the server
+    answers with an unexpected HTTP status; these are connectivity failures.
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    mapping = TrinoEngineSpec.get_dbapi_exception_mapping()
+
+    assert mapping.get(exception) == SupersetDBAPIConnectionError
+
+
+def test_get_dbapi_mapped_exception_keeps_unauthorized_http_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A 401 stays a raw ``HttpError`` so the OAuth2 wrappers still recognize it,
+    while other HTTP errors are mapped.
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    unauthorized = HttpError("error 401: Unauthorized")
+    mocker.patch.object(TrinoEngineSpec, "needs_oauth2", return_value=True)
+    assert TrinoEngineSpec.get_dbapi_mapped_exception(unauthorized) is unauthorized
+
+    mocker.patch.object(TrinoEngineSpec, "needs_oauth2", return_value=False)
+    mapped = TrinoEngineSpec.get_dbapi_mapped_exception(HttpError("error 404"))
+    assert isinstance(mapped, SupersetDBAPIConnectionError)
+
+
+@pytest.mark.parametrize("exception", [IntegrityError])
 def test_get_dbapi_exception_mapping_ignores_unmapped_exceptions(
     exception: type[Exception],
 ) -> None:
     """
     Exceptions outside the three mapped categories fall through to the caller's
-    default: Trino's HTTP 5xx errors subclass ``HttpError`` (not a
-    ``DatabaseError``), and ``IntegrityError`` subclasses ``DatabaseError``
-    directly rather than one of the handled subclasses.
+    default: ``IntegrityError`` subclasses ``DatabaseError`` directly rather
+    than one of the handled subclasses.
     """
     from superset.db_engine_specs.trino import TrinoEngineSpec
 

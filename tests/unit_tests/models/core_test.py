@@ -3507,6 +3507,34 @@ def test_function_names_warns_on_superset_dbapi_operational_error(
     assert not logger.error.called
 
 
+def test_function_names_warns_when_trino_http_error_hits_raw_cursor(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``SHOW FUNCTIONS`` runs on a raw DB-API cursor, so no SQLAlchemy listener
+    marks the failure. The engine spec still maps Trino's ``HttpError`` to a
+    Superset DBAPI error, which is logged as a warning rather than an error.
+    """
+    from trino.exceptions import HttpError
+
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    database = Database(database_name="db", sqlalchemy_uri="trino://host/")
+    cursor = mocker.MagicMock()
+    cursor.execute.side_effect = HttpError("error 404: page not found")
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    mocker.patch.object(database, "get_db_engine_spec", return_value=TrinoEngineSpec)
+    mocker.patch.object(database, "is_oauth2_enabled", return_value=False)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
 def _login_rejecting_database(mocker: MockerFixture, engine: Any) -> Database:
     """A database with a user token that its engine rejects at login."""
     database = Database(database_name="login_db", sqlalchemy_uri="snowflake://")
