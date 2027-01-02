@@ -34,6 +34,33 @@ const NewColorBreakpointFormatPlaceholder = styled('div')`
   left: 0;
 `;
 
+const getNextBreakpointId = (breakpoints: ColorBreakpointType[]): number =>
+  breakpoints.reduce(
+    (maxId, bp) => (typeof bp.id === 'number' && bp.id > maxId ? bp.id : maxId),
+    -1,
+  ) + 1;
+
+const normalizeBreakpointIds = (
+  breakpoints: ColorBreakpointType[],
+): ColorBreakpointType[] => {
+  const seenIds = new Set<number>();
+  let nextId = getNextBreakpointId(breakpoints);
+
+  return breakpoints.map(bp => {
+    if (typeof bp.id === 'number' && !seenIds.has(bp.id)) {
+      seenIds.add(bp.id);
+      return bp;
+    }
+    const id = nextId;
+    nextId += 1;
+    seenIds.add(id);
+    return {
+      ...bp,
+      id,
+    };
+  });
+};
+
 const ColorBreakpointsControl = ({
   onChange,
   ...props
@@ -41,7 +68,11 @@ const ColorBreakpointsControl = ({
   const [popoverVisible, setPopoverVisible] = useState(false);
   const [colorBreakpoints, setColorBreakpoints] = useState<
     ColorBreakpointType[]
-  >(props?.value ? props?.value : DEFAULT_COLOR_BREAKPOINTS);
+  >(() =>
+    normalizeBreakpointIds(
+      props?.value ? props.value : DEFAULT_COLOR_BREAKPOINTS,
+    ),
+  );
 
   useEffect(() => {
     onChange?.(colorBreakpoints);
@@ -60,7 +91,7 @@ const ColorBreakpointsControl = ({
       ...colorBreakpoints,
       {
         ...breakpoint,
-        id: colorBreakpoints.length,
+        id: getNextBreakpointId(colorBreakpoints),
       },
     ]);
     togglePopover(false);
@@ -79,7 +110,7 @@ const ColorBreakpointsControl = ({
     const newBreakpoints = [...colorBreakpoints];
     newBreakpoints[index] = {
       ...breakpoint,
-      id: index,
+      id: colorBreakpoints[index]?.id ?? getNextBreakpointId(colorBreakpoints),
     };
     setColorBreakpoints(newBreakpoints);
   };

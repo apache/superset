@@ -221,3 +221,129 @@ test('should assign incremental IDs to new breakpoints', async () => {
 
   expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ id: 0 })]);
 });
+
+test('should detect overlap when editing a breakpoint added after deleting another', async () => {
+  const initialBreakpoints: ColorBreakpointType[] = [
+    {
+      id: 0,
+      color: { r: 255, g: 0, b: 0, a: 1 },
+      minValue: 0,
+      maxValue: 10,
+    },
+    {
+      id: 1,
+      color: { r: 0, g: 255, b: 0, a: 1 },
+      minValue: 11,
+      maxValue: 20,
+    },
+    {
+      id: 2,
+      color: { r: 0, g: 0, b: 255, a: 1 },
+      minValue: 21,
+      maxValue: 30,
+    },
+  ];
+  const onChange = jest.fn();
+
+  renderComponent({ value: initialBreakpoints, onChange });
+
+  // Delete 0 - 10
+  const removeButtons = screen.getAllByTestId('remove-control-button');
+  await userEvent.click(removeButtons[0]);
+
+  expect(screen.queryByText('0 - 10')).not.toBeInTheDocument();
+
+  // Add 31 - 40 (receives unique id: 3)
+  await userEvent.click(screen.getByText('Click to add new breakpoint'));
+  await userEvent.type(screen.getByTestId('min-value-input'), '31');
+  await userEvent.type(screen.getByTestId('max-value-input'), '40');
+
+  await waitFor(() => {
+    expect(screen.getByTestId('save-button')).toBeEnabled();
+  });
+
+  await userEvent.click(screen.getByTestId('save-button'));
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(screen.getByText('31 - 40')).toBeInTheDocument();
+
+  // Edit 31 - 40 to 31 - 41 and save this valid edit
+  await userEvent.click(screen.getByText('31 - 40'));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  const validEditMaxInput = screen.getByTestId('max-value-input');
+  await userEvent.clear(validEditMaxInput);
+  await userEvent.type(validEditMaxInput, '41');
+
+  await waitFor(() => {
+    expect(screen.getByTestId('save-button')).toBeEnabled();
+  });
+
+  await userEvent.click(screen.getByTestId('save-button'));
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(screen.getByText('31 - 41')).toBeInTheDocument();
+  expect(onChange).toHaveBeenLastCalledWith(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 3, minValue: 31, maxValue: 41 }),
+    ]),
+  );
+
+  // Edit 31 - 41 to 25 - 35 (overlaps with 21 - 30)
+  await userEvent.click(screen.getByText('31 - 41'));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  const minInput = screen.getByTestId('min-value-input');
+  const maxInput = screen.getByTestId('max-value-input');
+
+  await userEvent.clear(minInput);
+  await userEvent.type(minInput, '25');
+  await userEvent.clear(maxInput);
+  await userEvent.type(maxInput, '35');
+
+  await waitFor(() => {
+    expect(
+      screen.getAllByText('The values overlap other breakpoint values').length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByTestId('save-button')).toBeDisabled();
+  });
+});
+
+test('should normalize persisted duplicate breakpoint IDs and detect overlap on edit', async () => {
+  const duplicateIdBreakpoints: ColorBreakpointType[] = [
+    {
+      id: 2,
+      color: { r: 255, g: 0, b: 0, a: 1 },
+      minValue: 21,
+      maxValue: 30,
+    },
+    {
+      id: 2,
+      color: { r: 0, g: 255, b: 0, a: 1 },
+      minValue: 31,
+      maxValue: 40,
+    },
+  ];
+  const onChange = jest.fn();
+
+  renderComponent({ value: duplicateIdBreakpoints, onChange });
+
+  // Edit the second breakpoint (31 - 40) to 25 - 40 (overlaps with 21 - 30)
+  await userEvent.click(screen.getByText('31 - 40'));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  const minInput = screen.getByTestId('min-value-input');
+  await userEvent.clear(minInput);
+  await userEvent.type(minInput, '25');
+
+  await waitFor(() => {
+    expect(
+      screen.getAllByText('The values overlap other breakpoint values').length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByTestId('save-button')).toBeDisabled();
+  });
+});
