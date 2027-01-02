@@ -195,6 +195,7 @@ const controlsOrder: ControlKey[] = [
   'multiSelect',
   'searchAllOptions',
   'inverseSelection',
+  'hideWhenEmpty',
 ];
 
 export const StyledFormItem = styled(FormItem)<{ expanded: boolean }>`
@@ -591,6 +592,20 @@ const FiltersConfigForm = (
     [],
   );
 
+  const selectionsReset =
+    !!formFilter?.semantic_selection_version &&
+    formFilter.semantic_selection_version !==
+      (filterToEdit ?? customizationToEdit)?.targets?.[0]
+        ?.semantic_selection_version;
+
+  const [hasDefaultValue, isRequired, defaultValueTooltip, setHasDefaultValue] =
+    useDefaultValue(
+      formFilter,
+      selectionsReset ? undefined : filterToEdit,
+      selectionsReset ? undefined : customizationToEdit,
+      defaultRequiredByLimits,
+    );
+
   const {
     controlItems = {},
     mainControlItems = {},
@@ -609,6 +624,7 @@ const FiltersConfigForm = (
         filterToEdit,
         customizationToEdit,
         formFilter,
+        hasDefaultValue,
         removed: isRemoved,
       })
     : {};
@@ -790,11 +806,6 @@ const FiltersConfigForm = (
     )?.groupableColumns;
   }
 
-  const selectionsReset =
-    !!formFilter?.semantic_selection_version &&
-    formFilter.semantic_selection_version !==
-      (filterToEdit ?? customizationToEdit)?.targets?.[0]
-        ?.semantic_selection_version;
   // A control must not be saved against a versioned semantic view without the
   // view's current selection version. This applies only when the editor
   // changed the control in this session: a new control, a changed type,
@@ -849,14 +860,6 @@ const FiltersConfigForm = (
       setErroredFilters(prev => prev.filter(id => id !== filterId));
     }
   }, [selectionVersionBlocksSave, filterId, form, setErroredFilters]);
-
-  const [hasDefaultValue, isRequired, defaultValueTooltip, setHasDefaultValue] =
-    useDefaultValue(
-      formFilter,
-      selectionsReset ? undefined : filterToEdit,
-      selectionsReset ? undefined : customizationToEdit,
-      defaultRequiredByLimits,
-    );
 
   const {
     defaultCheck,
@@ -1104,6 +1107,10 @@ const FiltersConfigForm = (
   const hasAdhoc = formFilter?.adhoc_filters?.length > 0;
 
   const defaultToFirstItem = formFilter?.controlValues?.defaultToFirstItem;
+  // A filter that hides itself must not filter anything, so it cannot get a
+  // default value. An existing default stays editable so it can be removed.
+  const defaultValueBlockedByHideWhenEmpty =
+    !!formFilter?.controlValues?.hideWhenEmpty && !hasDefaultValue;
 
   const initialDefaultValue =
     !selectionsReset &&
@@ -2605,7 +2612,8 @@ const FiltersConfigForm = (
                               disabled={
                                 isRequired ||
                                 defaultToFirstItem ||
-                                defaultRequiredByLimits
+                                defaultRequiredByLimits ||
+                                defaultValueBlockedByHideWhenEmpty
                               }
                               initialValue={hasDefaultValue}
                               title={
@@ -2617,7 +2625,13 @@ const FiltersConfigForm = (
                                       )
                                     : t('Filter has default value')
                               }
-                              tooltip={defaultValueTooltip}
+                              tooltip={
+                                defaultValueBlockedByHideWhenEmpty
+                                  ? t(
+                                      'Not available with "Hide filter when it has no values".',
+                                    )
+                                  : defaultValueTooltip
+                              }
                               onChange={value => {
                                 setHasDefaultValue(value);
                                 if (!value) {

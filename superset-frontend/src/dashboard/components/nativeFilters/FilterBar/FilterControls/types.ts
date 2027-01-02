@@ -57,4 +57,10 @@ export interface FilterControlProps extends BaseFilterProps {
   cascadeReinitTrigger?: number;
   onClearAllComplete?: () => void;
   onCascadeReinitComplete?: () => void;
+  /**
+   * Reports whether the options query of a filter with "Hide filter when it
+   * has no values" returned no values. Only settled results are reported.
+   * Takes the filter id so one stable callback can serve every filter.
+   */
+  onOptionsEmptyChange?: (filterId: string, isEmpty: boolean) => void;
 }

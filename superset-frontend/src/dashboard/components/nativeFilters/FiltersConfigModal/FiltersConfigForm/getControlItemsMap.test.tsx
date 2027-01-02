@@ -430,3 +430,174 @@ test('enabling auto-select preserves a nonempty configured default', async () =>
   await userEvent.click(screen.getByRole('checkbox'));
   expect(setNativeFilterFieldValues).not.toHaveBeenCalled();
 });
+
+const HIDE_WHEN_EMPTY_LABEL = /Hide filter when it has no values/;
+const HIDE_WHEN_EMPTY_BLOCKED =
+  'Not available with a default value, "Filter value is required" or "Select first filter value by default".';
+
+const renderSelectControl = (
+  name: string,
+  label: RegExp,
+  controlValues: Record<string, boolean>,
+  defaultDataMask: Filter['defaultDataMask'] = {},
+) => {
+  (getControlItems as jest.Mock).mockReturnValue([findSelectControl(name)]);
+  const props = {
+    ...createProps(),
+    filterToEdit: { ...filterMock, controlValues, defaultDataMask },
+    formFilter: { filterType: 'filter_select', controlValues, defaultDataMask },
+  };
+  // @ts-expect-error: bypass incomplete formFilter type for test
+  renderControlItems(getControlItemsMap(props));
+  return screen.getByRole('checkbox', { name: label });
+};
+
+const expectTooltip = async (checkbox: HTMLElement, text: string) => {
+  // The tooltip hangs on the span around the form item; the disabled
+  // checkbox itself takes no pointer events.
+  const tooltipTrigger = checkbox.closest('.ant-form-item')
+    ?.parentElement as HTMLElement;
+  fireEvent.mouseEnter(tooltipTrigger);
+  expect(await screen.findByText(text)).toBeInTheDocument();
+};
+
+test('the hide-when-empty control is available on a plain Value filter', () => {
+  expect(
+    renderSelectControl('hideWhenEmpty', HIDE_WHEN_EMPTY_LABEL, {}),
+  ).toBeEnabled();
+});
+
+test.each(['enableEmptyFilter', 'defaultToFirstItem'])(
+  'the hide-when-empty control is greyed out with a reason while %s is on',
+  async controlName => {
+    const checkbox = renderSelectControl(
+      'hideWhenEmpty',
+      HIDE_WHEN_EMPTY_LABEL,
+      { [controlName]: true },
+    );
+
+    expect(checkbox).toBeDisabled();
+    await expectTooltip(checkbox, HIDE_WHEN_EMPTY_BLOCKED);
+  },
+);
+
+test('the hide-when-empty control is greyed out while the filter has a default value', async () => {
+  const checkbox = renderSelectControl(
+    'hideWhenEmpty',
+    HIDE_WHEN_EMPTY_LABEL,
+    {},
+    { filterState: { value: ['US'] } },
+  );
+
+  expect(checkbox).toBeDisabled();
+  await expectTooltip(checkbox, HIDE_WHEN_EMPTY_BLOCKED);
+});
+
+test('an empty default value does not block the hide-when-empty control', () => {
+  expect(
+    renderSelectControl(
+      'hideWhenEmpty',
+      HIDE_WHEN_EMPTY_LABEL,
+      {},
+      { filterState: { value: null } },
+    ),
+  ).toBeEnabled();
+});
+
+test.each([
+  ['enableEmptyFilter', /Filter value is required/],
+  ['defaultToFirstItem', /Select first filter value by default/],
+])(
+  '%s is greyed out with a reason while hide-when-empty is on',
+  async (controlName, label) => {
+    const checkbox = renderSelectControl(controlName, label, {
+      hideWhenEmpty: true,
+    });
+
+    expect(checkbox).toBeDisabled();
+    await expectTooltip(
+      checkbox,
+      'Not available with "Hide filter when it has no values".',
+    );
+  },
+);
+
+test('a checked control stays enabled so a conflicting saved combination can be undone', () => {
+  const checkbox = renderSelectControl('hideWhenEmpty', HIDE_WHEN_EMPTY_LABEL, {
+    hideWhenEmpty: true,
+    enableEmptyFilter: true,
+  });
+
+  expect(checkbox).toBeEnabled();
+});
+
+test('the hide-when-empty control is greyed out once "Filter has default value" is checked, before a value is picked', () => {
+  (getControlItems as jest.Mock).mockReturnValue([
+    findSelectControl('hideWhenEmpty'),
+  ]);
+  const props = {
+    ...createProps(),
+    hasDefaultValue: true,
+    formFilter: { filterType: 'filter_select', controlValues: {} },
+  };
+  // @ts-expect-error: bypass incomplete formFilter type for test
+  renderControlItems(getControlItemsMap(props));
+
+  expect(
+    screen.getByRole('checkbox', { name: HIDE_WHEN_EMPTY_LABEL }),
+  ).toBeDisabled();
+});
+
+test.each([
+  ['a scalar 0 default saved outside the modal', { filterState: { value: 0 } }],
+  ['no default left in the form', null],
+])(
+  'the hide-when-empty control follows the form mask when the default checkbox is off: %s',
+  (_, defaultDataMask) => {
+    (getControlItems as jest.Mock).mockReturnValue([
+      findSelectControl('hideWhenEmpty'),
+    ]);
+    const props = {
+      ...createProps(),
+      hasDefaultValue: false,
+      filterToEdit: {
+        ...filterMock,
+        controlValues: {},
+        defaultDataMask: { filterState: { value: 0 } },
+      },
+      formFilter: {
+        filterType: 'filter_select',
+        controlValues: {},
+        defaultDataMask,
+      },
+    };
+    // @ts-expect-error: bypass incomplete formFilter type for test
+    renderControlItems(getControlItemsMap(props));
+
+    const checkbox = screen.getByRole('checkbox', {
+      name: HIDE_WHEN_EMPTY_LABEL,
+    });
+    expect((checkbox as HTMLInputElement).disabled).toBe(!!defaultDataMask);
+  },
+);
+
+test('a control checked in this form is still greyed out by a conflicting control', () => {
+  (getControlItems as jest.Mock).mockReturnValue([
+    findSelectControl('autoSelectSingleValue'),
+  ]);
+  const props = {
+    ...createProps(),
+    formFilter: {
+      filterType: 'filter_select',
+      controlValues: { autoSelectSingleValue: true, inverseSelection: true },
+    },
+  };
+  // @ts-expect-error: bypass incomplete formFilter type for test
+  renderControlItems(getControlItemsMap(props));
+
+  expect(
+    screen.getByRole('checkbox', {
+      name: /Auto-select when only one value is available/,
+    }),
+  ).toBeDisabled();
+});

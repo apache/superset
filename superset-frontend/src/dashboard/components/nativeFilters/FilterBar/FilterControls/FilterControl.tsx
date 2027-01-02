@@ -58,6 +58,7 @@ const FilterControl = ({
   onClearAllComplete,
   cascadeReinitTrigger,
   onCascadeReinitComplete,
+  onOptionsEmptyChange,
 }: FilterControlProps) => {
   const portalNode = useMemo(() => createHtmlPortalNode(), []);
   const [isFilterActive, setIsFilterActive] = useState(false);
@@ -169,6 +170,7 @@ const FilterControl = ({
           onClearAllComplete={onClearAllComplete}
           cascadeReinitTrigger={cascadeReinitTrigger}
           onCascadeReinitComplete={onCascadeReinitComplete}
+          onOptionsEmptyChange={onOptionsEmptyChange}
         />
       </InPortal>
       <FilterControlContainer
