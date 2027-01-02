@@ -13472,6 +13472,22 @@ def test_has_dynamic_table_source(sql: str, engine: str, expected: bool) -> None
 
 
 @pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("snowflake", "SELECT * FROM TABLE('orders')", True),
+        ("snowflake", "SELECT 1; SELECT * FROM TABLE(?)", True),
+        ("snowflake", "SELECT * FROM IDENTIFIER(?)", True),
+        ("snowflake", "SELECT * FROM IDENTIFIER('orders')", False),
+        ("snowflake", "SELECT * FROM TABLE(GENERATOR(ROWCOUNT => 2))", False),
+        ("postgresql", "SELECT * FROM generate_series(1, 3)", False),
+    ],
+)
+def test_has_unresolved_table_source(engine: str, sql: str, expected: bool) -> None:
+    """Only Snowflake applies the table function rules to the full script."""
+    assert SQLScript(sql, engine).has_unresolved_table_source() is expected
+
+
+@pytest.mark.parametrize(
     ("sql", "orderby", "expected"),
     [
         ("SELECT a, b + 1", False, "a, b + 1"),

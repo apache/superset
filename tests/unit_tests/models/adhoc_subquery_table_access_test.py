@@ -670,6 +670,8 @@ def test_cache_key_scoped_to_viewer_when_subquery_reads_function_source(
             "MAX((SELECT LISTAGG(QUERY_TEXT) "
             "FROM TABLE(INFORMATION_SCHEMA.QUERY_HISTORY())))",
         ),
+        ("snowflake", "MAX((SELECT COUNT(*) FROM TABLE('orders')))"),
+        ("snowflake", "MAX((SELECT COUNT(*) FROM TABLE(?)))"),
         ("snowflake", "MAX((SELECT COUNT(*) FROM TABLE(RESULT_SCAN('01b2'))))"),
         ("snowflake", "MAX((SELECT COUNT(*) FROM TABLE(my_udtf(1))))"),
         ("postgresql", "MAX((SELECT COUNT(*) FROM pg_ls_dir('.')))"),

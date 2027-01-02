@@ -5570,6 +5570,19 @@ class SQLScript:
                 return True
         return False
 
+    def has_unresolved_table_source(self) -> bool:
+        """Check for Snowflake sources whose reads cannot be listed in ``tables``.
+
+        Snowflake uses TABLE() for both table names and table functions. Use
+        the same distinction as custom SQL so a plain IDENTIFIER name and
+        functions that only read their arguments remain usable.
+        """
+        return self.engine == "snowflake" and any(
+            isinstance(statement, SQLStatement)
+            and statement.get_function_table_sources()
+            for statement in self.statements
+        )
+
     def has_opaque_scripting_body(self) -> bool:
         """Check for opaque SQL control flow, excluding metadata and KQL reads."""
         return any(

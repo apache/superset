@@ -78,6 +78,11 @@ assists people when migrating to a new version.
   dictionary is an object defined on the ClickHouse server, not a table
   registered as a dataset, so there is no dataset to match it to. It is read
   with the grants of the database connection.
+- For Snowflake queries checked against individual tables, use a table name
+  such as `marts.orders` or a plain `IDENTIFIER('orders')` in place of
+  `TABLE('orders')` or a runtime table name. Table functions follow the
+  same rules as Snowflake custom SQL above. Users with access to the whole
+  database are unaffected by this SQL Lab change.
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or

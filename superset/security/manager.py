@@ -8055,14 +8055,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         parse_template_params,
                         rendered_sql=rendered_sql,
                     )
-                # Under strict scoping, refuse any statement the parser
+                # Both schema and dataset grants require a known table source.
+                # Under strict scoping, also refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and
                 # non-sqlglot engines such as Kusto KQL whose statement
                 # classes do not produce a sqlglot AST. The per-table
                 # dataset-match check below would be blind to those
                 # references, so fail closed.
-                if (
+                if parse_result.script.has_unresolved_table_source() or (
                     force_dataset_match
                     and parse_result.script.has_unparseable_statement
                 ):
