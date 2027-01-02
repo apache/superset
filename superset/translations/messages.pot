@@ -8488,6 +8488,10 @@ msgstr ""
 msgid "Filter type"
 msgstr ""
 
+#, python-format
+msgid "Filter value %(value)s is not a valid numeric value"
+msgstr ""
+
 msgid "Filter value (case sensitive)"
 msgstr ""
 

@@ -373,6 +373,40 @@ def _physical_column(
     )
 
 
+def _handled_filter_value(
+    dataset: SqlaTable,
+    column: TableColumn,
+    clause: dict[str, Any],
+    op: Any,
+    target_type: Any,
+    is_list: bool,
+) -> Any:
+    """The filter value coerced the way the dataset query path coerces it.
+
+    A value the query path rejects (an empty or non-numeric value on a
+    numeric column) becomes the scope refusal every other unusable filter
+    gets, rather than escaping as a plain tool error.
+    """
+    from superset.exceptions import QueryObjectValidationError
+
+    try:
+        return dataset.filter_values_handler(
+            values=clause["val"],
+            operator=op,
+            target_generic_type=target_type,
+            target_native_type=column.type,
+            is_list_target=is_list,
+            db_engine_spec=dataset.db_engine_spec,
+            db_extra=dataset.db_extra,
+        )
+    except QueryObjectValidationError as ex:
+        raise MCPDashboardScopeError(
+            f"the dashboard filter on {column.column_name!r} has a value that "
+            "is not a number.",
+            _SQL_GUIDANCE,
+        ) from ex
+
+
 def _filter_clause(
     dataset: SqlaTable, column: TableColumn, clause: dict[str, Any]
 ) -> Any:
@@ -405,15 +439,7 @@ def _filter_clause(
     target_type = column_spec.generic_type if column_spec else GenericDataType.STRING
     sqla_col = dataset.convert_tbl_column_to_sqla_col(column)
     is_list = op in (FilterOperator.IN, FilterOperator.NOT_IN)
-    value = dataset.filter_values_handler(
-        values=clause["val"],
-        operator=op,
-        target_generic_type=target_type,
-        target_native_type=column.type,
-        is_list_target=is_list,
-        db_engine_spec=db_engine_spec,
-        db_extra=dataset.db_extra,
-    )
+    value = _handled_filter_value(dataset, column, clause, op, target_type, is_list)
 
     if is_list:
         return _in_list_clause(sqla_col, op, value, column.column_name, db_engine_spec)

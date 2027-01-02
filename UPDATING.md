@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- A filter with an empty or non-numeric value on a numeric column (for
+  example an Explore filter like `amount > ""` typed into the free-text box)
+  now shows a validation error instead of quietly filtering on NULL.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or

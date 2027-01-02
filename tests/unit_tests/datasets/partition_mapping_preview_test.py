@@ -325,6 +325,27 @@ def test_preview_reports_a_parse_error_without_touching_the_engine(
     assert response.json["result"]["error"]
 
 
+def test_preview_reports_a_non_numeric_sample_on_a_numeric_column(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """A sample the chart path would reject is a verdict, not a 500."""
+    dataset.partition_column = "region_key"
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "dt_epoch",
+                "value_transform": "cast(:value as bigint)",
+                "sample_values": ["abc"],
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json["result"]["valid"] is False
+    assert response.json["result"]["reason"] == "validation"
+    assert "not a valid numeric value" in response.json["result"]["error"]
+
+
 def test_preview_rejects_a_non_deterministic_transform(
     client: Any, full_api_access: None, dataset: Any
 ) -> None:
