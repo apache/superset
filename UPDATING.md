@@ -217,8 +217,8 @@ assists people when migrating to a new version.
   milliseconds, as the canvas page gets them. ECharts requests
   keep their other fields and their answers are read as before. A renderer
   that answers 404 or 501 for a type it doesn't draw needs no change: those
-  previews carry a warning instead of an image, and each such answer is logged
-  at `WARNING`.
+  previews answer `rendered: false`, with the reason in `not_rendered_reason`,
+  instead of an image, and each such answer is logged at `WARNING`.
 
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
@@ -3660,7 +3660,13 @@ solr; ocient's 2.0 compatibility is unverified). Installing one of
 these extras continues to pull a SQLAlchemy-1.4-line version of that
 dialect; each package's constraint in `pyproject.toml` documents why.
 
-No application-level configuration changes are required for deployments
+**`SQLALCHEMY_POOL_SIZE`, `SQLALCHEMY_MAX_OVERFLOW`, `SQLALCHEMY_POOL_TIMEOUT`
+and `SQLALCHEMY_POOL_RECYCLE` are deprecated.** flask-sqlalchemy 3 no longer
+reads them. Superset still applies them and logs a warning, but they should move
+to `pool_size`, `max_overflow`, `pool_timeout` and `pool_recycle` in
+`SQLALCHEMY_ENGINE_OPTIONS`.
+
+No other application-level configuration changes are required for deployments
 that don't touch SQLAlchemy directly.
 
 ### New metric aggregates: MEDIAN, Sample Standard Deviation, Sample Variance
