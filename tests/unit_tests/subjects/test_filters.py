@@ -28,11 +28,17 @@ import pytest
 from superset.subjects.types import SubjectType
 
 
-def _make_sm(*, is_admin: bool = False, can_access_all: bool = False) -> MagicMock:
+def _make_sm(
+    *,
+    is_admin: bool = False,
+    can_access_all: bool = False,
+    can_access_all_queries: bool = False,
+) -> MagicMock:
     """Build a mock security_manager with explicit return_value settings."""
     sm = MagicMock()
     sm.is_admin = MagicMock(return_value=is_admin)
     sm.can_access_all_datasources = MagicMock(return_value=can_access_all)
+    sm.can_access_all_queries = MagicMock(return_value=can_access_all_queries)
     sm.can_view_all_published_dashboards = MagicMock(return_value=False)
     sm.can_view_all_dashboards = MagicMock(return_value=False)
     sm.can_view_all_charts = MagicMock(return_value=False)
@@ -169,10 +175,10 @@ def test_chart_filter_uses_viewers_path():
 
 
 def test_report_filter_admin_bypass():
-    """can_access_all_datasources → unfiltered."""
+    """can_access_all_queries → unfiltered."""
     from superset.reports.filters import ReportScheduleFilter
 
-    sm = _make_sm(can_access_all=True)
+    sm = _make_sm(can_access_all_queries=True)
     with patch("superset.reports.filters.security_manager", sm):
         f = ReportScheduleFilter.__new__(ReportScheduleFilter)
         query = MagicMock()

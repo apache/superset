@@ -33,8 +33,19 @@ from superset.views.base import BaseFilter
 
 
 class ReportScheduleFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+    """
+    Scope the schedule listing to report schedules the user can edit.
+
+    The unrestricted branch is gated by ``can_access_all_queries`` rather
+    than ``can_access_all_datasources``: the latter is also granted to
+    stock Alpha, so keying off it would widen the listing beyond editors
+    for every non-admin Alpha user. ``can_access_all_queries`` is the
+    admin-only permission this codebase already uses for the equivalent
+    per-schedule data, matching the sibling ``ReportExecutionLogFilter``.
+    """
+
     def apply(self, query: Query, value: Any) -> Query:
-        if security_manager.can_access_all_datasources():
+        if security_manager.can_access_all_queries():
             return query
 
         return self._apply_editors(query)

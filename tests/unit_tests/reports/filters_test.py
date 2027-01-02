@@ -21,12 +21,32 @@ from unittest.mock import MagicMock, patch
 def test_report_schedule_filter_admin_sees_all(mock_sm: MagicMock) -> None:
     from superset.reports.filters import ReportScheduleFilter
 
-    mock_sm.can_access_all_datasources.return_value = True
+    mock_sm.can_access_all_queries.return_value = True
     query = MagicMock()
     f = ReportScheduleFilter("id", MagicMock())
     result = f.apply(query, None)
     assert result is query
     query.filter.assert_not_called()
+
+
+@patch("superset.reports.filters.security_manager", new_callable=MagicMock)
+def test_report_schedule_filter_stock_alpha_is_scoped(mock_sm: MagicMock) -> None:
+    """
+    Regression test: the unrestricted branch used to key off
+    ``can_access_all_datasources``, which is also granted to stock Alpha
+    (see ``SupersetSecurityManager.ALPHA_ONLY_PERMISSIONS``), widening the
+    schedule listing past the caller's editable schedules for any
+    non-editor Alpha user. The branch must require ``can_access_all_queries``
+    (admin-only) instead, matching the sibling ``ReportExecutionLogFilter``.
+    """
+    from superset.reports.filters import ReportScheduleFilter
+
+    mock_sm.can_access_all_datasources.return_value = True
+    mock_sm.can_access_all_queries.return_value = False
+    query = MagicMock()
+    f = ReportScheduleFilter("id", MagicMock())
+    f.apply(query, None)
+    query.filter.assert_called_once()
 
 
 @patch("superset.reports.filters.security_manager", new_callable=MagicMock)
@@ -36,7 +56,7 @@ def test_report_schedule_filter_non_admin_filtered(
 ) -> None:
     from superset.reports.filters import ReportScheduleFilter
 
-    mock_sm.can_access_all_datasources.return_value = False
+    mock_sm.can_access_all_queries.return_value = False
     mock_sm.user_model.get_user_id.return_value = 1
     mock_sm.user_model.id = 1
     query = MagicMock()
