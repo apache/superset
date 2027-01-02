@@ -266,6 +266,28 @@ def test_boxplot_percentile_incorrect_params():
             percentiles=[10, 90, 10],
         )
 
+    for percentiles in ([-10, 90], [10, 200], [float("nan"), 90], [True, 90]):
+        with pytest.raises(InvalidPostProcessingError):
+            boxplot(
+                df=names_df,
+                groupby=["region"],
+                whisker_type=PostProcessingBoxplotWhiskerType.PERCENTILE,
+                metrics=["cars"],
+                percentiles=percentiles,
+            )
+
+
+@pytest.mark.parametrize("whisker_type", ["bogus", "TUKEY", None, 123])
+def test_boxplot_invalid_whisker_type(whisker_type: object) -> None:
+    """An unknown whisker type must not silently fall back to min/max."""
+    with pytest.raises(InvalidPostProcessingError, match="Invalid whisker_type"):
+        boxplot(
+            df=names_df,
+            groupby=["region"],
+            whisker_type=whisker_type,  # type: ignore[arg-type]
+            metrics=["cars"],
+        )
+
 
 def test_boxplot_type_coercion():
     df = names_df

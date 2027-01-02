@@ -49,8 +49,9 @@ from superset_core.queries.types import (
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
 from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.exceptions import QueryStoppedException
 from superset.models.core import Database
-from superset.sql.parse import LimitMethod, SQLScript
+from superset.sql.parse import LimitMethod, SQLScript, SQLStatement
 from tests.unit_tests.conftest import with_feature_flags
 
 # Note: database, database_with_dml, mock_db_session fixtures and
@@ -268,17 +269,28 @@ def _appends_mutation(sql: str, **kwargs: Any) -> str:
     return sql + "; DROP TABLE users"
 
 
-# Dialects where a read ``SELECT ... INTO t`` round-trips through ``format()``
-# into a mutating ``CREATE TABLE t AS ...``. The up-front gate validates it as a
-# read, but the regenerated text actually executed is a write: the
-# validated-vs-executed gap the re-check closes, deterministic across parser
-# versions (unlike a collapsed-quote round-trip).
+# Dialects where ``SELECT ... INTO t`` round-trips through ``format()`` into
+# ``CREATE TABLE t AS ...``. ``is_mutating()`` classifies the statement as a
+# write up front, so the tests below switch that classification off (see
+# ``select_into_validates_as_read``) to model a statement the up-front gate
+# validates as a read while the regenerated text actually executed is a write:
+# the validated-vs-executed gap the re-check closes, deterministic across
+# parser versions (unlike a collapsed-quote round-trip).
 _SELECT_INTO_DIALECTS = {
     "trino": "trino://user@localhost:8080/catalog",
     "bigquery": "bigquery://project",
     "mysql": "mysql://user:pw@localhost/db",
     "snowflake": "snowflake://user:pw@account/db/schema",
 }
+
+
+@pytest.fixture
+def select_into_validates_as_read(mocker: MockerFixture) -> None:
+    """
+    Make ``SELECT ... INTO t`` validate as a read, leaving only its
+    regenerated ``CREATE TABLE t AS ...`` text classified as a write.
+    """
+    mocker.patch.object(SQLStatement, "_has_select_into_table", return_value=False)
 
 
 def _identity_mutator(sql: str, **_kwargs: Any) -> str:
@@ -301,6 +313,7 @@ def _unparseable_mutator(sql: str, **_kwargs: Any) -> str:
 def test_build_statement_blocks_rejects_select_into_regenerated_as_ctas(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
     dialect: str,
     uri: str,
     mutate_after_split: bool,
@@ -491,6 +504,7 @@ def test_build_statement_blocks_revalidation_respects_allow_dml(
 
 def test_build_statement_blocks_rechecks_when_validated_already_mutating(
     app_context: None,
+    select_into_validates_as_read: None,
 ) -> None:
     """The re-check compares counts, so it fires even on an already-mutating script.
 
@@ -722,14 +736,16 @@ def test_prepare_statement_blocks_rejects_surfaced_mutation_in_async_worker(
         )
 
 
-# A read whose regenerated text is a write: validated as a read, executed as a
-# CREATE TABLE AS. Drives the entry-point re-check deterministically.
+# With ``select_into_validates_as_read``, a read whose regenerated text is a
+# write: validated as a read, executed as a CREATE TABLE AS. Drives the
+# entry-point re-check deterministically.
 _SELECT_INTO = "SELECT col INTO t FROM src"
 
 
 def test_execute_rejects_select_into_before_execution(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
     mock_db_session: MagicMock,
 ) -> None:
     """``execute`` rejects a read that regenerates into a write, before running.
@@ -772,6 +788,7 @@ def test_execute_rejects_select_into_before_execution(
 def test_execute_dry_run_rejects_select_into(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
 ) -> None:
     """``execute(dry_run=True)`` runs the same re-check and rejects before return."""
     database = Database(
@@ -794,6 +811,7 @@ def test_execute_dry_run_rejects_select_into(
 def test_execute_async_dry_run_rejects_select_into(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
 ) -> None:
     """``execute_async(dry_run=True)`` runs the same re-check as ``execute``.
 
@@ -5112,3 +5130,713 @@ def test_execute_sql_with_cursor_checks_deadline_before_building_arrow(
     with pytest.raises(TimeoutError):
         _run_with_arrow_cursor(mocker, _ArrowAndRowsCursor([1]), None)
     from_arrow.assert_not_called()
+
+
+def _sync_run_with_cancel_id(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    cancel_query_id: str | None | BaseException,
+    committed: bool = True,
+) -> tuple[list[Any], MagicMock, list[str]]:
+    """Run the sync executor's statement stage and record what happened when."""
+    from superset.sql.execution.executor import SQLExecutor
+
+    events: list[str] = []
+    mock_query.set_extra_json_key.side_effect = lambda key, value: (
+        mock_query.extra.__setitem__(key, value)
+    )
+
+    def get_cancel_query_id(cursor: Any, query: Any) -> str | None:
+        events.append("get_cancel_query_id")
+        if isinstance(cancel_query_id, BaseException):
+            raise cancel_query_id
+        return cancel_query_id
+
+    mock_database.db_engine_spec.get_cancel_query_id.side_effect = get_cancel_query_id
+    mock_database.db_engine_spec.execute.side_effect = lambda *args: events.append(
+        "execute"
+    )
+    cursor = create_mock_cursor(["n"])
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch.dict(current_app.config, {"QUERY_LOGGER": None, "SQL_MAX_ROW": None})
+    mocker.patch("superset.sql.execution.executor.db.session")
+
+    def commit_unless_stopped(query: Any, keep_success: bool = False) -> bool:
+        events.append("commit")
+        return committed
+
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped",
+        side_effect=commit_unless_stopped,
+    )
+    mocker.patch(
+        "superset.sql.execution.executor.SQLExecutor._log_query", return_value=None
+    )
+    script = SQLScript("SELECT 1", "postgresql")
+    results = SQLExecutor(mock_database)._execute_statements(
+        script, script, None, None, mock_query
+    )
+    return results, cursor, events
+
+
+def test_sync_execution_publishes_cancel_handle_before_running(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """Stop can cancel a sync run: its cancel handle is on the row before it runs."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, "pid-4242"
+    )
+
+    assert len(results) == 1
+    assert mock_query.extra[QUERY_CANCEL_KEY] == "pid-4242"
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+    # The handle is committed before the statement is submitted.
+    assert events.index("get_cancel_query_id") < events.index("commit")
+    assert events.index("commit") < events.index("execute")
+
+
+def test_sync_execution_records_dispatch_without_a_cancel_handle(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """An engine with no handle is recorded as dispatched, not as early intent."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, _ = _sync_run_with_cancel_id(mocker, mock_database, mock_query, None)
+
+    assert len(results) == 1
+    assert QUERY_CANCEL_KEY not in mock_query.extra
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+
+
+def test_sync_execution_does_not_run_when_stopped_before_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """A Stop that won the row before the handle was published runs nothing."""
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, "pid-4242", committed=False
+    )
+
+    assert results == []
+    assert events == ["get_cancel_query_id", "commit"]
+
+
+def test_sync_execution_survives_a_failing_cancel_handle_lookup(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """A handle lookup that raises leaves the run without one; it still runs."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, RuntimeError("handle unavailable")
+    )
+
+    assert len(results) == 1
+    assert QUERY_CANCEL_KEY not in mock_query.extra
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+    assert events.index("get_cancel_query_id") < events.index("commit")
+    assert events.index("commit") < events.index("execute")
+
+
+@pytest.mark.parametrize("second_handle", [None, RuntimeError("lookup failed")])
+def test_sync_cancel_publication_clears_previous_cursor_handle(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    second_handle: str | None | Exception,
+    app_context: None,
+) -> None:
+    """A retry must not leave Stop targeting the previous connection."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.executor import publish_cancel_handle
+
+    query = Query(extra_json='{"unrelated": true}')
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    mock_database.db_engine_spec.get_cancel_query_id.side_effect = [
+        "previous-cursor",
+        second_handle,
+    ]
+    assert publish_cancel_handle(mock_database, MagicMock(), query)
+    assert query.extra[QUERY_CANCEL_KEY] == "previous-cursor"
+    assert publish_cancel_handle(mock_database, MagicMock(), query)
+    assert QUERY_CANCEL_KEY not in query.extra
+    assert query.extra[QUERY_DISPATCHED_KEY] is True
+    assert query.extra["unrelated"] is True
+
+
+def test_sync_clickhouse_dispatch_uses_published_cancel_id(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """The synchronous warehouse call receives exactly the ID Stop reads."""
+    from superset.constants import QUERY_CANCEL_KEY
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.executor import SQLExecutor
+
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    query = Query(id=42, database=mock_database, status="running", progress=0)
+    cursor = create_mock_cursor(["n"])
+    cursor.description = None
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    mocker.patch.object(
+        ClickHouseConnectEngineSpec, "get_log_comment", return_value=None
+    )
+    mocker.patch("superset.sql.execution.executor.SQLExecutor._log_query")
+    script = SQLScript("SELECT 1", "clickhousedb")
+
+    results = SQLExecutor(mock_database)._execute_statements(
+        script, script, None, None, query
+    )
+
+    assert len(results) == 1
+    assert query.extra[QUERY_CANCEL_KEY]
+    assert (
+        cursor.execute.call_args.kwargs["settings"]["query_id"]
+        == (query.extra[QUERY_CANCEL_KEY])
+    )
+
+
+def test_sync_dispatch_retains_deadline_without_async_polling(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """Query-aware dispatch must not opt synchronous runs into async polling."""
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.cancellation import check_deadline
+    from superset.sql.execution.executor import execute_sql_with_cursor
+
+    mock_database.db_engine_spec = PostgresEngineSpec
+    query = Query(id=42, database=mock_database, status="running", progress=0)
+    cursor = create_mock_cursor(["n"])
+    cursor.description = None
+    execute = mocker.patch.object(PostgresEngineSpec, "execute")
+    handle_cursor = mocker.patch.object(PostgresEngineSpec, "handle_cursor")
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    deadline = mocker.Mock(side_effect=[None, TimeoutError("deadline expired")])
+    token = check_deadline.set(deadline)
+    try:
+        with pytest.raises(TimeoutError, match="deadline expired"):
+            execute_sql_with_cursor(
+                mock_database, cursor, ["SELECT 1", "SELECT 2"], query
+            )
+    finally:
+        check_deadline.reset(token)
+
+    execute.assert_called_once_with(cursor, "SELECT 1", mock_database)
+    handle_cursor.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_sync_cancel_lookup_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+    exception_type: type[BaseException],
+) -> None:
+    """A one-shot timeout or Stop during handle lookup must prevent execution."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Handle lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    with pytest.raises(exception_type) as raised:
+        _sync_run_with_cancel_id(mocker, mock_database, mock_query, error)
+
+    assert raised.value is error
+    mock_database.db_engine_spec.execute.assert_not_called()
+    cursor = (
+        mock_database.get_raw_connection.return_value.__enter__.return_value.cursor()
+    )
+    cursor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["flush", "refresh"])
+@pytest.mark.parametrize("exception_type", [*TIME_LIMIT_EXCEPTIONS, RuntimeError])
+def test_sync_clickhouse_metadata_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    app_context: None,
+    operation: str,
+    exception_type: type[BaseException],
+) -> None:
+    """Metadata timeouts abort dispatch; ordinary metadata failures fall back."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.models.sql_lab import Query
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Metadata refresh timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    session = mocker.patch("superset.db_engine_specs.clickhouse.db.session")
+    getattr(session, operation).side_effect = error
+    mocker.patch.object(
+        ClickHouseConnectEngineSpec, "get_log_comment", return_value=None
+    )
+    query = Query(id=42, database=mock_database, status="running", progress=0)
+    cursor = create_mock_cursor(["n"])
+    cursor.description = None
+
+    if isinstance(error, RuntimeError):
+        ClickHouseConnectEngineSpec.execute_sync_with_cursor(cursor, "SELECT 1", query)
+        cursor.execute.assert_called_once()
+    else:
+        with pytest.raises(exception_type) as raised:
+            ClickHouseConnectEngineSpec.execute_sync_with_cursor(
+                cursor, "SELECT 1", query
+            )
+        assert raised.value is error
+        cursor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["execute", "fetchone"])
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_sync_oracle_cancel_lookup_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+    operation: str,
+    exception_type: type[BaseException],
+) -> None:
+    """An interruption in the real Oracle lookup must run only the session lookup."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.sql.execution.executor import SQLExecutor
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Session lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    cursor = create_mock_cursor(["n"])
+    getattr(cursor, operation).side_effect = error
+    mock_database.db_engine_spec = OracleEngineSpec
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch.dict(current_app.config, {"QUERY_LOGGER": None, "SQL_MAX_ROW": None})
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    mocker.patch("superset.sql.execution.executor.SQLExecutor._log_query")
+    script = SQLScript("SELECT 1", "oracle")
+
+    with pytest.raises(exception_type) as raised:
+        SQLExecutor(mock_database)._execute_statements(
+            script, script, None, None, mock_query
+        )
+
+    assert raised.value is error
+    cursor.execute.assert_called_once_with(
+        "SELECT SYS_CONTEXT('USERENV', 'SID'), "
+        "DBMS_DEBUG_JDWP.CURRENT_SESSION_SERIAL, "
+        "SYS_CONTEXT('USERENV', 'INSTANCE') FROM dual"
+    )
+
+
+# =============================================================================
+# DML commit against a real transactional engine
+# =============================================================================
+
+
+@pytest.fixture
+def transactional_target(
+    mocker: MockerFixture, tmp_path: Any, app_context: None
+) -> Any:
+    """
+    Back ``get_raw_connection`` with a real on-disk SQLite connection.
+
+    A DBAPI connection that is closed without ``commit()`` rolls back its open
+    transaction, which is what a pooled warehouse connection does. Tests read
+    the table through a separate connection, so only committed rows are seen.
+    """
+    from contextlib import contextmanager
+
+    path = str(tmp_path / "target.db")
+    with closing(sqlite3.connect(path)) as setup:
+        setup.execute("CREATE TABLE t (id INTEGER)")
+        setup.commit()
+
+    def count_rows() -> int:
+        with closing(sqlite3.connect(path)) as conn:
+            return conn.execute("SELECT COUNT(*) FROM t").fetchone()[0]
+
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": None,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+        },
+    )
+    return path, count_rows, contextmanager
+
+
+def _patch_real_connection(
+    mocker: MockerFixture,
+    database: Database,
+    path: str,
+    contextmanager: Any,
+    *,
+    autocommit: bool = False,
+) -> None:
+    """Use a real target connection with the requested transaction behavior."""
+
+    @contextmanager
+    def raw_connection(*args: Any, **kwargs: Any) -> Any:
+        conn = sqlite3.connect(path, isolation_level=None if autocommit else "DEFERRED")
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    mocker.patch.object(database, "get_raw_connection", raw_connection)
+
+
+def test_execute_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """An INSERT reported as successful is visible to other connections."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    result = database_with_dml.execute("INSERT INTO t VALUES (1)")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.statements[0].row_count == 1
+    assert count_rows() == 1
+
+
+def test_execute_multi_statement_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """Every statement of a DML script is committed together."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    result = database_with_dml.execute(
+        "INSERT INTO t VALUES (1); INSERT INTO t VALUES (2); SELECT COUNT(*) FROM t"
+    )
+
+    assert result.status == QueryStatus.SUCCESS
+    assert count_rows() == 2
+
+
+def test_execute_dml_refused_without_allow_dml_writes_nothing(
+    mocker: MockerFixture,
+    database: Database,
+    transactional_target: Any,
+) -> None:
+    """With DML disallowed the call fails explicitly and the target is untouched."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database, path, contextmanager)
+
+    result = database.execute("INSERT INTO t VALUES (1)")
+
+    assert result.status == QueryStatus.FAILED
+    assert result.error_message is not None
+    assert "DML queries are not allowed" in result.error_message
+    assert count_rows() == 0
+
+
+def test_execute_dml_stopped_before_commit_is_not_committed(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+    mock_db_session: MagicMock,
+) -> None:
+    """A Stop recorded before the target commit declines it and reports STOPPED."""
+    from superset.common.db_query_status import QueryStatus as DbQueryStatus
+
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    stopped = {"value": False}
+
+    def stop_on_locking_read(query: Any, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("with_for_update"):
+            query.status = DbQueryStatus.STOPPED
+            stopped["value"] = True
+
+    def guarded_update(*args: Any, **kwargs: Any) -> int:
+        # The guarded write declines once the row is stopped.
+        return 0 if stopped["value"] else 1
+
+    mock_db_session.refresh.side_effect = stop_on_locking_read
+    mock_db_session.query.return_value.filter.return_value.update.side_effect = (
+        guarded_update
+    )
+
+    result = database_with_dml.execute("INSERT INTO t VALUES (1)")
+
+    assert result.status == QueryStatus.STOPPED
+    assert count_rows() == 0
+
+
+def test_execute_select_does_not_commit_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """Read-only scripts leave the target transaction alone."""
+    path, _count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    commit = mocker.patch(
+        "superset.sql.execution.utils.commit_target_transaction",
+    )
+
+    result = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert result.status == QueryStatus.SUCCESS
+    commit.assert_not_called()
+
+
+def test_execute_mutator_added_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """A whole-script mutator's INSERT persists after the connection closes."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+
+    def add_insert(sql: str, **kwargs: Any) -> str:
+        """Prepend a write to the original read-only query."""
+        return f"INSERT INTO t VALUES (1); {sql}"  # noqa: S608
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": False, "SQL_QUERY_MUTATOR": add_insert},
+    )
+
+    result = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert len(result.statements) == 2
+    assert count_rows() == 1
+
+
+def _patch_dict_cache(mocker: MockerFixture) -> dict[str, Any]:
+    """Back the results cache with a working in-memory store."""
+    from superset.extensions import cache_manager
+
+    store: dict[str, Any] = {}
+    mocker.patch.object(
+        cache_manager.data_cache, "get", side_effect=lambda key: store.get(key)
+    )
+    mocker.patch.object(
+        cache_manager.data_cache,
+        "set",
+        side_effect=lambda key, value, **kwargs: store.__setitem__(key, value),
+    )
+    return store
+
+
+def test_execute_mutator_added_dml_is_not_served_from_cache(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """A mutator-added write runs, and commits, on every call."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+
+    def add_insert(sql: str, **kwargs: Any) -> str:
+        """Prepend a write to the original read-only query."""
+        return f"INSERT INTO t VALUES (1); {sql}"  # noqa: S608
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": False, "SQL_QUERY_MUTATOR": add_insert},
+    )
+
+    first = database_with_dml.execute("SELECT COUNT(*) FROM t")
+    second = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert first.status == QueryStatus.SUCCESS
+    assert second.status == QueryStatus.SUCCESS
+    assert not second.is_cached
+    assert store == {}
+    assert count_rows() == 2
+
+
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+def test_execute_cached_read_is_not_served_when_mutator_adds_dml(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+    mutate_after_split: bool,
+) -> None:
+    """A cache entry stored before a mutator added a write is not served."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+
+    first = database_with_dml.execute("SELECT COUNT(*) FROM t")
+    assert first.status == QueryStatus.SUCCESS
+    assert len(store) == 1
+
+    def add_insert(sql: str, **kwargs: Any) -> str:
+        """Prepend a write to the whole script, or replace the statement."""
+        if mutate_after_split:
+            return "INSERT INTO t VALUES (1)"
+        return f"INSERT INTO t VALUES (1); {sql}"  # noqa: S608
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": mutate_after_split, "SQL_QUERY_MUTATOR": add_insert},
+    )
+
+    second = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert second.status == QueryStatus.SUCCESS
+    assert not second.is_cached
+    assert count_rows() == 1
+
+
+def test_execute_per_statement_mutator_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """A write produced by the per-statement mutator is committed."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+
+    def replace_with_insert(sql: str, **kwargs: Any) -> str:
+        """Replace each statement with a write."""
+        return "INSERT INTO t VALUES (1)"
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": True, "SQL_QUERY_MUTATOR": replace_with_insert},
+    )
+
+    for expected_rows in (1, 2):
+        result = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+        assert result.status == QueryStatus.SUCCESS
+        assert not result.is_cached
+        assert result.statements[0].executed_sql == "INSERT INTO t VALUES (1)"
+        assert count_rows() == expected_rows
+        assert store == {}
+
+
+@pytest.mark.parametrize("autocommit", [False, True])
+def test_execute_conversion_failure_preserves_only_autocommitted_writes(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+    autocommit: bool,
+) -> None:
+    """Conversion failure rolls back pending writes, not autocommitted writes."""
+    from superset.result_set import SupersetResultSet
+
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(
+        mocker, database_with_dml, path, contextmanager, autocommit=autocommit
+    )
+    mocker.patch.object(
+        SupersetResultSet,
+        "to_pandas_df",
+        side_effect=ValueError("conversion failed"),
+    )
+
+    result = database_with_dml.execute(
+        "INSERT INTO t VALUES (1); SELECT COUNT(*) FROM t"
+    )
+
+    assert result.status == QueryStatus.FAILED
+    assert count_rows() == int(autocommit)
+
+
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+@pytest.mark.parametrize("empty_sql", ["  \n ", "-- no statement\n"])
+def test_execute_warm_cache_rejects_empty_mutator_output(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+    mutate_after_split: bool,
+    empty_sql: str,
+) -> None:
+    """A warm read must validate empty mutator output just like a cold run."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+    sql = "SELECT COUNT(*) FROM t"
+
+    first = database_with_dml.execute(sql)
+    assert first.status == QueryStatus.SUCCESS
+    assert len(store) == 1
+
+    def empty_statement(sql: str, **kwargs: Any) -> str:
+        """Remove all executable SQL from the statement."""
+        return empty_sql
+
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "MUTATE_AFTER_SPLIT": mutate_after_split,
+            "SQL_QUERY_MUTATOR": empty_statement,
+        },
+    )
+    warm = database_with_dml.execute(sql)
+    store.clear()
+    cold = database_with_dml.execute(sql)
+
+    assert cold.status == QueryStatus.FAILED
+    assert warm.status == cold.status
+    assert warm.error_message == cold.error_message
+    assert not warm.is_cached
+    assert store == {}
+    assert count_rows() == 0

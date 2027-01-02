@@ -861,6 +861,209 @@ def test_execute_sql_statements_mutates_per_statement_when_run_as_one(
     assert len(is_split_values) == 3
 
 
+@pytest.mark.parametrize(
+    ("rendered_query", "stores_script"),
+    [
+        ("SET @v = 'x'; SELECT c FROM t WHERE c = @v", True),
+        ("SELECT c FROM t WHERE c = 'x'", False),
+    ],
+)
+def test_execute_sql_statements_stores_processed_multi_statement_script(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    rendered_query: str,
+    stores_script: bool,
+) -> None:
+    """The processed blocks of a multi-statement script are kept for exports."""
+    from superset.sql.parse import LimitMethod
+
+    query = mocker.MagicMock()
+    query.limit = 5
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.select_as_cta_used = False
+    query.database.allow_run_async = False
+    query.database.allow_dml = False
+    db_engine_spec = query.database.db_engine_spec
+    db_engine_spec.engine = "mysql"
+    db_engine_spec.run_multiple_statements_as_one = False
+    db_engine_spec.allows_sql_comments = True
+    db_engine_spec.get_disallowed_sql_functions.return_value = set()
+    db_engine_spec.get_limit_method.return_value = LimitMethod.FORCE_LIMIT
+    mocker.patch.object(
+        query.database,
+        "mutate_sql_based_on_config",
+        side_effect=lambda sql, **kw: sql,
+    )
+    executed: list[str] = []
+
+    def run_block(query: Any, cursor: Any, log_params: Any) -> MagicMock:
+        executed.append(query.executed_sql)
+        return MagicMock(size=1, columns=[])
+
+    mocker.patch("superset.sql_lab.execute_query", side_effect=run_block)
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch(
+        "superset.sql_lab._serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query=rendered_query,
+        return_results=True,
+        store_results=False,
+        start_time=None,
+        expand_data=False,
+        log_params={},
+    )
+
+    stored = [
+        call.args[1]
+        for call in query.set_extra_json_key.call_args_list
+        if call.args[0] == "executed_script"
+    ]
+    assert executed[-1].endswith("LIMIT 6")
+    if stores_script:
+        assert executed[0] == "SET @v = 'x'"
+        assert stored == ["\n;\n".join(executed)]
+    else:
+        assert stored == []
+
+
+def test_execute_sql_statements_does_not_store_mutator_added_statement(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """A statement the mutator prepends does not make a one-statement query a script."""
+    from superset.sql.parse import LimitMethod
+
+    mocker.patch.dict(
+        app.config,
+        {
+            "MUTATE_AFTER_SPLIT": False,
+            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: f"SET ROLE analyst;\n{sql}",
+        },
+    )
+    query = mocker.MagicMock()
+    query.limit = 5
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.select_as_cta_used = False
+    query.database.allow_run_async = False
+    query.database.allow_dml = False
+    db_engine_spec = query.database.db_engine_spec
+    db_engine_spec.engine = "trino"
+    db_engine_spec.run_multiple_statements_as_one = False
+    db_engine_spec.allows_sql_comments = True
+    db_engine_spec.get_disallowed_sql_functions.return_value = set()
+    db_engine_spec.get_limit_method.return_value = LimitMethod.FORCE_LIMIT
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    query.database.mutate_sql_based_on_config = database.mutate_sql_based_on_config
+    mocker.patch(
+        "superset.sql_lab.execute_query", return_value=MagicMock(size=1, columns=[])
+    )
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch(
+        "superset.sql_lab._serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query="SELECT c FROM t",
+        return_results=True,
+        store_results=False,
+        start_time=None,
+        expand_data=False,
+        log_params={},
+    )
+
+    assert "executed_script" not in [
+        call.args[0] for call in query.set_extra_json_key.call_args_list
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mutate_after_split", "stored_final"),
+    [
+        (False, "SELECT\n  c\nFROM t /* mutated */\nLIMIT 6"),
+        (True, "SELECT\n  c\nFROM t\nLIMIT 6"),
+    ],
+)
+def test_execute_sql_statements_stores_script_the_export_replay_runs(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    mutate_after_split: bool,
+    stored_final: str,
+) -> None:
+    """The replayed final SELECT matches what the grid ran in either mutator mode."""
+    from superset.sql.parse import LimitMethod
+
+    def mutator(sql: str, **kwargs: Any) -> str:
+        return sql.replace("FROM t", "FROM t /* mutated */")
+
+    mocker.patch.dict(
+        app.config,
+        {"MUTATE_AFTER_SPLIT": mutate_after_split, "SQL_QUERY_MUTATOR": mutator},
+    )
+    query = mocker.MagicMock()
+    query.limit = 5
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.select_as_cta_used = False
+    query.database.allow_run_async = False
+    query.database.allow_dml = False
+    db_engine_spec = query.database.db_engine_spec
+    db_engine_spec.engine = "mysql"
+    db_engine_spec.run_multiple_statements_as_one = False
+    db_engine_spec.allows_sql_comments = True
+    db_engine_spec.get_disallowed_sql_functions.return_value = set()
+    db_engine_spec.get_limit_method.return_value = LimitMethod.FORCE_LIMIT
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    query.database.mutate_sql_based_on_config = database.mutate_sql_based_on_config
+    mocker.patch(
+        "superset.sql_lab.execute_query", return_value=MagicMock(size=1, columns=[])
+    )
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch(
+        "superset.sql_lab._serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query="SET @v = 1; SELECT c FROM t",
+        return_results=True,
+        store_results=False,
+        start_time=None,
+        expand_data=False,
+        log_params={},
+    )
+
+    stored = [
+        call.args[1]
+        for call in query.set_extra_json_key.call_args_list
+        if call.args[0] == "executed_script"
+    ]
+    assert len(stored) == 1
+    assert stored[0].split("\n;\n")[-1] == stored_final
+    assert (
+        mocker.call("executed_script_mutate_after_split", mutate_after_split)
+        in query.set_extra_json_key.call_args_list
+    )
+    submitted = [
+        call.args[1]
+        for call in query.set_extra_json_key.call_args_list
+        if call.args[0] == "executed_script_submitted"
+    ]
+    assert len(submitted) == 1
+    assert "mutated" not in submitted[0]
+    assert submitted[0].split("\n;\n")[0].startswith("SET @v")
+
+
 def test_execute_sql_statements_raises_when_mutator_strips_all_statements(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:
@@ -3861,3 +4064,86 @@ def test_execute_query_reports_truncation_on_both_paths(
     assert cursor.arrow_reads == int(flag)
     assert result_set.pa_table.column("a").to_pylist() == expected_rows
     assert result_set.truncated is expected_truncated
+
+
+@pytest.mark.parametrize(
+    ("mutated_sql", "committed"),
+    [("INSERT INTO users VALUES (1)", True), (None, False)],
+    ids=["mutator-write", "read"],
+)
+def test_get_sql_results_commits_write_from_per_statement_mutator(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+    mutated_sql: str | None,
+    committed: bool,
+) -> None:
+    """A read the per-statement mutator turned into a write is committed."""
+    from contextlib import contextmanager
+    from unittest.mock import PropertyMock
+
+    from sqlalchemy import create_engine
+
+    from superset import sql_lab
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.sql_lab import Query
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'mutator.db'}")
+    Query.__table__.create(engine)
+
+    database = MagicMock()
+    database.db_engine_spec = SqliteEngineSpec
+    database.allow_dml = True
+    database.allow_run_async = False
+    database.get_default_schema_for_query.return_value = "main"
+    database.mutate_sql_based_on_config.side_effect = lambda sql, is_split=False: (
+        mutated_sql if is_split and mutated_sql else sql
+    )
+    mocker.patch.object(Query, "database", PropertyMock(return_value=database))
+    mocker.patch.object(Query, "to_dict", return_value={"id": 123})
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+
+    conn = MagicMock()
+
+    @contextmanager
+    def raw_connection(*args: Any, **kwargs: Any) -> Any:
+        yield conn
+
+    database.get_raw_connection = raw_connection
+
+    mocker.patch.object(
+        sql_lab, "execute_query", return_value=MagicMock(size=1, columns=[])
+    )
+    mocker.patch.object(sql_lab, "results_backend", None)
+    mocker.patch.object(
+        sql_lab, "_serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch.object(sql_lab.security_manager, "find_user", return_value=None)
+
+    with Session(engine) as session:
+        query = Query(
+            id=123,
+            client_id="mutator-write",
+            database_id=1,
+            sql="SELECT 1",
+            status=QueryStatus.PENDING,
+        )
+        session.add(query)
+        session.commit()
+        mocker.patch.object(sql_lab.db, "session", session)
+
+        payload = sql_lab.execute_sql_statements(
+            123,
+            "SELECT 1",
+            True,
+            False,
+            None,
+            False,
+            None,
+        )
+
+        assert payload is not None
+        assert payload["status"] == QueryStatus.SUCCESS
+        assert conn.commit.called is committed
+    engine.dispose()

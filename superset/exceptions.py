@@ -148,6 +148,10 @@ class SupersetGenericDBErrorException(SupersetErrorFromParamsException):
         )
 
 
+class TimeOffsetQueryFailedException(SupersetGenericDBErrorException):
+    """A failed inner time comparison, eligible for a recorded-stop recheck."""
+
+
 class SupersetVirtualTableParseException(SupersetGenericDBErrorException):
     """Raised when a virtual dataset's SQL cannot be parsed/templated.
 
@@ -518,6 +522,15 @@ class OAuth2Error(SupersetErrorException):
                 extra={"error": error},
             )
         )
+
+
+class OAuth2DanceDeferredError(OAuth2Error):
+    """
+    Raised instead of starting the OAuth2 dance when the caller deferred it.
+
+    It is not transient: retrying the operation would only hit the same
+    deferral again.
+    """
 
 
 class OAuth2ProviderUnreachableError(OAuth2Error):

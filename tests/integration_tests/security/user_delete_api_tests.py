@@ -403,3 +403,67 @@ class TestUserApiDelete(SupersetTestCase):
         self,
     ) -> None:
         self._delete_on_a_stale_active_flag("REPEATABLE READ")
+
+    def test_users_who_changed_each_other_can_be_deleted_at_once(self) -> None:
+        if db.session.get_bind().dialect.name == "sqlite":
+            self.skipTest("SQLite has no row locks to make the deletes take turns")
+
+        first = self.create_user(
+            "turns_first", "general", "Gamma", email="turns_first@a.org"
+        )
+        second = self.create_user(
+            "turns_second", "general", "Gamma", email="turns_second@a.org"
+        )
+        # Each account was last changed by the other, so each delete has to
+        # clear a column on the other user's row.
+        first.changed_by_fk, second.changed_by_fk = second.id, first.id
+        db.session.commit()
+        user_ids = (first.id, second.id)
+        app = current_app._get_current_object()
+        errors: list[Exception] = []
+        clear_reference = UserDAO._clear_user_reference
+        arrived = threading.Condition()
+        state = {"arrived": 0}
+        local = threading.local()
+
+        def clear_once_both_are_here(column: Any, user_id: int) -> None:
+            # Hold each delete at its first cleanup, after it has locked its
+            # own user row, until the other one gets there too (or cannot).
+            if not getattr(local, "waited", False):
+                local.waited = True
+                with arrived:
+                    state["arrived"] += 1
+                    arrived.notify_all()
+                    arrived.wait_for(lambda: state["arrived"] >= 2, timeout=3)
+            clear_reference(column, user_id)
+
+        def delete(user_id: int) -> None:
+            with app.app_context():
+                try:
+                    UserDAO.delete(
+                        [db.session.get(security_manager.user_model, user_id)]
+                    )
+                    db.session.commit()
+                except Exception as ex:  # noqa: BLE001
+                    db.session.rollback()
+                    errors.append(ex)
+
+        threads = [threading.Thread(target=delete, args=(i,)) for i in user_ids]
+        try:
+            with patch.object(
+                UserDAO,
+                "_clear_user_reference",
+                staticmethod(clear_once_both_are_here),
+            ):
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=60)
+
+            assert not any(thread.is_alive() for thread in threads)
+            assert errors == []
+            db.session.expire_all()
+            for user_id in user_ids:
+                assert db.session.get(security_manager.user_model, user_id) is None
+        finally:
+            self._remove_users(*user_ids)

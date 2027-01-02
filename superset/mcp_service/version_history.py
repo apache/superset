@@ -527,6 +527,40 @@ def _membership_message(
     return text + "."
 
 
+def _validation_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
+    """Map a restore refused by validation to a refusal with its messages.
+
+    Covers restored time range limits a write refuses and the command's
+    ``invalid_exc``: a check the object's update also runs refused the
+    version's content. The field-keyed messages are user-facing.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.exceptions import (
+        CommandInvalidError,
+        TimeRangeLimitsRestoreError,
+    )
+
+    invalid_exc = getattr(obj.command_cls, "invalid_exc", None)
+    invalid: tuple[type[CommandInvalidError], ...] = (
+        TimeRangeLimitsRestoreError,
+        *((invalid_exc,) if isinstance(invalid_exc, type) else ()),
+    )
+    if not isinstance(ex, invalid):
+        return None
+    error_type: str = (
+        "TimeRangeLimitsInvalid"
+        if isinstance(ex, TimeRangeLimitsRestoreError)
+        else "RestoreRefused"
+    )
+    return Refusal(
+        error_type,
+        "; ".join(
+            f"{field}: {' '.join(str(message) for message in messages)}"
+            for field, messages in ex.normalized_messages().items()
+        ),
+    )
+
+
 def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
     """Map a restore command failure to a refusal; ``None`` means unexpected.
 
@@ -535,7 +569,6 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
     # pylint: disable=import-outside-toplevel
     from superset.canvas.definition.versions import DefinitionVersionError
     from superset.commands.canvas.exceptions import DefinitionInvalidError
-    from superset.commands.exceptions import TimeRangeLimitsRestoreError
     from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.versioning.restore import (
         ChartPurgedDuringRestoreError,
@@ -559,6 +592,13 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
             "or it is managed outside Superset. Do not retry.",
             permission_denied=True,
         )
+    conflict_exc = getattr(obj.command_cls, "conflict_exc", None)
+    if isinstance(conflict_exc, type) and isinstance(ex, conflict_exc):
+        # The reverted identity was claimed by another row since the
+        # snapshot; the domain message is user-facing. Log it, as the
+        # REST endpoint does, so a false refusal is visible in the field.
+        logger.warning("Refused %s version restore: %s", obj.noun, ex)
+        return Refusal("RestoreConflict", str(ex))
     if isinstance(ex, DefinitionInvalidError):
         issues: str = "; ".join(f"{issue.path}: {issue.message}" for issue in ex.issues)
         return Refusal(
@@ -569,14 +609,8 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
         # A canvas version saved under a definition version this Superset
         # cannot read; the message names the versions, as get_canvas shows.
         return Refusal("RestoreRefused", str(ex))
-    if isinstance(ex, TimeRangeLimitsRestoreError):
-        return Refusal(
-            "TimeRangeLimitsInvalid",
-            "; ".join(
-                f"{field}: {' '.join(messages)}"
-                for field, messages in ex.normalized_messages().items()
-            ),
-        )
+    if refusal := _validation_refusal(obj, ex):
+        return refusal
     if isinstance(ex, TimeRangeLimitsUnavailableError):
         return Refusal("TimeRangeLimitsUnavailable", ex.error.message, retryable=True)
     refused: tuple[type[Exception], ...] = (
