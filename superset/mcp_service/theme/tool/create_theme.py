@@ -80,6 +80,10 @@ async def create_theme(
     }
     ```
 
+    Chart cards read ``dashboardTileBg``, ``dashboardTileBorder``,
+    ``dashboardTileBorderRadius`` and ``dashboardTileBoxShadow``. Apply the
+    theme with ``update_dashboard`` ``theme_id``.
+
     Returns CreateThemeResponse with the new theme's id and uuid on success,
     or an error response (error_type="ValidationError") if the configuration
     is invalid.

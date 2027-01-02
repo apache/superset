@@ -96,6 +96,7 @@ async def test_list_dashboards_basic(mock_list, mcp_server):
     dashboard.uuid = "test-dashboard-uuid-1"
     dashboard.thumbnail_url = None
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     dashboard._mapping = {
         "id": dashboard.id,
@@ -163,6 +164,7 @@ async def test_list_dashboards_with_filters(mock_list, mcp_server):
     dashboard.uuid = None
     dashboard.thumbnail_url = None
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     dashboard._mapping = {
         "id": dashboard.id,
@@ -259,6 +261,7 @@ async def test_list_dashboards_with_search(mock_list, mcp_server):
     dashboard.uuid = None
     dashboard.thumbnail_url = None
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     dashboard._mapping = {
         "id": dashboard.id,
@@ -367,6 +370,7 @@ async def test_get_dashboard_info_success(
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     dashboard._mapping = {
         "id": dashboard.id,
@@ -449,6 +453,7 @@ async def test_get_dashboard_info_permalink_does_not_double_sanitize(
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     mock_info.return_value = dashboard
     permalink_value = {
@@ -547,6 +552,7 @@ async def test_get_dashboard_info_permalink_key_includes_filter_state(
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     mock_info.return_value = dashboard
 
@@ -815,6 +821,7 @@ async def test_get_dashboard_info_does_not_expose_access_list(mock_info, mcp_ser
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
 
     mock_info.return_value = dashboard
 
@@ -888,6 +895,7 @@ async def test_get_dashboard_info_restricted_user_redacts_data_model_metadata(
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
 
     mock_info.return_value = dashboard
 
@@ -947,6 +955,7 @@ async def test_get_dashboard_info_restricted_user_redacts_permalink_filter_state
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
 
     mock_info.return_value = dashboard
 
@@ -1100,6 +1109,7 @@ async def test_get_dashboard_info_includes_embedded_uuid(mock_find_object, mcp_s
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
 
     embedded = Mock(spec=EmbeddedDashboard)
     embedded.uuid = "37c56048-d3f1-452d-b3ae-0879802dcb1f"
@@ -1149,6 +1159,7 @@ async def test_get_dashboard_info_embedded_uuid_none_when_not_embedded(
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
 
     mock_find_object.return_value = dashboard
     async with Client(mcp_server) as client:
@@ -1188,6 +1199,7 @@ async def test_get_dashboard_info_by_uuid(mock_find_object, mcp_server):
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
 
     mock_find_object.return_value = dashboard
     async with Client(mcp_server) as client:
@@ -1230,6 +1242,7 @@ async def test_get_dashboard_info_by_slug(mock_find_object, mcp_server):
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
 
     mock_find_object.return_value = dashboard
     async with Client(mcp_server) as client:
@@ -1272,6 +1285,7 @@ async def test_list_dashboards_custom_uuid_slug_columns(mock_list, mcp_server):
     dashboard.external_url = None
     dashboard.thumbnail_url = None
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     dashboard._mapping = {
         "id": dashboard.id,
@@ -1354,6 +1368,7 @@ async def test_list_dashboards_sanitizes_dashboard_descriptions_and_filter_text(
     dashboard.external_url = None
     dashboard.thumbnail_url = None
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     dashboard._mapping = {
         "id": dashboard.id,
@@ -1494,6 +1509,7 @@ class TestDashboardDefaultColumnFiltering:
         dashboard.external_url = None
         dashboard.thumbnail_url = None
         dashboard.embedded = []
+        dashboard.theme_id = None
         dashboard.charts = []
         mock_list.return_value = ([dashboard], 1)
 
@@ -1657,6 +1673,7 @@ def _minimal_dashboard() -> Mock:
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.charts = []
     return dashboard
 
