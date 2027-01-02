@@ -157,7 +157,7 @@ geographiclib==2.0
     # via geopy
 geopy==2.5.0
     # via apache-superset (pyproject.toml)
-google-auth==2.53.0
+google-auth==2.63.7
     # via
     #   -r requirements/base.in
     #   shillelagh
