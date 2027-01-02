@@ -670,7 +670,9 @@ With a dataset timezone set:
   differs.
 - Timestamps in the results are shown in that zone. Values stored without a
   timezone are treated as UTC.
-- Charts with a time grain still group in UTC, and only the bucket labels move
+- Unless your administrator has enabled
+  [grouping in the dataset timezone](/admin-docs/configuration/timezones#dataset-time-zones),
+  charts with a time grain still group in UTC, and only the bucket labels move
   into the zone. With a Day grain and `America/New_York`, each bucket is a UTC
   day, labeled 19:00 or 20:00 on the previous local day.
 - Daylight saving time is handled, so a range that crosses a DST change stays
@@ -683,8 +685,9 @@ With a dataset timezone set:
 An unknown timezone name is ignored, and filters and displayed timestamps fall
 back to the dataset's **Hours offset**, if one is set. Time grains still group
 in UTC in this case, even on databases where an Hours offset with no dataset
-timezone is applied in SQL before grouping. Double-check the name against the
-IANA list if buckets look off by a few hours.
+timezone is applied in SQL before grouping. A default timezone set by your
+administrator does not apply to such a dataset either. Double-check the name
+against the IANA list if buckets look off by a few hours.
 
 ### Drill By Categories in Mixed Charts
 

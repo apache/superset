@@ -56,6 +56,7 @@ from superset.utils.temporal_semantics import (
     is_hour_or_less,
     local_with_offset,
     series_to_local,
+    SPLIT_HOURS_KEY,
     TemporalSemantics,
 )
 from superset.utils.timing_metrics import timed
@@ -338,6 +339,20 @@ def _localize_row_level_temporal_columns(
     return df
 
 
+def _instant_labels(
+    query_obj: QueryObject, df: pd.DataFrame, semantics: TemporalSemantics
+) -> list[str]:
+    """Buckets of ``df`` that are instants, because an hour repeats in them."""
+    if not (query_obj.extras or {}).get(SPLIT_HOURS_KEY):
+        return []
+    return [
+        label
+        for label, dtype in df.dtypes.items()
+        if isinstance(dtype, pd.DatetimeTZDtype)
+        and str(dtype.tz) == semantics.zone_name
+    ]
+
+
 def _local_temporal_labels(
     datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
 ) -> list[str]:
@@ -421,13 +436,25 @@ def _materialize_full_payload(
             _unconverted_temporal_labels(datasource, query_obj, df) if zone else []
         )
         local = _local_temporal_labels(datasource, query_obj, df) if zone else []
-        if zone and query_context.writes_file:
+        buckets = (
+            _instant_labels(query_obj, df, semantics) if semantics and zone else []
+        )
+        instants = list(dict.fromkeys([*instants, *buckets]))
+        local = [label for label in local if label not in buckets]
+        # The data table of a chart shows text as it is.
+        as_text = zone is not None and (
+            query_context.writes_file
+            or (bool(buckets) and result_type == ChartDataResultType.RESULTS)
+        )
+        if zone and as_text:
             df = _with_utc_offsets(query_obj, df, zone, instants, local)
         else:
             df = _localize_row_level_temporal_columns(datasource, query_obj, df)
         payload["df"] = df
         if semantics and (labels := [*instants, *local]):
             payload["column_timezones"] = dict.fromkeys(labels, semantics.zone_name)
+            if buckets and not as_text:
+                payload["instant_columns"] = buckets
             if long_buckets := _long_bucket_labels(query_obj, local):
                 payload["long_bucket_columns"] = long_buckets
         payload["colnames"] = list(df.columns)

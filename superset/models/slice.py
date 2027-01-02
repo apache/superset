@@ -512,6 +512,7 @@ class Slice(  # pylint: disable=too-many-public-methods
         self,
         dashboard_overrides: dict[str, Any] | None = None,
         dashboard_filters: list[Any] | None = None,
+        separate_repeated_hours: bool = False,
     ) -> QueryContext | None:
         """
         Build the chart's QueryContext from its saved query context.
@@ -523,6 +524,8 @@ class Slice(  # pylint: disable=too-many-public-methods
             Time Range, Time Grain and Time Column defaults
         :param dashboard_filters: A dashboard's default filter clauses, placed
             ahead of the chart's saved filters
+        :param separate_repeated_hours: Accept both hours when clocks go back, as
+            the request of a chart that can show them does
         """
         if self.query_context:
             try:
@@ -558,6 +561,8 @@ class Slice(  # pylint: disable=too-many-public-methods
                     dashboard_overrides or {},
                     viz_type=self.viz_type,
                 )
+            if separate_repeated_hours:
+                query_context_payload["separate_repeated_hours"] = True
             return self.get_query_context_factory().create(
                 **{**query_context_payload, "current_slice": self}
             )

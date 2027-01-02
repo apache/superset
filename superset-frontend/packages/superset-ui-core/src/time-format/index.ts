@@ -55,4 +55,10 @@ export { default as normalizeTimestamp } from './utils/normalizeTimestamp';
 export { default as denormalizeTimestamp } from './utils/denormalizeTimestamp';
 export { default as createTimeRangeFromGranularity } from './utils/createTimeRangeFromGranularity';
 
+export {
+  formatUtcOffset,
+  getTimeZoneOffset,
+  getWallTimeOffsets,
+} from './utils/timeZoneOffset';
+
 export * from './types';

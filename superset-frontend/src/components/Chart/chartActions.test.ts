@@ -455,6 +455,37 @@ test('should send BigInt filter values in the chart data request body', async ()
   );
 });
 
+test.each([
+  ['echarts_timeseries_line', 'json', true, true],
+  ['mixed_timeseries', 'json', true, true],
+  ['echarts_timeseries_line', 'json', false, undefined],
+  ['echarts_timeseries_line', 'csv', true, undefined],
+  ['table', 'json', true, undefined],
+])(
+  'asks for both repeated hours: %s as %s with the flag %s',
+  async (vizType, resultFormat, flag, expected) => {
+    (
+      global as unknown as { featureFlags: Record<string, boolean> }
+    ).featureFlags = { [FeatureFlag.DatasetTimezoneSqlBucketing]: flag };
+    await runChartActionTest(
+      async () => {
+        await actions.getChartDataRequest({
+          formData: { ...fakeMetadata, viz_type: vizType } as QueryFormData,
+          resultFormat,
+        });
+        const { body } = fetchMock.callHistory.calls(MOCK_URL)[0].options;
+        expect(JSON.parse(body as string).separate_repeated_hours).toBe(
+          expected,
+        );
+      },
+      { v1: true },
+    );
+    (
+      global as unknown as { featureFlags: Record<string, boolean> }
+    ).featureFlags = {};
+  },
+);
+
 test('handleChartDataResponse should return result if GlobalAsyncQueries flag is disabled', async () => {
   await runChartActionTest(
     async () => {

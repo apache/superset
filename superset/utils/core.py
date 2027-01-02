@@ -2273,6 +2273,7 @@ class DateColumn:
     time_shift: str | None = None
     timezone: str | None = None  # IANA timezone name
     date_only: bool = False  # e.g. a DATE column, which the timezone cannot move
+    keep_offset: bool = False  # stay an instant in ``timezone``, not a wall time
 
     def __hash__(self) -> int:
         return hash(self.col_label)
@@ -2509,7 +2510,7 @@ def normalize_dttm_col(
                 # A date has no time of day, so it is left as it is
                 series = df[_col.col_label]
                 if not _col.date_only and not series.empty and series.notna().any():
-                    df[_col.col_label] = series_to_local(series, tz)
+                    df[_col.col_label] = series_to_local(series, tz, _col.keep_offset)
         elif _col.offset:
             df[_col.col_label] += timedelta(hours=_col.offset)
 

@@ -449,6 +449,10 @@ msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr ""
 
 #, python-format
+msgid "%(timezone)s, %(hour)s twice: %(first)s, %(second)s"
+msgstr ""
+
+#, python-format
 msgid "%(total)s %(children)s"
 msgstr ""
 
@@ -4640,6 +4644,10 @@ msgstr ""
 
 #, python-format
 msgid "Column \"%(column)s\" is not numeric or does not exists in the query results."
+msgstr ""
+
+#, python-format
+msgid "Column %(column)s cannot be grouped in the time zone of the dataset, because its type is not a known timestamp type. Set the data type of the column in the dataset."
 msgstr ""
 
 #, python-format
@@ -18997,6 +19005,10 @@ msgid "Time from chart update start until rendering completes; this is not query
 msgstr ""
 
 msgid "Time grain"
+msgstr ""
+
+#, python-format
+msgid "Time grain %(grain)s cannot be used with the time zone of the dataset on this database."
 msgstr ""
 
 #, python-format

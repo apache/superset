@@ -88,6 +88,11 @@ export interface ChartDataResponseResult {
    */
   column_timezones?: Record<string, string>;
   /**
+   * Columns of `column_timezones` that hold instants instead, because an hour
+   * repeats in them.
+   */
+  instant_columns?: string[];
+  /**
    * Columns of `column_timezones` that hold time buckets longer than an hour. When
    * clocks repeat the start of such a bucket, it starts at the first of the two times.
    */

@@ -20,9 +20,10 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Collection
-from datetime import datetime
+from datetime import datetime, timezone
 from re import Pattern
 from typing import Any, Optional, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from flask_babel import gettext as __
@@ -40,27 +41,36 @@ from sqlalchemy.dialects.postgresql.base import PGInspector
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
 from sqlalchemy.sql.elements import ColumnElement
-from sqlalchemy.sql.expression import ColumnClause
+from sqlalchemy.sql.expression import ColumnClause, Label
 from sqlalchemy.types import Date, DateTime, String
 
-from superset.constants import EPOCH_FORMATS, TimeGrain
+from superset.constants import EPOCH_FORMATS, TimeGrain, UTC_LITERAL_KEY
 from superset.db_engine_specs.base import (
     AURORA_DATA_API_KNOWN_INCOMPATIBILITIES,
     BaseEngineSpec,
     BasicParametersMixin,
     BasicParametersSchema,
     BasicParametersType,
+    ColumnTypeMapping,
     DatabaseCategory,
     TimestampExpression,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetException, SupersetSecurityException
+from superset.exceptions import (
+    QueryObjectValidationError,
+    SupersetException,
+    SupersetSecurityException,
+)
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
 from superset.sql.parse import SQLScript, Table
 from superset.superset_typing import ResultSetColumnType
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
+from superset.utils.temporal_semantics import (
+    zone_needs_no_conversion,
+    zone_sql_literal,
+)
 
 if TYPE_CHECKING:
     from superset.models.core import Database  # pragma: no cover
@@ -236,6 +246,64 @@ def _named_schemas(search_path: str, user: str) -> list[str]:
         if schema and schema != "pg_temp":
             schemas.append(schema)
     return utils.remove_duplicates(schemas)
+
+
+#: Grains truncated on the wall clock of a zone. Any other grain, such as one a
+#: deployment adds, is refused.
+_ZONE_GRAINS = frozenset(
+    {
+        TimeGrain.SECOND,
+        TimeGrain.FIVE_SECONDS,
+        TimeGrain.THIRTY_SECONDS,
+        TimeGrain.MINUTE,
+        TimeGrain.FIVE_MINUTES,
+        TimeGrain.TEN_MINUTES,
+        TimeGrain.FIFTEEN_MINUTES,
+        TimeGrain.THIRTY_MINUTES,
+        TimeGrain.HOUR,
+        TimeGrain.DAY,
+        TimeGrain.WEEK,
+        TimeGrain.MONTH,
+        TimeGrain.QUARTER,
+        TimeGrain.YEAR,
+    }
+)
+
+
+#: Names PostgreSQL does not read as the IANA zone, with an equivalent that it does.
+#: It takes the first four as abbreviations with a fixed offset, so without daylight
+#: saving time. The others can fall back to a POSIX rule that applies the current US
+#: clock change dates to every year.
+_POSTGRES_ZONE_NAMES = {
+    "CET": "Europe/Brussels",
+    "MET": "Europe/Brussels",
+    "EET": "Europe/Athens",
+    "WET": "Europe/Lisbon",
+    "EST5EDT": "America/New_York",
+    "CST6CDT": "America/Chicago",
+    "MST7MDT": "America/Denver",
+    "PST8PDT": "America/Los_Angeles",
+}
+
+
+#: The instant in ``{col}``, whether it is a ``timestamp`` in UTC or a ``timestamptz``.
+_INSTANT_OF_ANY_TIMESTAMP = "TO_TIMESTAMP(EXTRACT(EPOCH FROM ({col})))"
+
+
+# Must precede the base spec's ``^timestamp`` rule, which would report a
+# ``timestamptz`` column as naive.
+_TIMESTAMPTZ_COLUMN_TYPE_MAPPINGS: tuple[ColumnTypeMapping, ...] = (
+    (
+        re.compile(
+            # ``DATETIMETZ`` is psycopg2's name for the type, which is what the
+            # columns of a virtual dataset have. ``DATETIMETZARRAY`` is an array.
+            r"^(timestamptz|datetimetz$|timestamp(\(\d+\))?\s+with\s+time\s+zone)",
+            re.IGNORECASE,
+        ),
+        types.TIMESTAMP(timezone=True),
+        GenericDataType.TEMPORAL,
+    ),
+)
 
 
 #: Python ``strftime`` directives and the PostgreSQL ``TO_TIMESTAMP`` template
@@ -493,6 +561,109 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         return super().get_parsed_temporal_column_expr(col, pdf)
 
     @classmethod
+    def get_timezone_timestamp_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+        time_grain: str | None,
+        zone: ZoneInfo | str,
+    ) -> TimestampExpression:
+        """
+        Bucket in ``zone``. See ``BaseEngineSpec.get_timezone_timestamp_expr``.
+
+        A naive ``timestamp`` holds UTC and is converted twice; a ``timestamptz``
+        is already an instant and is converted once::
+
+            DATE_TRUNC('day', col AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Tokyo')
+            DATE_TRUNC('day', col AT TIME ZONE 'Asia/Tokyo')
+
+        This form is used instead of the three-argument ``DATE_TRUNC`` because it
+        composes with the grains that are built from ``EXTRACT``.
+
+        A spec that turns the support on needs ``_TIMESTAMPTZ_COLUMN_TYPE_MAPPINGS``
+        in its ``column_type_mappings``, to tell the two types apart.
+
+        In UTC only a ``timestamptz`` is converted: ``DATE_TRUNC`` alone would
+        truncate it in the time zone of the session.
+        """
+        zone_literal = zone_sql_literal(zone, _POSTGRES_ZONE_NAMES)
+
+        if not time_grain or cls.has_no_time_of_day(col, pdf):
+            return cls.get_timestamp_expr(col, pdf, time_grain)
+
+        template = cls.get_time_grain_expressions().get(time_grain)
+        untrusted = cls._has_untrusted_type(col, pdf)
+        if zone_needs_no_conversion(str(zone)):
+            col_type = getattr(col, "type", None)
+            if (
+                not template
+                or pdf in EPOCH_FORMATS
+                or not (untrusted or getattr(col_type, "timezone", False))
+            ):
+                return cls.get_timestamp_expr(col, pdf, time_grain)
+            source = _INSTANT_OF_ANY_TIMESTAMP if untrusted else "{col}"
+            expr = template.replace("{col}", f"({source} AT TIME ZONE 'UTC')")
+            return TimestampExpression(expr, col, type_=DateTime())
+
+        if not template or time_grain not in _ZONE_GRAINS:
+            raise QueryObjectValidationError(
+                __(
+                    "Time grain %(grain)s cannot be used with the time zone of the "
+                    "dataset on this database.",
+                    grain=time_grain,
+                )
+            )
+
+        wall = f"({cls._instant_sql(col, pdf)} AT TIME ZONE {zone_literal})"
+        expr = f"({template.replace('{col}', wall)})"
+        return TimestampExpression(expr, col, type_=DateTime())
+
+    @classmethod
+    def get_timezone_instant_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+        time_grain: str,
+        zone: ZoneInfo | str,
+    ) -> TimestampExpression:
+        """
+        The start of the bucket. See ``BaseEngineSpec.get_timezone_instant_expr``.
+
+        That is the instant itself, less the time on the clock since the bucket
+        started::
+
+            instant - (wall - DATE_TRUNC('hour', wall))
+        """
+        zone_literal = zone_sql_literal(zone, _POSTGRES_ZONE_NAMES)
+        bucket = cls.get_timezone_timestamp_expr(col, pdf, time_grain, zone).name
+        instant = f"({cls._instant_sql(col, pdf)})"
+        wall = f"({instant} AT TIME ZONE {zone_literal})"
+        expr = f"(({instant} - ({wall} - {bucket})) AT TIME ZONE 'UTC')"
+        return TimestampExpression(expr, col, type_=DateTime())
+
+    @staticmethod
+    def _has_untrusted_type(col: ColumnClause, pdf: str | None) -> bool:
+        """
+        Whether the declared type of ``col`` can be wrong, as that of a SQL expression
+        or of a column without a type: the dataset editor offers only DATETIME.
+        """
+        source = col
+        while isinstance(source, Label):
+            source = source.element
+        return isinstance(getattr(col, "type", None), DateTime) and (
+            pdf not in EPOCH_FORMATS and getattr(source, "is_literal", True)
+        )
+
+    @classmethod
+    def _instant_sql(cls, col: ColumnClause, pdf: str | None) -> str:
+        """SQL for the instant that ``{col}`` holds, as a ``timestamptz``."""
+        if cls._has_untrusted_type(col, pdf):
+            # ``EXTRACT`` reads a naive value as UTC and an aware one as an instant.
+            return _INSTANT_OF_ANY_TIMESTAMP
+        source, tz_aware = cls.get_timezone_bucketing_source(col, pdf)
+        return source if tz_aware else f"{source} AT TIME ZONE 'UTC'"
+
+    @classmethod
     def _string_to_timestamp(cls, pdf: str | None) -> str:
         """
         SQL template converting a temporal string column (``{col}``) to
@@ -541,6 +712,18 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         if isinstance(sqla_type, Date):
             return f"TO_DATE('{dttm.date().isoformat()}', 'YYYY-MM-DD')"
         if isinstance(sqla_type, DateTime):
+            if db_extra and db_extra.get(UTC_LITERAL_KEY):
+                # ``TO_TIMESTAMP`` returns an instant read in the session time zone.
+                # These bounds are UTC, so write a literal that no session changes.
+                naive = (
+                    dttm.astimezone(timezone.utc).replace(tzinfo=None)
+                    if dttm.tzinfo
+                    else dttm
+                )
+                utc = naive.isoformat(sep=" ", timespec="microseconds")
+                if getattr(sqla_type, "timezone", False):
+                    return f"TIMESTAMPTZ '{utc}+00'"
+                return f"TIMESTAMP '{utc}'"
             dttm_formatted = dttm.isoformat(sep=" ", timespec="microseconds")
             return f"""TO_TIMESTAMP('{dttm_formatted}', 'YYYY-MM-DD HH24:MI:SS.US')"""
         return None
@@ -672,6 +855,9 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     supports_dynamic_catalog = True
     supports_grouping_sets = True
     supports_temporal_column_shift = True
+
+    supports_timezone_bucketing = True
+    supports_timezone_instants = True
 
     default_driver = "psycopg2"
     parameters_schema = PostgresParametersSchema()
@@ -974,7 +1160,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         "$.aws_iam.role_arn": "AWS IAM Role ARN",
     }
 
-    column_type_mappings = (
+    column_type_mappings = _TIMESTAMPTZ_COLUMN_TYPE_MAPPINGS + (
         (
             re.compile(r"^double precision", re.IGNORECASE),
             DOUBLE_PRECISION(),

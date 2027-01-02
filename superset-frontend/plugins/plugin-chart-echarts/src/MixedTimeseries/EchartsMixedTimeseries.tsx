@@ -45,6 +45,8 @@ import {
 } from '../utils/xAxisCrossFilter';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
 
+const keepValue = <T,>(value: T): T => value;
+
 export default function EchartsMixedTimeseries({
   height,
   width,
@@ -69,6 +71,9 @@ export default function EchartsMixedTimeseries({
   onLegendScroll,
 }: EchartsMixedTimeseriesChartTransformedProps) {
   const filterColumn = xAxis.column ?? xAxis.label;
+  // Filters compare with the clock of the dataset, so a click on one of two hours
+  // with the same name selects both.
+  const { toWallTime = keepValue } = xAxis;
   const echartRef = useRef<EchartsHandler | null>(null);
   // eslint-disable-next-line no-param-reassign
   refs.echartRef = echartRef;
@@ -167,7 +172,7 @@ export default function EchartsMixedTimeseries({
           ? getCategoryAxisValues(chart, 0)
           : undefined,
       );
-      const xValue = pointValue === undefined ? name : pointValue;
+      const xValue = toWallTime(pointValue === undefined ? name : pointValue);
       if (
         (typeof xValue !== 'string' && typeof xValue !== 'number') ||
         (xValue === '' && data === undefined)
@@ -207,6 +212,7 @@ export default function EchartsMixedTimeseries({
       isFirstQuery,
       resolvedTimeGrain,
       selectedValues,
+      toWallTime,
       xAxis.type,
     ],
   );
@@ -253,8 +259,8 @@ export default function EchartsMixedTimeseries({
                 : filterColumn,
             grain: formData.timeGrainSqla,
             op: '==',
-            val: data[0],
-            formattedVal: xValueFormatter(data[0]),
+            val: toWallTime(data[0]),
+            formattedVal: xValueFormatter(toWallTime(data[0])),
           });
         }
         if (
@@ -265,8 +271,8 @@ export default function EchartsMixedTimeseries({
           drillToDetailFilters.push({
             col: filterColumn,
             op: '==',
-            val: eventParams.name,
-            formattedVal: String(eventParams.name),
+            val: toWallTime(eventParams.name),
+            formattedVal: String(toWallTime(eventParams.name)),
           });
         }
         if (metricsCount >= 0) {
@@ -304,7 +310,7 @@ export default function EchartsMixedTimeseries({
           (xAxis.type === AxisType.Time || isTemporalCategory) &&
           xAxisColumn
         ) {
-          const xValue = getTimeAxisDrillByValue(
+          const place = getTimeAxisDrillByValue(
             data,
             Array.isArray(echartOptions.series)
               ? echartOptions.series[seriesIndex]
@@ -323,6 +329,7 @@ export default function EchartsMixedTimeseries({
               ? getCategoryAxisValues(echartRef.current?.getEchartInstance(), 0)
               : undefined,
           );
+          const xValue = toWallTime(place);
           const filter = getTemporalBucketDrillByFilter(
             // Persist a real column for legacy charts: Explore populates
             // x_axis on edit, so '__timestamp' would stop resolving there.

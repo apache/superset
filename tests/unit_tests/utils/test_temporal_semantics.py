@@ -26,6 +26,7 @@ import pytest
 from superset.utils.temporal_semantics import (
     _warn_unusable_zone,
     _zone_names,
+    instant_with_offset,
     parse_dataset_zone,
     parse_zone,
     resolve_temporal_semantics,
@@ -241,6 +242,7 @@ def test_explicit_utc_is_a_choice_and_not_an_unset_zone() -> None:
     ("zone", "edge"),
     [
         ("Asia/Kolkata", datetime(9999, 12, 31, 23, 59, 59)),
+        ("Europe/Berlin", datetime(9999, 12, 31, 23, 59, 59)),
         ("America/New_York", datetime(1, 1, 1)),
     ],
 )
@@ -257,5 +259,29 @@ def test_a_date_at_the_edge_of_the_calendar_is_kept(zone: str, edge: datetime) -
         )
         assert shown.iloc[:2].tolist() == expected
         assert pd.isna(shown.iloc[2])
+        instants = series_to_local(series, ZoneInfo(zone), keep_offset=True)
+        assert str(instants.dt.tz) == zone
+        assert [v.replace(tzinfo=None) for v in instants.iloc[:2]] == expected
     for wrap in (lambda v: v, pd.Timestamp):
         assert [utc_to_local(wrap(v), ZoneInfo(zone)) for v in values[:2]] == expected
+
+
+@pytest.mark.parametrize(
+    ("zone", "value", "text"),
+    [
+        # No local time, so it is the stored UTC time and +01:00 would be wrong.
+        ("Europe/Berlin", datetime(9999, 12, 31, 23), "9999-12-31 23:00:00"),
+        ("America/New_York", datetime(1, 1, 1, 2), "0001-01-01 02:00:00"),
+        ("Europe/Berlin", datetime(9999, 12, 31), "9999-12-31 01:00:00+01:00"),
+        ("America/New_York", datetime(9999, 12, 31), "9999-12-30 19:00:00-05:00"),
+    ],
+)
+def test_a_time_kept_in_utc_is_written_without_an_offset(
+    zone: str, value: datetime, text: str
+) -> None:
+    """Also after ``series_to_local`` gave it the zone of its column."""
+    tz = ZoneInfo(zone)
+    series = pd.Series([value], dtype="datetime64[us]")
+    kept = series_to_local(series, tz, keep_offset=True).iloc[0]
+    for instant in (value, pd.Timestamp(value), kept, kept.to_pydatetime()):
+        assert instant_with_offset(instant, tz) == text

@@ -55,6 +55,10 @@ EPOCH_FORMATS: dict[str, int] = {
     "epoch_us": 1_000_000,
 }
 
+# Set in the ``db_extra`` given to ``convert_dttm`` when a dataset time zone is in
+# effect: the literal must mean UTC whatever the time zone of the session is.
+UTC_LITERAL_KEY = "_utc_literal"
+
 NO_TIME_RANGE = "No filter"
 
 # Keep in sync with superset-frontend/src/utils/common.ts; select-filter masks

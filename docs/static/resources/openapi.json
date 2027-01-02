@@ -2184,6 +2184,11 @@
               "drill_detail"
             ]
           },
+          "separate_repeated_hours": {
+            "description": "Accept buckets of an hour or less as instants when clocks go back in the time range, so that the repeated hour has two buckets. Without it such a query is refused. The columns are then in `instant_columns` of the response. Default: `false`.",
+            "nullable": true,
+            "type": "boolean"
+          },
           "tab_id": {
             "description": "Opaque per-browser-tab id (see the frontend `getTabId`). On an async request it ref-counts this tab as a consumer of the shared chart-data task so a cancel/navigate-away from one tab doesn't abort a task another tab still awaits. Read by the API as a request-level routing hint; not part of the query context.",
             "nullable": true,
@@ -2558,6 +2563,13 @@
             "description": "Start timestamp of time range",
             "nullable": true,
             "type": "integer"
+          },
+          "instant_columns": {
+            "description": "Columns of `column_timezones` whose times are instants instead of wall clock times. See `separate_repeated_hours`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "is_cached": {
             "description": "True for a result cache hit. A miss or forced refresh can return null.",

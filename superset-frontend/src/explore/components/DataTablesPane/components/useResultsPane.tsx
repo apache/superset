@@ -39,6 +39,7 @@ import { Alert } from '@apache-superset/core/components';
 import { EmptyState, Loading } from '@superset-ui/core/components';
 import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
+import { withInstantsAsText } from 'src/explore/components/useExploreAdditionalActionsMenu/utcOffsets';
 import { PreformattedErrorDescription } from 'src/components/ErrorMessage/PreformattedErrorDescription';
 import { ResultsPaneProps, QueryResultInterface } from '../types';
 import { SingleQueryResultPane } from './SingleQueryResultPane';
@@ -241,7 +242,10 @@ export const useResultsPane = ({
     ) {
       const mapped = queriesResponse.map(q => {
         const result = q as ChartDataResponseResult;
-        const limitedData = ensureIsArray(result.data).slice(0, rowLimit);
+        const limitedData = ensureIsArray(withInstantsAsText(result)).slice(
+          0,
+          rowLimit,
+        );
         return {
           colnames: result.colnames,
           collabels: result.collabels,
@@ -294,6 +298,10 @@ export const useResultsPane = ({
       ownState: omit(ownState, 'agGridFilterModel'),
     })
       .then(({ json }) => {
+        const results = ensureIsArray(json.result).map(result => ({
+          ...result,
+          data: withInstantsAsText(result),
+        })) as QueryResultInterface[];
         if (isSuperseded()) {
           // Show these rows until a newer request for the same ones answers.
           // With an auto-refresh that is faster than the requests, there is
@@ -305,15 +313,15 @@ export const useResultsPane = ({
             (isForced || !running.isForced) &&
             isEqual(running.rowsQuery, rowsQuery)
           ) {
-            setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
+            setResultResp(results);
             setResponseError('');
             setIsLoading(false);
           }
           return;
         }
-        setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
+        setResultResp(results);
         setResponseError('');
-        cache.set(cappedFormData, json.result);
+        cache.set(cappedFormData, results);
         limits?.add(effectiveRowLimit);
         if (queryForce) {
           setForceQuery?.(false);

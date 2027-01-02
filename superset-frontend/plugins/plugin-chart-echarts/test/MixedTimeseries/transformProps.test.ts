@@ -2703,3 +2703,44 @@ test('names the time zone of the time axis', () => {
     expect.objectContaining({ name: 'America/New_York' }),
   );
 });
+
+test('shows both hours when clocks go back', () => {
+  const hours = ['T05:00', 'T06:00'].map(time =>
+    Date.parse(`2026-11-01${time}Z`),
+  );
+  const repeated = queriesData.map(query => ({
+    ...query,
+    data: hours.map(ds => ({ ds, metric: 1 })),
+    colnames: ['ds', 'metric'],
+    coltypes: [2, 0],
+    column_timezones: { ds: 'America/New_York' },
+    instant_columns: ['ds'],
+  }));
+  const { echartOptions, xAxis } = transformProps(
+    createEchartsTimeseriesTestChartProps<
+      EchartsMixedTimeseriesFormData,
+      EchartsMixedTimeseriesProps
+    >({
+      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+      defaultQueriesData: repeated,
+      formData: { ...formData, timeGrainSqla: TimeGranularity.HOUR },
+      queriesData: repeated,
+    }),
+  );
+  const places = ['T01:00', 'T02:00'].map(time =>
+    Date.parse(`2026-11-01${time}Z`),
+  );
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+  const titles = places.map(place =>
+    tooltip.formatter({ seriesId: 'metric', value: [place, 1] }),
+  );
+  expect(titles[0]).toContain('01:00 -04:00');
+  expect(titles[1]).toContain('01:00 -05:00');
+  expect(echartOptions.xAxis).toMatchObject({
+    name: 'America/New_York, 01:00 twice: -04:00, -05:00',
+  });
+  expect(places.map(place => xAxis.toWallTime?.(place))).toEqual([
+    places[0],
+    places[0],
+  ]);
+});

@@ -34,6 +34,11 @@ from superset.superset_typing import Column
 from superset.tasks.query_cancel import supports_chart_query_cancel
 from superset.utils.core import DatasourceDict, DatasourceType, is_adhoc_column
 from superset.utils.date_parser import is_no_time_range
+from superset.utils.temporal_semantics import (
+    is_hour_or_less,
+    SPLIT_HOURS_KEY,
+    TemporalSemantics,
+)
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import BaseDatasource
@@ -91,6 +96,36 @@ def create_query_object_factory() -> QueryObjectFactory:
     return QueryObjectFactory(current_app.config, DatasourceDAO())
 
 
+def accept_split_hours(query_object: QueryObject, datasource: Any) -> None:
+    """
+    Accept a repeated hour as two buckets, in a query that can have one.
+
+    Other queries keep their cache key. A comparison with another period cannot tell
+    which of the two hours to compare, and a forecast needs times without a zone.
+    """
+    semantics = getattr(datasource, "temporal_semantics", None)
+    grains = [
+        (query_object.extras or {}).get("time_grain_sqla"),
+        *(
+            column.get("timeGrain")
+            for column in query_object.columns
+            if isinstance(column, dict)
+        ),
+    ]
+    if (
+        isinstance(semantics, TemporalSemantics)
+        and semantics.sql_bucketing
+        and any(is_hour_or_less(grain) for grain in grains)
+        and not query_object.time_offsets
+        and not query_object.time_shift
+        and not any(
+            operation.get("operation") == "prophet"
+            for operation in query_object.post_processing
+        )
+    ):
+        query_object.extras = {**(query_object.extras or {}), SPLIT_HOURS_KEY: True}
+
+
 class QueryContextFactory:  # pylint: disable=too-few-public-methods
     _query_object_factory: QueryObjectFactory
     _authorize_semantic_before_metadata: bool
@@ -121,6 +156,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         client_id: str | None = None,
         custom_cache_timeout: int | None = None,
         preserve_null_row_limit: bool = False,
+        separate_repeated_hours: bool | None = False,
     ) -> QueryContext:
         datasource_model_instance = None
         if datasource:
@@ -181,12 +217,20 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             # and apply the query's row_limit, which grouping-sets queries skip.
             for query_object in queries_:
                 query_object.grouping_sets = []
-        cache_values = {
+        # A file can always tell the hours apart, by their UTC offset.
+        writes_file = result_format in ChartDataResultFormat.table_like()
+        if separate_repeated_hours or writes_file:
+            for query_object in queries_:
+                accept_split_hours(query_object, datasource_model_instance)
+        cache_values: dict[str, Any] = {
             "datasource": datasource,
             "queries": queries,
             "result_type": result_type,
             "result_format": result_format,
         }
+        if separate_repeated_hours:
+            # An asynchronous request is rebuilt from these values.
+            cache_values["separate_repeated_hours"] = True
         return QueryContext(
             datasource=datasource_model_instance,
             queries=queries_,

@@ -82,6 +82,9 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
                 local_labels=query.sql_shifted_temporal_labels,
                 time_grain=(query_obj.extras or {}).get("time_grain_sqla"),
                 selected=selected_column_names(query_obj),
+                instant_labels=getattr(
+                    query.sql_shifted_temporal_labels, "instants", ()
+                ),
             )
             self._labels = query.labels_expected
         else:

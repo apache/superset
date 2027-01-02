@@ -838,7 +838,7 @@ class ExtraCache:
             normalize_time_bound(end, is_date=is_date) if end is not None else None,
         )
 
-    def get_time_filter(
+    def get_time_filter(  # noqa: C901
         self,
         column: str | None = None,
         default: str | None = None,
@@ -909,11 +909,18 @@ class ExtraCache:
             from_expr, to_expr, column, target_type
         )
 
+        literal_options: dict[str, Any] = {}
+        if self.table and get_zone_from_datasource(self.table):
+            # As in the chart's own filter, so both compare the same instants.
+            literal_options["db_extra"] = self.table.literal_db_extra()
+
         def _format_dttm(dttm: datetime | None) -> str | None:
             if strftime and dttm:
                 return dttm.strftime(strftime)
             return (
-                self.database.db_engine_spec.convert_dttm(target_type or "", dttm)
+                self.database.db_engine_spec.convert_dttm(
+                    target_type or "", dttm, **literal_options
+                )
                 if self.database and dttm
                 else None
             )
