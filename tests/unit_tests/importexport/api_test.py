@@ -17,6 +17,7 @@
 
 # pylint: disable=invalid-name, import-outside-toplevel, unused-argument
 
+import sys
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -326,10 +327,15 @@ def test_import_assets_corrupt_zip(
     with ZipFile(buf, "w") as bundle:
         bundle.writestr("bundle/metadata.yaml", "version: 1.0.0\n")
     corrupt = BytesIO(buf.getvalue().replace(b"PK\x01\x02", b"XXXX"))
-    assert is_zipfile(corrupt)
-    # is_zipfile leaves the stream at the end record; rewind so the whole file
-    # is posted
-    corrupt.seek(0)
+    if sys.version_info >= (3, 15):
+        # Python 3.15's is_zipfile rejects this fixture, so stub the endpoint's
+        # check to still reach the corrupt-archive path
+        mocker.patch("superset.importexport.api.is_zipfile", return_value=True)
+    else:
+        assert is_zipfile(corrupt)
+        # is_zipfile leaves the stream at the end record; rewind so the whole
+        # file is posted
+        corrupt.seek(0)
     form_data = {
         "bundle": (corrupt, "corrupt.zip"),
     }
