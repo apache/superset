@@ -133,6 +133,11 @@ from superset.utils.core import (
 )
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
+from superset.utils.temporal_semantics import (
+    FEATURE_FLAG as TIMEZONE_FEATURE_FLAG,
+    parse_dataset_zone,
+    TemporalSemantics,
+)
 from superset.utils.timing_metrics import (
     chart_tags,
     elapsed_ms,
@@ -403,6 +408,29 @@ def is_summable(series: pd.Series) -> bool:
     if series.dtype.kind in "biufc":
         return True
     return infer_dtype(series, skipna=True) == "decimal"
+
+
+def temporal_cache_parts(datasource: Any) -> list[Any] | None:
+    """
+    Cache-key fragment for the datasource's time zone, or ``None``.
+
+    ``None`` means no zone is in effect. Callers must then add nothing, so that
+    existing cache entries and thumbnails stay valid.
+
+    With the feature flag off there is never a fragment. With it on, a name that
+    ``parse_dataset_zone`` rejects has one too, because the Hours offset then moves
+    time buckets that it does not move with the flag off.
+    """
+    if not feature_flag_manager.is_feature_enabled(TIMEZONE_FEATURE_FLAG):
+        return None
+    semantics = getattr(datasource, "temporal_semantics", None)
+    if isinstance(semantics, TemporalSemantics) and not semantics.is_unchanged:
+        return list(semantics.cache_key_parts())
+    get_name = getattr(datasource, "get_dataset_timezone", None)
+    name = get_name() if callable(get_name) else None
+    if isinstance(name, str) and name and parse_dataset_zone(name) is None:
+        return ["ignored", name]
+    return None
 
 
 def _resolve_override(overrides: dict[str, Any], key: str, inherited: Any) -> Any:
@@ -1106,6 +1134,11 @@ class QueryContextProcessor:
         if query_obj and query_obj.annotation_layers:
             kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
 
+        # Only present when a zone is in effect or its name is ignored, so keys are
+        # byte-identical to pre-feature keys otherwise.
+        if (temporal_parts := temporal_cache_parts(datasource)) is not None:
+            kwargs["temporal_semantics"] = temporal_parts
+
         # Downloads fetch past an engine's memory cap (see
         # ``_execute_query_object``), so key them apart: a capped on-screen
         # result must not be served as an export, and an uncapped export must
@@ -1155,6 +1188,7 @@ class QueryContextProcessor:
         source_fetch_values_predicate: dict[str, str] = {}
         source_fetch_values_predicate_rls: dict[str, set[str]] = {}
         source_versions: dict[str, tuple[str, str]] = {}
+        source_timezones: dict[str, list[Any]] = {}
         metadata_versions: dict[str, str] = {}
         for layer in query_obj.annotation_layers:
             if (
@@ -1170,6 +1204,8 @@ class QueryContextProcessor:
                 metadata_versions[str(layer_value)] = (
                     annotation_datasource.metadata_generation
                 )
+            if timezone_parts := temporal_cache_parts(annotation_datasource):
+                source_timezones[str(layer_value)] = timezone_parts
             source_rls[str(layer.get("value"))] = (
                 security_manager.get_rls_cache_key(annotation_datasource)
                 if annotation_datasource
@@ -1224,6 +1260,7 @@ class QueryContextProcessor:
             ("source_rendered_rls", source_rendered_rls),
             ("source_inner_rls", source_inner_rls),
             ("source_embedded_identity", source_embedded_identity),
+            ("source_timezones", source_timezones),
             ("source_fetch_values_predicate", source_fetch_values_predicate),
             (
                 "source_fetch_values_predicate_rls",
@@ -1284,13 +1321,21 @@ class QueryContextProcessor:
         return FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY, sorted(rls)
 
     @staticmethod
-    def _annotation_source_datasource(layer_value: Any) -> Datasource | None:
+    def _annotation_source_datasource(
+        layer_value: Any, skip_base_filter: bool = False
+    ) -> Datasource | None:
         """
         The datasource a chart-backed annotation layer's data comes from: the
         one in the referenced chart's saved query context when it has one, else
         the chart's own datasource. ``None`` when it cannot be resolved.
+
+        :param skip_base_filter: also find a chart the current user cannot access
         """
-        chart = ChartDAO.find_by_id(layer_value) if layer_value is not None else None
+        chart = (
+            ChartDAO.find_by_id(layer_value, skip_base_filter=skip_base_filter)
+            if layer_value is not None
+            else None
+        )
         if not chart:
             return None
         if not isinstance(chart.query_context, str):

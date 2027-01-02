@@ -16,11 +16,9 @@
 # under the License.
 from __future__ import annotations
 
-import logging
 import re
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 import pytz
@@ -30,8 +28,6 @@ from superset.constants import EPOCH_FORMATS
 
 if TYPE_CHECKING:
     from superset.db_engine_specs.base import BaseEngineSpec
-
-logger = logging.getLogger(__name__)
 
 EPOCH = datetime(1970, 1, 1)
 
@@ -293,27 +289,6 @@ def naive_utcnow() -> datetime:
     ordering.
     """
     return datetime.now(timezone.utc).replace(tzinfo=None)
-
-
-def get_zone(name: object) -> ZoneInfo | None:
-    """
-    The IANA zone ``name`` names, or ``None`` when it names none.
-
-    ``ZoneInfo`` raises more than ``ZoneInfoNotFoundError`` for a bad name: a
-    directory of the tz database, such as ``"America"``, raises an ``OSError``
-    (``IsADirectoryError`` on Linux).
-    """
-    if not isinstance(name, str) or not name:
-        return None
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
-    except OSError:
-        # Also what an unreadable tz database raises, which would otherwise pass
-        # unnoticed as every dataset silently going back to the server clock.
-        logger.warning("Time zone %r could not be read", name, exc_info=True)
-        return None
 
 
 def to_naive_utc(value: datetime | None) -> datetime | None:

@@ -2339,6 +2339,26 @@ if the dataset has an Hours offset that isn't a multiple of 24. Databases that
 compare text with a full timestamp, such as SQLite, are not affected, and neither
 are formats with a time of day.
 
+### Dataset time zones in SQL (opt-in)
+
+This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
+
+- An unusable timezone name, such as `America`, no longer breaks the charts of a
+  dataset. It is ignored, like any other unknown name.
+- A date with no local time in the timezone of the dataset, such as `9999-12-31` used
+  for "no end", is shown as it is stored.
+- The `extra` field of a dataset is ignored when it is valid JSON but not an object.
+
+With the feature flag on, timezone names must match the IANA name exactly.
+`europe/berlin` and names under `posix/` or `right/`, which work on some systems, are
+ignored, and so are `Factory`, `localtime` and `posixrules`. The Hours offset of the
+dataset then applies to time buckets as well as filters.
+
+`DATASET_TIMEZONE_DEFAULT` also replaces the Hours offset of datasets without a
+timezone of their own, which can move their days and filters, even if it is `UTC`.
+Check those datasets before you set it. To keep the offset of a dataset, set its
+timezone to an empty string (`""`).
+
 ### Table and AG Grid server pagination for semantic views
 
 Table and AG Grid Table charts backed by semantic views require the optional `ROW_OFFSET`

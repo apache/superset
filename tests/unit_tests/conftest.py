@@ -368,6 +368,50 @@ def every_engine_supports_partition_filter_mapping(
     monkeypatch.setattr(BaseEngineSpec, "supports_partition_filter_mapping", True)
 
 
+@pytest.fixture
+def dataset_timezone_flag(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], None]:
+    """
+    Turn ``DATASET_TIMEZONE_SQL_BUCKETING`` on and leave every other flag alone.
+
+    Returns a setter, so a test can compare the flag on and off.
+    """
+    from superset.utils.temporal_semantics import FEATURE_FLAG
+
+    real = feature_flag_manager.is_feature_enabled
+    state = {"on": True}
+    monkeypatch.setattr(
+        feature_flag_manager,
+        "is_feature_enabled",
+        lambda name: state["on"] if name == FEATURE_FLAG else real(name),
+    )
+    return functools.partial(state.__setitem__, "on")
+
+
+@pytest.fixture
+def sqlite_supports_timezone_bucketing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Let SQLite-backed fixtures bucket in a dataset time zone.
+
+    The stand-in expression reads ``LOCAL_BUCKET('<grain>', col, '<zone>')``, so
+    a test can check where the bucket goes without relying on the SQL of one
+    engine.
+    """
+    from superset.db_engine_specs.base import TimestampExpression
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    def bucket(
+        cls: type[SqliteEngineSpec], col: Any, pdf: Any, time_grain: Any, zone: Any
+    ) -> TimestampExpression:
+        return TimestampExpression(
+            f"LOCAL_BUCKET('{time_grain}', {{col}}, '{zone}')", col, type_=col.type
+        )
+
+    monkeypatch.setattr(SqliteEngineSpec, "supports_timezone_bucketing", True)
+    monkeypatch.setattr(
+        SqliteEngineSpec, "get_timezone_timestamp_expr", classmethod(bucket)
+    )
+
+
 def with_feature_flags(**mock_feature_flags):
     """
     Use this decorator to mock feature flags in tests.integration_tests.

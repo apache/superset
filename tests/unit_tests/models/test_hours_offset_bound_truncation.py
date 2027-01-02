@@ -29,6 +29,7 @@ Defect 2 -- grained axis expressions apply the dataset offset in SQL before time
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import cast
@@ -1415,6 +1416,118 @@ def test_grained_drill_matches_every_bucket_with_hours_offset(
                     value + pd.Timedelta(hours=offset) for value in expected_rows
                 ]
             assert sorted(pd.to_datetime(detail.df["ts"]).tolist()) == expected_rows
+
+
+@pytest.mark.parametrize("supports_sql_shift", [True, False])
+@pytest.mark.parametrize("axis_kind", ["physical", "expression"])
+@pytest.mark.parametrize("zone", ["America", "Not/AZone"])
+def test_an_ignored_timezone_name_leaves_the_hours_offset_everywhere(
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    zone: str,
+    axis_kind: str,
+    supports_sql_shift: bool,
+) -> None:
+    """Buckets, labels and bucket filters are those of a dataset without a zone."""
+    mocker.patch.object(
+        SqliteEngineSpec, "supports_temporal_column_shift", supports_sql_shift
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        return_value=[{"is_dttm": True, "type": "TIMESTAMP"}],
+    )
+    rows = ["2026-08-01 23:30:00", "2026-08-02 00:30:00", "2026-08-02 23:30:00"]
+    axis: AdhocColumn = {
+        "sqlExpression": "datetime(ts)",
+        "label": "bucket",
+        "columnType": "BASE_AXIS",
+        "timeGrain": "P1D",
+    }
+
+    def answers(extra: str | None) -> list[list[tuple[str, int]]]:
+        table, _engine = _sqlite_dataset(mocker, 1, "TIMESTAMP", rows)
+        table.extra = extra
+        grouped = table.get_query_result(
+            _physical_axis_query(table, time_grain="P1D")
+            if axis_kind == "physical"
+            else QueryObject(
+                datasource=table,
+                columns=[axis],
+                metrics=_physical_axis_query(table, None).metrics,
+                is_timeseries=False,
+            )
+        ).df
+        label = "__timestamp" if axis_kind == "physical" else "bucket"
+        labels = grouped[label].tolist()
+        found = [
+            list(zip(map(str, labels), grouped["ct"].tolist(), strict=True)),
+        ]
+        for bucket in map(pd.Timestamp, labels if axis_kind == "physical" else []):
+            query = QueryObject(
+                datasource=table,
+                columns=["ts"],
+                metrics=[],
+                is_timeseries=False,
+                filters=[
+                    {
+                        "col": "ts",
+                        "op": "==",
+                        "val": int(bucket.value // 10**6),
+                        "grain": "P1D",
+                    }
+                ],
+            )
+            detail = table.get_query_result(query).df
+            found.append([(str(value), 1) for value in detail["ts"]])
+        return found
+
+    expected = answers(None)
+    assert sum(ct for _bucket, ct in expected[0]) == len(rows)
+    assert answers(json.dumps({"timezone": zone})) == expected
+
+
+@pytest.mark.parametrize("axis_kind", ["physical", "expression"])
+@pytest.mark.parametrize("zone", ["America", "Not/AZone", "localtime"])
+def test_with_the_flag_off_a_zone_name_keeps_the_offset_out_of_the_buckets(
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    zone: str,
+    axis_kind: str,
+) -> None:
+    """It always did, also when the name is unusable."""
+    dataset_timezone_flag(False)
+    mocker.patch.object(SqliteEngineSpec, "supports_temporal_column_shift", True)
+    mocker.patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        return_value=[{"is_dttm": True, "type": "TIMESTAMP"}],
+    )
+    axis: AdhocColumn = {
+        "sqlExpression": "datetime(ts)",
+        "label": "bucket",
+        "columnType": "BASE_AXIS",
+        "timeGrain": "P1D",
+    }
+
+    def sql(extra: str | None, offset: int) -> str:
+        table, _engine = _sqlite_dataset(
+            mocker, offset, "TIMESTAMP", ["2026-08-01 23:30:00"]
+        )
+        table.extra = extra
+        return table.get_query_str(
+            {
+                "columns": ["ts"] if axis_kind == "physical" else [axis],
+                "metrics": [],
+                "granularity": "ts" if axis_kind == "physical" else None,
+                "is_timeseries": axis_kind == "physical",
+                "extras": {"time_grain_sqla": "P1D"},
+                "from_dttm": None,
+                "to_dttm": None,
+                "filter": [],
+            }
+        )
+
+    stored = json.dumps({"timezone": zone})
+    assert sql(stored, 3) == sql(None, 0) != sql(None, 3)
 
 
 @pytest.mark.parametrize(
