@@ -254,9 +254,11 @@ def test_database_filter_loads_registered_names_once(mocker: MockerFixture) -> N
     mocker.patch.object(
         security_manager,
         "user_view_menu_names",
-        side_effect=lambda permission: {"[warehouse].[schema]"}
-        if permission in {"catalog_access", "schema_access"}
-        else set(),
+        side_effect=lambda permission: (
+            {"[warehouse].[schema]"}
+            if permission in {"catalog_access", "schema_access"}
+            else set()
+        ),
     )
     engine = create_engine("sqlite://")
     with sessionmaker(bind=engine)() as session:

@@ -17,7 +17,7 @@
 
 import logging
 import uuid as uuid_lib
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, cast, Literal
 from unittest.mock import ANY, MagicMock
 
 import pyarrow as pa
@@ -25,6 +25,9 @@ import pytest
 from flask.testing import FlaskClient
 from pydantic import BaseModel, Field, model_validator, SecretStr
 from pytest_mock import MockerFixture
+from sqlalchemy import or_
+from sqlalchemy.orm.attributes import InstrumentedAttribute
+from sqlalchemy.sql.elements import ColumnElement
 from superset_core.semantic_layers.transport import (
     ProviderRequestError,
     ProviderRequestFailure,
@@ -1917,12 +1920,22 @@ def _connections_db_query_mock(mocker: MockerFixture) -> MagicMock:
     sl_query.options.return_value = sl_query
     sl_query.filter.return_value = sl_query
     sl_query.all.return_value = []
-    queries: dict[type[Database] | type[SemanticLayer], MagicMock] = {
+    # DatabaseFilter resolves grant boundaries against registered database names.
+    names_query = MagicMock()
+    names_query.all.return_value = [("example",), ("example.eu",)]
+    dataset_names_query = names_query.join.return_value.filter.return_value
+    dataset_names_query.distinct.return_value.all.return_value = [("example.eu",)]
+    queries: dict[
+        type[Database] | type[SemanticLayer] | InstrumentedAttribute, MagicMock
+    ] = {
+        Database.database_name: names_query,
         Database: db_query,
         SemanticLayer: sl_query,
     }
 
-    def query_for_model(model: type[Database] | type[SemanticLayer]) -> MagicMock:
+    def query_for_model(
+        model: type[Database] | type[SemanticLayer] | InstrumentedAttribute,
+    ) -> MagicMock:
         return queries[model]
 
     mock_db_session.query.side_effect = query_for_model
@@ -1992,6 +2005,47 @@ def test_connections_limited_user_access_filters_databases(
     # ...and it is the ACCESS predicate: DatabaseFilter consulted the caller's
     # database permissions to build it, not some incidental filter.
     perm_lookup.assert_called_once_with("database_access")
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize(
+    "grant", ["catalog_access", "schema_access", "datasource_access"]
+)
+def test_connections_limited_user_resolves_registered_database_names(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    grant: str,
+) -> None:
+    """Resolve dotted database grants without bypassing the access predicate."""
+    mocker.patch(
+        "superset.databases.filters.security_manager.can_access_all_databases",
+        return_value=False,
+    )
+    permissions = {
+        "catalog_access": "[example.eu].[catalog]",
+        "schema_access": "[example.eu].[schema]",
+        "datasource_access": "[example.eu].[table](id:1)",
+    }
+    mocker.patch(
+        "superset.databases.filters.security_manager.user_view_menu_names",
+        side_effect=lambda permission: (
+            {permissions[grant]} if permission == grant else set()
+        ),
+    )
+    db_query = _connections_db_query_mock(mocker)
+
+    response = client.get("/api/v1/semantic_layer/connections/")
+
+    assert response.status_code == 200
+    db_query.filter.assert_called_once()
+    predicate = db_query.filter.call_args.args[0]
+    assert predicate.compare(
+        or_(
+            cast(ColumnElement, Database.perm).in_([]),
+            Database.database_name.in_(["example.eu"]),
+        )
+    )
 
 
 @SEMANTIC_LAYERS_APP
