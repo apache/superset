@@ -211,6 +211,13 @@ def rewrite_uuids_to_ids(
             # is dropped as a placeholder like a local id, rather
             # than kept as a value no check recognises.
             raw_id = mapping.get(id_key)
+            if raw_id is None and id_key in mapping:
+                # A null id names nothing: omit the key rather than
+                # storing ``semanticViewId: None`` (and friends) on the
+                # imported canvas, where its mere presence reads as a
+                # second source beside the real one.
+                del mapping[id_key]
+                continue
             ref_id: int | float | None = _as_id(raw_id)
             if ref_id is None and isinstance(raw_id, float):
                 ref_id = raw_id

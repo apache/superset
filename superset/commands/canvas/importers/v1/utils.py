@@ -397,9 +397,13 @@ def _names_both_sources(props: Any) -> bool:
     beside a semantic-view UUID that did not is still two sources,
     and so is a numeric id beside the other source's UUID.
     """
+    # A null id (``semanticViewId: None`` beside a real ``datasetId``,
+    # as a serializer writes the unset source) names no source; a UUID
+    # key counts even when null, as that null is the placeholder marker
+    # for a reference export could not rewrite.
     return any(
-        {"datasetId", "datasetUuid"} & mapping.keys()
-        and {"semanticViewId", "semanticViewUuid"} & mapping.keys()
+        (mapping.get("datasetId") is not None or "datasetUuid" in mapping)
+        and (mapping.get("semanticViewId") is not None or "semanticViewUuid" in mapping)
         for mapping in reference_mappings(props)
     )
 

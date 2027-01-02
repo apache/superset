@@ -35,8 +35,8 @@ import {
   Modal,
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { ImportModal as ImportModelsModal } from 'src/components/ImportModal';
 import {
-  ImportModal as ImportModelsModal,
   ListView,
   ListViewActionsBar,
   ListViewFilterOperator as FilterOperator,

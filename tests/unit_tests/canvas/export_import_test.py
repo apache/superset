@@ -99,6 +99,31 @@ def test_reference_rewrite_drops_local_ids_as_placeholders() -> None:
     assert "placeholder" in warnings[0]
 
 
+def test_reference_rewrite_omits_null_ids_and_resolves_semantic_view() -> None:
+    # A serializer writes the unset source as a null id beside the real
+    # one; the imported binding must not keep ``semanticViewId: None``
+    # (its presence alone reads as a second source), and a semantic
+    # view that exists here resolves to its local id.
+    props: dict[str, Any] = {
+        "dataBinding": {"datasetId": None, "semanticViewUuid": "view-uuid"},
+        "semanticViewId": None,
+        "datasetUuid": "dataset-uuid",
+    }
+    warnings = rewrite_uuids_to_ids(
+        props,
+        {
+            "chart": {},
+            "dataset": {"dataset-uuid": 90},
+            "semantic_view": {"view-uuid": 110},
+        },
+    )
+    assert props == {
+        "dataBinding": {"semanticViewId": 110},
+        "datasetId": 90,
+    }
+    assert warnings == []
+
+
 @pytest.fixture
 def bundle(session: Session, mocker: MockerFixture) -> dict[str, Any]:
     """A canvas placing a saved widget, with a theme, exported to a bundle."""

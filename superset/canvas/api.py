@@ -1978,6 +1978,8 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_",
         log_to_statsd=False,
+        # The form carries secrets.
+        include_request_data=False,
     )
     def import_(self) -> Response:
         """Import canvases with their widgets, theme, charts and datasets.
@@ -2018,6 +2020,30 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                         skip fields this Superset version doesn't recognise;
                         skipped fields are returned in `warnings`
                       type: boolean
+                    ssh_tunnel_passwords:
+                      description: >-
+                        JSON map of passwords for each ssh_tunnel associated
+                        to a featured database in the ZIP file, keyed by its
+                        path in the bundle.
+                      type: string
+                    ssh_tunnel_private_keys:
+                      description: >-
+                        JSON map of private_keys for each ssh_tunnel
+                        associated to a featured database in the ZIP file,
+                        keyed by its path in the bundle.
+                      type: string
+                    ssh_tunnel_private_key_passwords:
+                      description: >-
+                        JSON map of private_key_passwords for each ssh_tunnel
+                        associated to a featured database in the ZIP file,
+                        keyed by its path in the bundle.
+                      type: string
+                    encrypted_extra_secrets:
+                      description: >-
+                        JSON map of sensitive values for
+                        masked_encrypted_extra fields, keyed by file path
+                        in the bundle.
+                      type: string
           responses:
             200:
               description: Canvas import result
@@ -2073,8 +2099,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             ),
             ssh_tunnel_passwords=parse_json_form_field("ssh_tunnel_passwords"),
             ssh_tunnel_private_keys=parse_json_form_field("ssh_tunnel_private_keys"),
+            # The form field is ``ssh_tunnel_private_key_passwords``, as
+            # on every other import endpoint and in the import modal;
+            # only the import command's keyword keeps the shorter name.
             ssh_tunnel_priv_key_passwords=parse_json_form_field(
-                "ssh_tunnel_priv_key_passwords"
+                "ssh_tunnel_private_key_passwords"
             ),
             encrypted_extra_secrets=parse_json_form_field("encrypted_extra_secrets"),
         )

@@ -26,7 +26,7 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import type { ImportModelsModalProps } from 'src/components';
+import type { ImportModelsModalProps } from 'src/components/ImportModal';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
@@ -46,11 +46,14 @@ jest.mock('react-router-dom', () => ({
 // it is given and reads the fields back to render the inputs, so
 // the wiring itself is what a regression here would break.
 const mockImportModalProps: ImportModelsModalProps[] = [];
-jest.mock('src/components', () => ({
-  ...jest.requireActual('src/components'),
+// Mock the modal's own module, not the `src/components` barrel:
+// spreading `jest.requireActual('src/components')` loads the whole
+// barrel from inside the mock factory, which cycles back into the
+// modules under test and can leave their imports undefined.
+jest.mock('src/components/ImportModal', () => ({
   ImportModal: (props: ImportModelsModalProps) => {
     mockImportModalProps.push(props);
-    return props.show ? <div role="dialog" /> : null;
+    return props.show ? <dialog open /> : null;
   },
 }));
 jest.mock('src/middleware/realtime', () => ({
