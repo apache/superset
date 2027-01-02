@@ -256,6 +256,37 @@ aware of the trade-off — because the floor can raise an async result's TTL abo
 retention policy, it keeps async results in the cache longer and modestly increases cache
 (Redis/Valkey) usage. Do not lower it below your worst-case async round trip.
 
+## Sharing Concurrent Chart Queries
+
+When a cached chart result expires, every viewer who loads the chart before the new result is stored
+runs the same query. On a busy dashboard that can be many copies of each query at once. With the
+`CHART_QUERY_COALESCING` feature flag, the first request runs the query and the others wait for its
+result:
+
+```python
+FEATURE_FLAGS = {"CHART_QUERY_COALESCING": True}
+```
+
+It needs a shared `DATA_CACHE_CONFIG` and a `DISTRIBUTED_COORDINATION_CONFIG`. Without the latter, or
+while Redis is unavailable, each request runs its own query. Requests share a query only when they have
+the same cache key, which includes row-level security, so viewers only share results they could already
+share through the cache.
+
+- Forced refreshes always run their own query.
+- If the shared query fails or its result is too large to cache, the waiting requests run their own, so
+  they take up to twice as long. Requests in the next 10 seconds do not wait.
+- If the process running the query dies, one of the waiting requests takes over after at most about 15
+  seconds, or after `SUPERSET_WEBSERVER_TIMEOUT` with `gevent` workers. The same happens when a query
+  runs for longer than that timeout.
+- Only web requests wait. Background work, such as reports, runs its own query if another is running.
+- The separate totals query of some percentage charts is not shared.
+
+Set `CACHE_REDIS_SOCKET_TIMEOUT` in `DISTRIBUTED_COORDINATION_CONFIG`, so that a Redis server that stops
+responding cannot hold up chart requests.
+
+Chart requests that run as [Global Async Queries](#async-query-result-cache-ttl) already share their
+query. The flag covers requests that do not.
+
 ## Limiting Cached Result Size
 
 Very large chart or SQL query results can flood the cache backend (Redis/Memcached), evicting many
