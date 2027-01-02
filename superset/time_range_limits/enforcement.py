@@ -35,6 +35,7 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_offset_range,
+    is_compared_filter,
     is_valid_date,
     is_valid_date_range,
 )
@@ -68,6 +69,7 @@ from superset.utils.core import (
     DatasourceType,
     DTTM_ALIAS,
     FilterOperator,
+    form_data_scopes_x_axis,
     is_adhoc_column,
 )
 from superset.utils.dates import normalize_time_bound
@@ -344,13 +346,22 @@ def get_sourced_query_ranges(
     query_filters = query.get("filter") or []
     filters = _bounding_filters(datasource, query_filters, is_timeseries, dttm_col)
     positions = {id(flt): index for index, flt in enumerate(query_filters)}
-    kind = "time_range" if from_time_range else "adhoc_filter"
     ranges.extend(
         _filter_ranges(
             query_object,
             query,
             filters,
-            lambda flt: ((kind, positions.get(id(flt))), *shifted),
+            lambda flt: (
+                (
+                    (
+                        "time_range"
+                        if from_time_range and is_compared_filter(query_object, flt)
+                        else "adhoc_filter"
+                    ),
+                    positions.get(id(flt)),
+                ),
+                *shifted,
+            ),
             now,
         )
     )
@@ -361,7 +372,13 @@ def get_sourced_query_ranges(
         ranges.append((None, None, None, None, ()))
 
     if query_object.time_offsets:
-        ranges.extend(_time_offset_ranges(query_object, filters, now))
+        ranges.extend(
+            _time_offset_ranges(
+                query_object,
+                [(c, f) for c, f in filters if is_compared_filter(query_object, f)],
+                now,
+            )
+        )
     if _is_templated(datasource):
         return [
             (naive_bound(since), naive_bound(until), offset, origins)
@@ -2150,6 +2167,9 @@ def _form_data_query_context(
         queries=[] if chart.viz_type == "deck_multi" else [query],
         form_data=form_data,
         current_slice=chart,
+        # The stand-in query has no columns, so the base axis is inferred from
+        # the form data, as the browser's query would carry it.
+        chart_has_base_axis=form_data_scopes_x_axis(chart.viz_type, form_data),
     )
     return query_context
 

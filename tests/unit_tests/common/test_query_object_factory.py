@@ -368,3 +368,19 @@ class TestQueryObjectFactory:
         )
         assert query_object.from_dttm == datetime(2024, 1, 1, tzinfo=timezone.utc)
         assert query_object.to_dttm == datetime(2024, 1, 2)
+
+
+def test_time_range_targets_change_the_cache_key_of_a_time_comparison() -> None:
+    """Which filters a range replaced decides the joined comparison columns."""
+    from superset.common.query_object import QueryObject
+
+    def keyed(targets: frozenset[str] | None, offsets: list[str]) -> str:
+        query = QueryObject(time_offsets=offsets, metrics=["count"])
+        query.time_range_targets = targets
+        return query.cache_key()
+
+    assert keyed(frozenset({"a"}), ["1 year ago"]) != keyed(
+        frozenset({"b"}), ["1 year ago"]
+    )
+    # Without a comparison the targets leave the key as it was.
+    assert keyed(frozenset({"a"}), []) == keyed(frozenset({"b"}), [])

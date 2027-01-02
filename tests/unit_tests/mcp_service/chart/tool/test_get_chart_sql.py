@@ -1345,7 +1345,7 @@ class TestResolveDatasourceName:
         assert result == "combined_dataset"
 
 
-def _run_sql_from_saved_query_context(extra_form_data, datasource=None):
+def _run_sql_from_saved_query_context(extra_form_data, datasource=None, form_data=None):
     """Call _sql_from_saved_query_context with schema.load/ChartDataCommand
     stubbed, and return the raw query_context_json dict that was handed to
     ChartDataQueryContextSchema.load."""
@@ -1360,6 +1360,7 @@ def _run_sql_from_saved_query_context(extra_form_data, datasource=None):
     chart.datasource_name = "sales"
     chart.datasource_id = 7
     chart.datasource_type = "query"
+    chart.params = _json.dumps(form_data) if form_data is not None else None
     chart.query_context = _json.dumps(
         {
             "datasource": (
@@ -1442,6 +1443,20 @@ class TestSqlFromSavedQueryContextExtraFormData:
 
         filters = query_context_json["queries"][0].get("filters", [])
         assert {"col": "country", "op": "==", "val": "USA", "isExtra": True} in filters
+
+    def test_dashboard_time_range_reads_the_chart_form_data(self):
+        """A saved context without form data gets the chart's own, so the
+        factory scopes the dashboard time range to the chart's x-axis."""
+        chart_form_data = {"x_axis": "ds", "viz_type": "line"}
+        query_context_json = _run_sql_from_saved_query_context(
+            extra_form_data={"time_range": "Last week"}, form_data=chart_form_data
+        )
+
+        assert query_context_json["form_data"] == {
+            "x_axis": "ds",
+            "viz_type": "line",
+            "extra_form_data": {"time_range": "Last week"},
+        }
 
     def test_no_extra_form_data_leaves_query_unchanged(self):
         """Without extra_form_data, the saved query_context is used as-is."""

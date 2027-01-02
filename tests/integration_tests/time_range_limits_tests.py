@@ -616,7 +616,9 @@ class TestTimeRangeLimitsRequestPaths(SupersetTestCase):
                     "Last 30 days", dashboardId=dashboard_id, slice_id=chart_id
                 )
             assert response.status_code == 200, response.json
-            return statements
+            # Whether the datasource's database row is read here depends on what
+            # the session already holds, which is not what this test pins.
+            return [sql for sql in statements if "FROM dbs" not in sql]
 
         without_policy = check_statements()
         with patch.dict(app.config, GLOBAL_45_DAYS):
@@ -628,8 +630,8 @@ class TestTimeRangeLimitsRequestPaths(SupersetTestCase):
 
         for statements in (without_policy, with_policy):
             assert not [sql for sql in statements if "slices.params" in sql]
-        assert len(without_policy) == 2, without_policy
-        assert len(with_policy) == 4, with_policy
+        assert len(without_policy) == 1, without_policy
+        assert len(with_policy) == 3, with_policy
         extra = self.assert_limit_error(refused, "MAX_SPAN_EXCEEDED")
         assert extra["dashboard_id"] == dashboard_id
 

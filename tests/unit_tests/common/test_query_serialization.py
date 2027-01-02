@@ -55,6 +55,7 @@ def test_serialize_query_extracts_raw_query_and_context_params(
     ctx.force = True
     ctx.force_nonce = "nonce-abc"
     ctx.custom_cache_timeout = 42
+    ctx.chart_has_base_axis = None
 
     # Serializes the *raw* query dict (not the processed QueryObject) plus the
     # context-level params (force/force_nonce/custom_cache_timeout live on the
@@ -142,6 +143,7 @@ def test_load_serialized_query_rebuilds_via_factory(mocker: MockerFixture) -> No
         force_nonce="nonce-abc",
         custom_cache_timeout=42,
         preserve_null_row_limit=False,
+        chart_has_base_axis=None,
     )
 
 

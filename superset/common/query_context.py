@@ -129,6 +129,9 @@ class QueryContext:
         # limits check, trusted over the ones in ``form_data``.
         self.limit_dashboard_id: int | None = None
         self.limit_slice_id: int | None = None
+        # Whether any query of the chart has a base axis column, as decided
+        # when the factory built the context; serialized with a single query.
+        self.chart_has_base_axis: bool | None = None
         # The dashboard the limits check loaded, with the IDs it was read
         # from, so the async task key and the check load it once.
         self.limit_target: tuple[tuple[Any, ...], Target] | None = None

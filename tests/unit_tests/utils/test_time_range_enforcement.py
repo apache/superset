@@ -3693,7 +3693,11 @@ def test_dashboard_excel_export_reads_the_checked_query(
     mocker.patch.object(workbook.ChartDataCommand, "run", run)
 
     workbook._write_chart_sheets(
-        mocker.MagicMock(), SimpleNamespace(id=1, slice_name="c"), saved, 9, {}
+        mocker.MagicMock(),
+        SimpleNamespace(id=1, slice_name="c", form_data={}),
+        saved,
+        9,
+        {},
     )
     sql = " ".join(built[0].split())
 
@@ -4046,3 +4050,26 @@ def test_one_sided_annotation_ranges_stay_unbounded(
         )
 
     assert reason_of(context) == "UNBOUNDED_RANGE"
+
+
+def test_a_comparison_shifts_only_the_filters_the_time_range_was_applied_to() -> None:
+    from types import SimpleNamespace
+
+    from superset.common.utils.time_range_utils import is_compared_filter
+
+    on_axis = {"col": "ship_date", "val": "Last 90 days"}
+    own = {"col": "delivered_at", "val": "1 year ago"}
+
+    recorded: Any = SimpleNamespace(
+        time_range_targets=frozenset({"ship_date"}), granularity=None
+    )
+    assert is_compared_filter(recorded, on_axis)
+    assert not is_compared_filter(recorded, own)
+
+    unrecorded: Any = SimpleNamespace(time_range_targets=None, granularity=None)
+    assert is_compared_filter(unrecorded, own)
+
+    bounding_nothing: Any = SimpleNamespace(
+        time_range_targets=frozenset(), granularity=None
+    )
+    assert is_compared_filter(bounding_nothing, own)

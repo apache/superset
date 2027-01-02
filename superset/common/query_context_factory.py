@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, cast, TYPE_CHECKING
 
 from flask import current_app
@@ -24,6 +25,18 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
+from superset.common.utils.time_range_utils import (
+    FROM_DATASOURCE,
+    get_chart_time_scope,
+    get_column_identifiers,
+    get_column_types,
+    get_own_filter_columns,
+    get_query_column_types,
+    get_time_column_filter,
+    infers_main_time_column,
+    select_time_range_filters,
+)
+from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
 from superset.explorables.base import Explorable
@@ -32,7 +45,13 @@ from superset.models.slice import Slice
 from superset.security.manager import STOCK_RAISE_FOR_ACCESS
 from superset.superset_typing import Column
 from superset.tasks.query_cancel import supports_chart_query_cancel
-from superset.utils.core import DatasourceDict, DatasourceType, is_adhoc_column
+from superset.utils.core import (
+    chart_scopes_x_axis,
+    DatasourceDict,
+    DatasourceType,
+    is_adhoc_column,
+    QueryObjectFilterClause,
+)
 from superset.utils.date_parser import is_no_time_range
 
 if TYPE_CHECKING:
@@ -91,6 +110,11 @@ def create_query_object_factory() -> QueryObjectFactory:
     return QueryObjectFactory(current_app.config, DatasourceDAO())
 
 
+def _is_unbounded(value: object) -> bool:
+    """Whether a temporal filter value sets no range."""
+    return value is None or (isinstance(value, str) and is_no_time_range(value))
+
+
 class QueryContextFactory:  # pylint: disable=too-few-public-methods
     _query_object_factory: QueryObjectFactory
     _authorize_semantic_before_metadata: bool
@@ -121,7 +145,20 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         client_id: str | None = None,
         custom_cache_timeout: int | None = None,
         preserve_null_row_limit: bool = False,
+        drill_detail: bool = False,
+        chart_has_base_axis: bool | None = None,
     ) -> QueryContext:
+        """Create the query context of a chart data request.
+
+        :param chart_has_base_axis: whether any query of the chart has a base
+            axis column, when decided over all its queries (a rebuild of a
+            single serialized query cannot see the others); read from
+            ``queries`` when omitted
+
+        :param drill_detail: the queries are a Drill to Detail request's, as
+            with ``result_type`` ``DRILL_DETAIL``; its row count runs as a
+            ``FULL`` query and must bound the same columns as its rows
+        """
         datasource_model_instance = None
         if datasource:
             datasource_model_instance = self._convert_to_model(datasource)
@@ -133,6 +170,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             slice_ = self._get_slice(form_data.get("slice_id"))
 
         result_type = result_type or ChartDataResultType.FULL
+        drill_detail = drill_detail or result_type == ChartDataResultType.DRILL_DETAIL
         result_format = result_format or ChartDataResultFormat.JSON
 
         if (
@@ -155,23 +193,54 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             bool(form_data.get("server_pagination")) if form_data else False
         )
 
+        # Read once for every query: on a semantic view, each read of its
+        # columns asks the provider for its dimensions.
+        column_types = (
+            get_column_types(datasource_model_instance)
+            if datasource_model_instance is not None
+            else None
+        )
+        query_objects = [
+            self._query_object_factory.create(
+                result_type,
+                datasource=datasource,
+                datasource_model_instance=cast(
+                    "BaseDatasource", datasource_model_instance
+                ),
+                force_query=force,
+                server_pagination=server_pagination,
+                preserve_null_row_limit=preserve_null_row_limit,
+                # The chart's x-axis is read from the form data; an
+                # ``x_axis`` key in a stored query dict is ignored.
+                x_axis=(form_data or {}).get("x_axis"),
+                x_axis_time_filter_declined=(form_data or {}).get(
+                    "x_axis_time_filter_declined"
+                ),
+                column_types=column_types,
+                **{
+                    key: value
+                    for key, value in query_obj.items()
+                    if key not in ("x_axis", "x_axis_time_filter_declined")
+                },
+            )
+            for query_obj in queries
+        ]
+        # Decided once for the chart: its queries share one time scope even
+        # when only some carry the base axis column.
+        chart_has_base_axis = (
+            chart_has_base_axis
+            if chart_has_base_axis is not None
+            else chart_scopes_x_axis(query_objects)
+        )
         queries_ = [
             self._process_query_object(
                 datasource_model_instance,
                 form_data,
-                self._query_object_factory.create(
-                    result_type,
-                    datasource=datasource,
-                    datasource_model_instance=cast(
-                        "BaseDatasource", datasource_model_instance
-                    ),
-                    force_query=force,
-                    server_pagination=server_pagination,
-                    preserve_null_row_limit=preserve_null_row_limit,
-                    **query_obj,
-                ),
+                query_object,
+                drill_detail=drill_detail,
+                chart_has_base_axis=chart_has_base_axis,
             )
-            for query_obj in queries
+            for query_object in query_objects
         ]
         if (
             result_format in ChartDataResultFormat.table_like()
@@ -187,7 +256,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             "result_type": result_type,
             "result_format": result_format,
         }
-        return QueryContext(
+        query_context = QueryContext(
             datasource=datasource_model_instance,
             queries=queries_,
             slice_=slice_,
@@ -201,6 +270,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             cache_values=cache_values,
             honor_stop_intent=not self._dashboard_render,
         )
+        query_context.chart_has_base_axis = chart_has_base_axis
+        return query_context
 
     def _cancel_client_id(
         self, client_id: str | None, datasource: Explorable | None
@@ -233,9 +304,32 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         datasource: Explorable,
         form_data: dict[str, Any] | None,
         query_object: QueryObject,
+        *,
+        drill_detail: bool = False,
+        chart_has_base_axis: bool | None = None,
     ) -> QueryObject:
-        self._apply_granularity(query_object, form_data, datasource)
-        self._apply_filters(query_object, form_data)
+        main_dttm_col: object = getattr(datasource, "main_dttm_col", None)
+        if chart_has_base_axis is None:
+            chart_has_base_axis = chart_scopes_x_axis([query_object])
+        if not drill_detail and not chart_has_base_axis:
+            # A form data ``x_axis`` the chart's queries don't carry scopes
+            # neither the granularity nor the filters.
+            form_data = {
+                key: value
+                for key, value in (form_data or {}).items()
+                if key not in ("x_axis", "x_axis_time_filter_declined")
+            }
+        self._apply_granularity(
+            query_object, form_data, datasource, main_dttm_col=main_dttm_col
+        )
+        self._apply_filters(
+            query_object,
+            form_data,
+            datasource,
+            main_dttm_col=main_dttm_col,
+            drill_detail=drill_detail,
+            chart_has_base_axis=chart_has_base_axis,
+        )
         self._add_tooltip_columns(query_object, form_data)
         self._add_currency_column(query_object, form_data, datasource)
         return query_object
@@ -351,22 +445,28 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         query_object: QueryObject,
         form_data: dict[str, Any] | None,
         datasource: Explorable,
+        *,
+        main_dttm_col: object = FROM_DATASOURCE,
     ) -> None:
-        temporal_columns = {
-            column["column_name"] if isinstance(column, dict) else column.column_name
-            for column in datasource.columns
-            if (column["is_dttm"] if isinstance(column, dict) else column.is_dttm)
-        }
+        column_types: Mapping[str, bool] = get_query_column_types(
+            query_object, datasource
+        )
+        temporal_columns = {name for name, is_dttm in column_types.items() if is_dttm}
         x_axis = form_data and form_data.get("x_axis")
-        main_dttm_col = getattr(datasource, "main_dttm_col", None)
-        # Filters that would be clobbered by inferring main_dttm_col below: a
-        # TEMPORAL_RANGE filter already on main_dttm_col itself isn't
+        main_column: str | None = cast(
+            str | None,
+            getattr(datasource, "main_dttm_col", None)
+            if main_dttm_col is FROM_DATASOURCE
+            else main_dttm_col,
+        )
+        # Filters that would be clobbered by inferring main_column below: a
+        # TEMPORAL_RANGE filter already on main_column itself isn't
         # "independent", it's the same time subject inference would also
         # pick, and gets deduped once inference runs.
         other_temporal_filters = [
             filter_
             for filter_ in query_object.filter
-            if filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] != main_dttm_col
+            if filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] != main_column
         ]
 
         should_infer_filter_granularity: bool = (
@@ -374,13 +474,28 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and query_object.granularity is None
             and bool(query_object.from_dttm or query_object.to_dttm)
             and (bool(query_object.time_range) or not other_temporal_filters)
-            and main_dttm_col in temporal_columns
+            # An expression reading one datetime column takes the range on it.
+            and infers_main_time_column(
+                x_axis,
+                column_types,
+                main_column,
+                (form_data or {}).get("x_axis_time_filter_declined"),
+                get_own_filter_columns(
+                    (
+                        (filter_["col"], bool(filter_.get("isExtra")))
+                        for filter_ in query_object.filter
+                        if filter_["op"] == "TEMPORAL_RANGE"
+                    ),
+                    (form_data or {}).get("extra_form_data"),
+                ),
+            )
         )
         if should_infer_filter_granularity:
             # The inferred column supplies the time-filter subject. It must not be
             # treated as an explicitly selected granularity, which would rewrite
             # the x-axis or remove an independent temporal filter below.
-            query_object.granularity = main_dttm_col
+            query_object.granularity = main_column
+            query_object.granularity_inferred = True
             # Drop any TEMPORAL_RANGE filter already targeting the same column
             # (e.g. left over from when it was the physical x-axis) so helpers.py
             # doesn't emit the same WHERE condition twice: once from this
@@ -388,7 +503,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             dropped_filters = [
                 filter_
                 for filter_ in query_object.filter
-                if filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] == main_dttm_col
+                if filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] == main_column
             ]
             dropped_ranges: list[str] = [
                 val
@@ -399,8 +514,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 filter_
                 for filter_ in query_object.filter
                 if not (
-                    filter_["op"] == "TEMPORAL_RANGE"
-                    and filter_["col"] == main_dttm_col
+                    filter_["op"] == "TEMPORAL_RANGE" and filter_["col"] == main_column
                 )
             ]
             # The range now lives only in ``from_dttm``/``to_dttm`` unless it is
@@ -446,7 +560,6 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 for candidate in (
                     (form_data or {}).get("granularity"),
                     (form_data or {}).get("granularity_sqla"),
-                    getattr(datasource, "main_dttm_col", None),
                 )
             )
             query_object.granularity = next(
@@ -457,18 +570,28 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 ),
                 None,
             )
+            if query_object.granularity is None and main_column in temporal_columns:
+                # The main datetime column is a fallback, not the chart's choice.
+                query_object.granularity = main_column
+                query_object.granularity_inferred = True
             # Inferring a legacy time column must not remove an independent
             # temporal filter as an explicit granularity override would.
             return
 
         if granularity := query_object.granularity:
-            filter_to_remove = None
+            # The x-axis filter, else the granularity's, else the first temporal
+            # filter: the Time Column override replaces it.
+            filter_to_remove = get_time_column_filter(
+                x_axis,
+                granularity,
+                temporal_columns,
+                [f["col"] for f in query_object.filter if f["op"] == "TEMPORAL_RANGE"],
+            )
             if is_adhoc_column(x_axis):  # type: ignore
                 x_axis = x_axis.get("sqlExpression")
             if isinstance(x_axis, dict) and "sqlExpression" in x_axis:
                 x_axis = x_axis.get("sqlExpression")
             if x_axis and x_axis in temporal_columns:
-                filter_to_remove = x_axis
                 x_axis_column = next(
                     (
                         column
@@ -505,21 +628,6 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                         for post_processing in query_object.post_processing:
                             if post_processing.get("operation") == "pivot":
                                 post_processing["options"]["index"] = [granularity]
-
-            # If no temporal x-axis, then get the default temporal filter
-            if not filter_to_remove:
-                temporal_filters = [
-                    filter["col"]
-                    for filter in query_object.filter
-                    if filter["op"] == "TEMPORAL_RANGE"
-                ]
-                if len(temporal_filters) > 0:
-                    # Use granularity if it's already in the filters
-                    if granularity in temporal_filters:
-                        filter_to_remove = granularity
-                    else:
-                        # Use the first temporal filter
-                        filter_to_remove = temporal_filters[0]
 
             # Removes the temporal filter which may be an x-axis or
             # another temporal filter. A new filter based on the value of
@@ -562,22 +670,107 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 ]
 
     def _apply_filters(
-        self, query_object: QueryObject, form_data: dict[str, Any] | None = None
+        self,
+        query_object: QueryObject,
+        form_data: dict[str, Any] | None = None,
+        datasource: Explorable | None = None,
+        *,
+        main_dttm_col: object = FROM_DATASOURCE,
+        drill_detail: bool = False,
+        chart_has_base_axis: bool | None = None,
     ) -> None:
-        """Apply the time range, retaining the source of dashboard overrides."""
-        extra_form_data: object = (form_data or {}).get("extra_form_data")
-        dashboard_time_override: bool = (
-            isinstance(extra_form_data, dict)
-            and "time_range" in extra_form_data
-            and extra_form_data["time_range"] == query_object.time_range
+        """Apply the time range to the chart's time columns (see ``TimeScope``).
+
+        The targets are chosen by column identity from inputs this rewrite never
+        changes, so applying it again to its own output (as rebuilding a query
+        from ``cache_values`` does) selects the same filters. With a known scope
+        they are recorded on the query object for the time comparison. A
+        dashboard range marks the unbounded targets it fills as extra, retaining
+        their provenance.
+
+        The form data ``x_axis`` scopes the range only for a chart with a
+        base axis column in any query (``chart_has_base_axis``), as in
+        ``get_time_range_filter``, or for Drill to Detail (``drill_detail``),
+        whose query drops the chart's columns but bounds what the chart bounds.
+        A chart without one, such as a table whose form data still carries an
+        ``x_axis`` from another chart type, gets no filter on that column.
+        """
+        query_object.time_range_targets = None
+        if not (time_range := query_object.time_range):
+            return
+        form_data = form_data or {}
+        if chart_has_base_axis is None:
+            chart_has_base_axis = chart_scopes_x_axis([query_object])
+        if not drill_detail and not chart_has_base_axis:
+            form_data = {
+                key: value
+                for key, value in form_data.items()
+                if key not in ("x_axis", "x_axis_time_filter_declined")
+            }
+        extra_form_data: object = form_data.get("extra_form_data")
+        extra: dict[str, Any] = (
+            extra_form_data if isinstance(extra_form_data, dict) else {}
         )
-        if query_object.time_range:
-            for filter_object in query_object.filter:
-                if filter_object["op"] == "TEMPORAL_RANGE":
-                    saved: object = filter_object.get("val")
-                    was_unbounded: bool = saved is None or (
-                        isinstance(saved, str) and is_no_time_range(saved)
-                    )
-                    filter_object["val"] = query_object.time_range
-                    if dashboard_time_override and was_unbounded:
-                        filter_object["isExtra"] = True
+        dashboard_time_override: bool = extra.get("time_range", object()) == time_range
+        # getattr: tests pass spec mocks, which lack attributes set in __init__.
+        granularity: object = getattr(query_object, "granularity", None)
+        temporal_filters: list[QueryObjectFilterClause] = [
+            filter_object
+            for filter_object in query_object.filter
+            if filter_object["op"] == "TEMPORAL_RANGE"
+        ]
+        identifiers: list[tuple[str, ...]] = [
+            get_column_identifiers(f["col"]) for f in temporal_filters
+        ]
+        # Recorded for the time comparison, which sees the rewritten filters.
+        query_object.time_range_filter_columns = frozenset(
+            get_own_filter_columns(
+                ((f["col"], bool(f.get("isExtra"))) for f in temporal_filters),
+                extra,
+            )
+        )
+        scope = get_chart_time_scope(
+            form_data,
+            time_range,
+            granularity
+            if isinstance(granularity, str)
+            and not getattr(query_object, "granularity_inferred", False)
+            else None,
+            datasource,
+            form_data.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT),
+            query_object.time_range_filter_columns,
+            column_types=get_query_column_types(query_object, datasource),
+            main_dttm_col=main_dttm_col,
+        )
+        indices, inserts = select_time_range_filters(identifiers, scope, time_range)
+        if getattr(query_object, "granularity_inferred", False):
+            # The inferred granularity bounds its column (a Custom SQL x-axis
+            # reading the main datetime column); a filter on it would bound it
+            # twice.
+            inserts = [column for column in inserts if column != granularity]
+        targets: list[QueryObjectFilterClause] = [temporal_filters[i] for i in indices]
+        for position, column in enumerate(inserts):
+            added: QueryObjectFilterClause = {
+                "col": column,
+                "op": "TEMPORAL_RANGE",
+                "val": None,
+            }
+            # Listed first, ahead of the chart's own filters.
+            query_object.filter.insert(position, added)
+            targets.append(added)
+        for filter_object in targets:
+            was_unbounded: bool = _is_unbounded(filter_object.get("val"))
+            filter_object["val"] = time_range
+            if dashboard_time_override and was_unbounded:
+                filter_object["isExtra"] = True
+        # Recorded for a known scope only: without one, the time comparison
+        # treats the filters as it did before.
+        query_object.time_range_targets = (
+            frozenset(
+                identifier
+                for filter_object in targets
+                for identifier in get_column_identifiers(filter_object["col"])
+            )
+            if scope.columns is not None
+            else None
+        )
