@@ -188,7 +188,7 @@ test('getOverrideHtmlSchema the default task-list class restriction on li/ul/ol 
   ]);
 });
 
-// Build script-executing protocols via concatenation so the literal URLs
+// Script-executing protocol names shared by the cases below.
 const js = `javascript`;
 const vbs = `vbscript`;
 
