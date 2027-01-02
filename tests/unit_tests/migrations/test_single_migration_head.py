@@ -27,3 +27,8 @@ def test_migrations_have_one_head() -> None:
     scripts = ScriptDirectory(str(migrations))
 
     assert len(scripts.get_heads()) == 1
+    ancestors = {revision.revision for revision in scripts.walk_revisions()}
+    assert {"b7f1c8d42a63", "1f5e57f7e953"} <= ancestors
+    merge = scripts.get_revision("c9a67e2d8f41")
+    assert merge is not None
+    assert set(merge.down_revision) == {"b7f1c8d42a63", "1f5e57f7e953"}

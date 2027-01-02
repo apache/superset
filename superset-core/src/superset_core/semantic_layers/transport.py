@@ -147,6 +147,7 @@ class ProviderTransport(ABC):
         headers: Mapping[str, str] | None = None,
         params: Mapping[str, Any] | None = None,
         json: Any = None,
+        form: Mapping[str, str] | None = None,
         consume: Callable[[int], None] | None = None,
     ) -> ProviderResponse:
         """Return complete 2xx bytes or raise ProviderRequestError.

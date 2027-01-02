@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from functools import partial
 
 from flask import request, Response
 from flask_appbuilder.api import expose, protect, safe
@@ -36,6 +37,7 @@ from superset.semantic_layers.access import (
     SemanticLayersDisabledError,
 )
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
+from superset.views.error_handling import handle_api_exception
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,7 @@ class ExploreRestApi(BaseSupersetApi):
     @expose("/", methods=("GET",))
     @protect()
     @safe
+    @partial(handle_api_exception, expose_unexpected=False)
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get",

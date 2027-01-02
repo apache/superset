@@ -224,7 +224,7 @@ def test_update_semantic_layer_validate_does_not_mutate_state(
         return_value=model,
     )
     mocker.patch(
-        "superset.commands.semantic_layer.update._unmask_configuration",
+        "superset.commands.semantic_layer.update.unmask_stored_configuration",
         return_value=restored,
     )
     mocker.patch(
@@ -239,7 +239,7 @@ def test_update_semantic_layer_validate_does_not_mutate_state(
     command = UpdateSemanticLayerCommand("layer-uuid", submitted)
 
     _assert_unchanged(command)
-    loaded, properties = command._validated_model_and_properties()  # noqa: SLF001
+    loaded, properties, *_ = command._validated_model_and_properties()  # noqa: SLF001
 
     assert loaded is model
     assert command._properties == submitted  # noqa: SLF001
@@ -260,8 +260,13 @@ def test_update_semantic_layer_rename_locks_layer_and_views(
         return_value=model,
     )
 
-    UpdateSemanticLayerCommand("layer-uuid", {"name": "new"}).validate()
+    command = UpdateSemanticLayerCommand("layer-uuid", {"name": "new"})
 
+    # The rename lock is taken by ``run()``, once validation has finished.
+    command.validate()
+    dao.lock_with_views.assert_not_called()
+
+    command.run()
     dao.lock_with_views.assert_called_once_with("layer-uuid")
 
 

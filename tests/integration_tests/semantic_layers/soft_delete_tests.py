@@ -302,14 +302,14 @@ def test_layer_rename_locks_its_views_before_their_permissions(
     _requires_row_locks()
     layer, view = layer_with_view
     views: sa.Table = SemanticView.__table__  # pylint: disable=no-member
-    with patch(
-        "superset.commands.semantic_layer.update._load_modifiable_layer",
-        return_value=db.session.get(SemanticLayer, layer.uuid),
-    ):
-        UpdateSemanticLayerCommand(
-            str(layer.uuid), {"name": f"{layer.name}-2"}
-        ).validate()
-    try:
+    original_update = SemanticLayerDAO.update
+    probed = False
+
+    def update_with_contention_check(
+        model: SemanticLayer, attributes: dict[str, Any]
+    ) -> SemanticLayer:
+        """Check the lock while run's transaction still owns the view row."""
+        nonlocal probed
         with db.engine.connect() as other:
             _set_short_lock_wait(other)
             with pytest.raises(OperationalError):
@@ -317,8 +317,20 @@ def test_layer_rename_locks_its_views_before_their_permissions(
                     sa.select(views.c.id).where(views.c.id == view.id).with_for_update()
                 )
             other.rollback()
-    finally:
-        db.session.rollback()
+        probed = True
+        return original_update(model, attributes=attributes)
+
+    with (
+        patch(
+            "superset.commands.semantic_layer.update._load_modifiable_layer",
+            return_value=db.session.get(SemanticLayer, layer.uuid),
+        ),
+        patch.object(
+            SemanticLayerDAO, "update", side_effect=update_with_contention_check
+        ),
+    ):
+        UpdateSemanticLayerCommand(str(layer.uuid), {"name": f"{layer.name}-2"}).run()
+    assert probed
 
 
 @pytest.mark.usefixtures("flags_on")

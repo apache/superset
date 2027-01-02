@@ -71,7 +71,8 @@ UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES = [
     r"^tests/unit_tests/annotation_layers/(__init__|fixtures)\.py$",
     r"^tests/unit_tests/commands/(__init__|report/__init__)\.py$",
     r"^tests/unit_tests/commands/report/execution_claim_test\.py$",
-    r"^tests/unit_tests/semantic_layers/conftest\.py$",
+    r"^tests/unit_tests/semantic_layers/(conftest|oauth2_fixtures)\.py$",
+    r"^tests/unit_tests/extensions/(__init__|storage/(__init__|conftest))\.py$",
 ]
 
 # Define patterns for each group of files you're interested in
@@ -220,7 +221,8 @@ PATTERNS = {
         r"^superset/initialization/",
         r"^superset/versioning/",
         r"^superset/tasks/utils\.py$",
-        r"^superset/semantic_layers/execution\.py$",
+        r"^superset/semantic_layers/(execution|resource_lock)\.py$",
+        r"^superset/extensions/storage/secrets\.py$",
         r"^superset/integrations/teams/models\.py$",
         r"^superset/utils/core\.py$",
         r"^superset/utils/database\.py$",

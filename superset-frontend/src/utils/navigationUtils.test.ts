@@ -1070,25 +1070,21 @@ test('navigateOpenedTab falls back when the claimed tab was already closed', asy
   }
 });
 
-test('navigateOpenedTab does not expose the opener-connected tab to an external URL', async () => {
+test('navigateOpenedTab detaches the opener before navigating to an external URL', async () => {
   const restoreNav = spyOnOpen();
   try {
     await withApplicationRoot('', async () => {
       const tab = makeTab();
       const { navigateOpenedTab } = await import('src/utils/navigationUtils');
 
-      // A safe-but-absolute URL is permitted by assertSafeNavigationUrl, but
-      // must not be navigated on the noopener-less claimed tab: it is closed
-      // and reopened through the noopener fallback instead.
+      const replace = tab.location.replace as jest.Mock;
+      replace.mockImplementation(() => expect(tab.opener).toBeNull());
       navigateOpenedTab(tab, 'https://example.com/');
 
-      expect(tab.location.replace as jest.Mock).not.toHaveBeenCalled();
-      expect(tab.close as jest.Mock).toHaveBeenCalledTimes(1);
-      expect(openSpy).toHaveBeenCalledWith(
-        'https://example.com/',
-        '_blank',
-        'noopener noreferrer',
-      );
+      expect(tab.opener).toBeNull();
+      expect(replace).toHaveBeenCalledWith('https://example.com/');
+      expect(tab.close as jest.Mock).not.toHaveBeenCalled();
+      expect(openSpy).not.toHaveBeenCalled();
     });
   } finally {
     restoreNav();

@@ -1367,6 +1367,35 @@ test('a stalled status detail does not prevent completeness guidance', async () 
   expect(refetch).not.toHaveBeenCalled();
 });
 
+test('preserves an OAuth authorization prompt from a failed query task', async () => {
+  const oauthError = {
+    error_type: 'OAUTH2_REDIRECT',
+    level: 'warning',
+    message: 'Authorization needed',
+    extra: {
+      url: '/api/v1/semantic_layer/layer/oauth2/connect',
+      tab_id: 'flow-id',
+    },
+  };
+  fetchMock.get('glob:*/api/v1/task/oauth-task', {
+    status: 200,
+    body: {
+      result: {
+        status: 'failure',
+        task_type: 'superset.query_object_v1',
+        properties: { errors: [oauthError] },
+      },
+    },
+  });
+  queueStatuses({ 'oauth-task': { status: 'failure' } });
+  asyncEvent.init(config);
+  const refetch = jest.fn();
+  await expect(
+    asyncEvent.waitForAsyncData({ task_ids: ['oauth-task'] }, refetch),
+  ).rejects.toEqual({ errors: [oauthError] });
+  expect(refetch).not.toHaveBeenCalled();
+});
+
 const limitTaskFailure = (reason: unknown) => ({
   result: {
     status: 'failure',
@@ -1433,6 +1462,46 @@ test('passes on any other error of the re-sent request without re-sending again'
     asyncEvent.waitForAsyncData({ task_ids: ['task-1'] }, refetch),
   ).rejects.toBe(failure);
   expect(refetch).toHaveBeenCalledTimes(1);
+});
+
+test('asks for authorization before re-sending when tasks fail on both', async () => {
+  const oauthError = {
+    error_type: 'OAUTH2_REDIRECT',
+    level: 'warning',
+    message: 'Authorization needed',
+    extra: {
+      url: '/api/v1/semantic_layer/layer/oauth2/connect',
+      tab_id: 'flow-id',
+    },
+  };
+  fetchMock.get('glob:*/api/v1/task/oauth-task', {
+    status: 200,
+    body: {
+      result: {
+        status: 'failure',
+        task_type: 'superset.query_object_v1',
+        properties: { errors: [oauthError] },
+      },
+    },
+  });
+  fetchMock.get(
+    'glob:*/api/v1/task/limit-task',
+    limitTaskFailure('MAX_SPAN_EXCEEDED'),
+  );
+  queueStatuses({
+    'oauth-task': { status: 'failure' },
+    'limit-task': { status: 'failure' },
+  });
+  asyncEvent.init(config);
+  const refetch = jest.fn();
+
+  await expect(
+    asyncEvent.waitForAsyncData(
+      { task_ids: ['oauth-task', 'limit-task'] },
+      refetch,
+    ),
+  ).rejects.toEqual({ errors: [oauthError] });
+  expect(refetch).not.toHaveBeenCalled();
 });
 
 test('does not re-send on an unknown time range limit reason code', async () => {

@@ -16,16 +16,16 @@
 # under the License.
 
 # Translations template for Superset.
-# Copyright (C) 2026 Superset
+# Copyright (C) 2027 Superset
 # This file is distributed under the same license as the Superset project.
-# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2027.
 #
 #, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-30 22:12+0000\n"
+"POT-Creation-Date: 2027-01-01 00:39-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2250,6 +2250,9 @@ msgstr ""
 msgid "Allow node selections"
 msgstr ""
 
+msgid "Allow popups to connect this semantic layer"
+msgstr ""
+
 msgid "Allow the execution of DDL (Data Definition Language: CREATE, DROP, TRUNCATE, etc.) and DML (Data Modification Language: INSERT, UPDATE, DELETE, etc)"
 msgstr ""
 
@@ -2585,6 +2588,9 @@ msgid "An error occurred while saving the semantic view"
 msgstr ""
 
 msgid "An error occurred while starring this chart"
+msgstr ""
+
+msgid "An error occurred while starting the connection"
 msgstr ""
 
 msgid "An error occurred while storing your query in the backend. To avoid losing your changes, please save your query using the \"Save Query\" button."
@@ -3049,6 +3055,9 @@ msgid "Authorization Request URI"
 msgstr ""
 
 msgid "Authorization needed"
+msgstr ""
+
+msgid "Authorization was not completed"
 msgstr ""
 
 msgid "Auto"
@@ -4858,6 +4867,12 @@ msgstr ""
 msgid "Configuration"
 msgstr ""
 
+msgid "Configuration draft is unavailable. Reopen the dialog and try again."
+msgstr ""
+
+msgid "Configuration is unavailable"
+msgstr ""
+
 msgid "Configure Advanced Time Range "
 msgstr ""
 
@@ -4949,6 +4964,9 @@ msgstr ""
 msgid "Connect a semantic layer"
 msgstr ""
 
+msgid "Connect account"
+msgstr ""
+
 msgid "Connect data"
 msgstr ""
 
@@ -4967,7 +4985,13 @@ msgstr ""
 msgid "Connect to engine"
 msgstr ""
 
+msgid "Connected"
+msgstr ""
+
 msgid "Connection"
+msgstr ""
+
+msgid "Connection changed while this dialog was open; reopen it"
 msgstr ""
 
 msgid "Connection failed, please check your connection settings"
@@ -5311,6 +5335,9 @@ msgid "Create a new chart"
 msgstr ""
 
 msgid "Create a new tag and assign it to existing entities like charts or dashboards"
+msgstr ""
+
+msgid "Create a private draft before authorizing"
 msgstr ""
 
 msgid "Create and explore dataset"
@@ -9523,6 +9550,9 @@ msgstr ""
 msgid "Invalid JSON metadata. Please resolve syntax errors in Advanced settings to use the GUI."
 msgstr ""
 
+msgid "Invalid OAuth2 tab ID"
+msgstr ""
+
 #, python-format
 msgid "Invalid SQL: %(error)s"
 msgstr ""
@@ -10206,6 +10236,9 @@ msgstr ""
 msgid "Limit"
 msgstr ""
 
+msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
+msgstr ""
+
 msgid "Limit how wide a time range any chart on this dashboard can query"
 msgstr ""
 
@@ -10228,9 +10261,6 @@ msgid "Limit time ranges on all dashboards"
 msgstr ""
 
 msgid "Limit type"
-msgstr ""
-
-msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
 msgstr ""
 
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
@@ -12621,6 +12651,9 @@ msgid "Person or group that has certified this dataset"
 msgstr ""
 
 msgid "Person or group that has certified this metric"
+msgstr ""
+
+msgid "Personal authorization requires a signed-in user."
 msgstr ""
 
 msgid "Personal info"
@@ -16045,6 +16078,9 @@ msgstr ""
 msgid "Stacked Style"
 msgstr ""
 
+msgid "Standard OAuth requires an extension-owned provider."
+msgstr ""
+
 msgid "Standard time series"
 msgstr ""
 
@@ -16932,6 +16968,12 @@ msgid "The columns allowed for this control are no longer in the dataset. Ask th
 msgstr ""
 
 msgid "The configuration for the map layers"
+msgstr ""
+
+msgid "The connection action did not return a URL"
+msgstr ""
+
+msgid "The connection action did not return a tab ID"
 msgstr ""
 
 msgid "The copy's time ranges don't fit the time range limits. Saving the copy makes these changes:"
@@ -19500,6 +19542,9 @@ msgstr ""
 msgid "Unable to clear metadata cache"
 msgstr ""
 
+msgid "Unable to complete authorization; start again"
+msgstr ""
+
 #, python-format
 msgid "Unable to connect to catalog named \"%(catalog_name)s\"."
 msgstr ""
@@ -19603,6 +19648,15 @@ msgid "Unable to read the file, please refresh and try again."
 msgstr ""
 
 msgid "Unable to retrieve dashboard colors"
+msgstr ""
+
+msgid "Unable to stage this connection. Reopen the dialog and try again."
+msgstr ""
+
+msgid "Unable to start authorization"
+msgstr ""
+
+msgid "Unable to start the connection"
 msgstr ""
 
 msgid "Unable to sync permissions for this database connection."

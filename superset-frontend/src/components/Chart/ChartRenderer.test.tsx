@@ -26,6 +26,9 @@ import {
   FeatureFlagMap,
   DataMask,
   buildQueryObject,
+  ErrorTypeEnum,
+  Hooks,
+  SupersetError,
 } from '@superset-ui/core';
 import ChartRenderer, {
   ChartRendererProps,
@@ -40,6 +43,10 @@ import {
   resetFilterKeyHold,
   subscribeFilterKeyPublishRelease,
 } from 'src/dashboard/util/sharedFilterStateHold';
+import {
+  getErrorMessageComponentRegistry,
+  OAuth2RedirectMessage,
+} from 'src/components/ErrorMessage';
 import type { Dispatch } from 'redux';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 
@@ -49,6 +56,8 @@ interface MockSuperChartProps {
   [key: string]: unknown;
 }
 
+let mockQueryError: SupersetError | undefined;
+const mockRetryQuery = jest.fn();
 // Captures the props SuperChart was rendered with so the legend-state tests
 // can drive the `hooks` handlers and assert on the persisted values. Must be
 // `mock`-prefixed to satisfy jest's out-of-scope reference rule for factories.
@@ -100,6 +109,11 @@ jest.mock('@superset-ui/core', () => ({
         >
           Emit test mask
         </button>
+        {mockQueryError &&
+          (props.hooks as Hooks).renderQueryError?.(
+            mockQueryError,
+            mockRetryQuery,
+          )}
         {JSON.stringify(postTransformProps(props).formData)}
       </div>
     );
@@ -161,6 +175,36 @@ beforeAll(() => {
 });
 afterAll(() => {
   window.featureFlags = {} as FeatureFlagMap;
+});
+
+test('self-contained query errors offer OAuth and retry their own query on completion', async () => {
+  getErrorMessageComponentRegistry().registerValue(
+    ErrorTypeEnum.OAUTH2_REDIRECT,
+    OAuth2RedirectMessage,
+  );
+  mockQueryError = {
+    error_type: ErrorTypeEnum.OAUTH2_REDIRECT,
+    level: 'warning',
+    message: 'Authorization needed',
+    extra: { url: '/connect-personal-layer', tab_id: 'personal-query-tab' },
+  };
+  try {
+    render(<ChartRenderer {...requiredProps} />);
+    expect(
+      screen.getByRole('link', { name: 'provide authorization' }),
+    ).toHaveAttribute('href', '/connect-personal-layer');
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'oauth2_auth_complete',
+          newValue: JSON.stringify({ tabId: 'personal-query-tab' }),
+        }),
+      );
+    });
+    expect(mockRetryQuery).toHaveBeenCalledTimes(1);
+  } finally {
+    mockQueryError = undefined;
+  }
 });
 
 test('should render SuperChart', () => {

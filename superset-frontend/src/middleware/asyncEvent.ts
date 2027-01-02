@@ -702,6 +702,7 @@ export const waitForAsyncData = async <T = unknown[]>(
       resendWithoutNonces = true;
       return;
     }
+    if (queryError.errors?.length) throw { errors: queryError.errors };
     throw Object.assign(queryError, { error: queryError.message });
   });
 

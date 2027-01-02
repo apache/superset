@@ -1159,3 +1159,25 @@ def test_handle_metadata_db_error_hides_sql_and_rolls_back() -> None:
     assert "SELECT" not in str(result)
     with pytest.raises(KeyError):
         Api().boom()
+
+
+def test_private_api_exception_hides_details_and_traceback(
+    app: Flask, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Provider failures expose neither saved secrets nor tracebacks in logs."""
+    from functools import partial
+
+    from superset.views.error_handling import handle_api_exception
+
+    class Api:
+        @partial(handle_api_exception, expose_unexpected=False)
+        def get(self) -> Response:
+            raise RuntimeError("private-provider-token-sentinel")
+
+    with app.test_request_context(), caplog.at_level(logging.ERROR):
+        response = cast(Response, Api().get())
+    assert response.status_code == 500
+    assert json.loads(response.data) == {"error": "Fatal error"}
+    assert "private-provider-token-sentinel" not in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)

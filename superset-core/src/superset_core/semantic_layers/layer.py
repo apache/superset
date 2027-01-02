@@ -21,7 +21,7 @@ import enum
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar, Generic, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypeVar
 
 from pydantic import BaseModel
 
@@ -31,6 +31,7 @@ from superset_core.semantic_layers.context import (
     SemanticCredentials,
     SemanticExecutionContext,
 )
+from superset_core.semantic_layers.oauth2 import OAuth2Config
 from superset_core.semantic_layers.transport import ProviderTransport
 from superset_core.semantic_layers.view import SemanticView
 
@@ -78,6 +79,33 @@ class SemanticCacheIdentityMaterial:
     values: Mapping[str, object]
 
 
+@dataclass(frozen=True)
+class SemanticLayerAction:
+    """A user action required to configure or authenticate a provider."""
+
+    id: str
+    label: str
+    status: Literal["required", "connected", "expired", "error"]
+    required: bool = False
+    message: str | None = None
+
+
+@dataclass(frozen=True)
+class SemanticLayerActionResult:
+    """Result of starting a semantic layer configuration action."""
+
+    redirect_url: str
+
+
+class SemanticLayerAuthenticationRequiredError(Exception):
+    """Raised when a provider needs a personal authentication action."""
+
+    def __init__(self, action_id: str, message: str = "Authentication required"):
+        super().__init__(message)
+        self.action_id = action_id
+        self.message = message
+
+
 class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
     """
     Abstract base class for semantic layers.
@@ -118,6 +146,36 @@ class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
     result_cache_version: ClassVar[str | None] = None
 
     @classmethod
+    def get_oauth2_config(
+        cls, configuration: ConfigT | None = None
+    ) -> "OAuth2Config | None":
+        """Declare personal OAuth settings, or None for connection auth."""
+        return None
+
+    @classmethod
+    def get_configuration_actions(
+        cls,
+        configuration: ConfigT | None = None,
+    ) -> list[SemanticLayerAction]:
+        """Return actions associated with the current user's configuration."""
+        return []
+
+    @classmethod
+    def execute_configuration_action(
+        cls,
+        action_id: str,
+        configuration: ConfigT | None,
+        return_url: str | None = None,
+    ) -> SemanticLayerActionResult:
+        """Start a personal action and return its authorization URL.
+
+        Preserve the host-supplied ``return_url`` in server-side OAuth state.
+        After validating the callback and durably storing tokens, redirect there
+        to notify the initiating tab. Never include credentials in the result.
+        """
+        raise ValueError(f"Unknown semantic layer action: {action_id}")
+
+    @classmethod
     @abstractmethod
     def from_configuration(
         cls,
@@ -150,6 +208,7 @@ class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         """
         Get the JSON schema for the configuration needed to add the semantic layer.
@@ -193,6 +252,7 @@ class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         """
         Get the JSON schema for the runtime parameters needed to load semantic views.

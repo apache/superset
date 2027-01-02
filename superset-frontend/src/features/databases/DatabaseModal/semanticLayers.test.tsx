@@ -257,7 +257,6 @@ test('Back from the finish step edits the layer just created', async () => {
   expect(request.method).toBe('PUT');
   expect(JSON.parse(request.body)).toEqual({
     name: 'Acme prod',
-    configuration: { account: 'acme' },
   });
 });
 

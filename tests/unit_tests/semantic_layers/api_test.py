@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+import time
 import uuid as uuid_lib
 from typing import Annotated, Any, Literal
 from unittest.mock import ANY, MagicMock
@@ -25,6 +26,11 @@ import pytest
 from flask.testing import FlaskClient
 from pydantic import BaseModel, Field, model_validator, SecretStr
 from pytest_mock import MockerFixture
+from superset_core.semantic_layers.layer import (
+    SemanticLayerAction,
+    SemanticLayerActionResult,
+    SemanticLayerAuthenticationRequiredError,
+)
 from superset_core.semantic_layers.transport import (
     ProviderRequestError,
     ProviderRequestFailure,
@@ -32,6 +38,7 @@ from superset_core.semantic_layers.transport import (
 from superset_core.semantic_layers.types import Dimension, Grains
 from werkzeug.test import TestResponse
 
+from superset import security_manager
 from superset.commands.semantic_layer.exceptions import (
     SemanticDeleteBlockerDetails,
     SemanticDeleteDependentsError,
@@ -50,7 +57,7 @@ from superset.commands.semantic_layer.exceptions import (
 )
 from superset.constants import PASSWORD_MASK
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import OAuth2RedirectError, SupersetSecurityException
 from superset.models.core import Database
 from superset.semantic_layers.api import (
     _mask_configuration,
@@ -65,6 +72,239 @@ SEMANTIC_LAYERS_APP = pytest.mark.parametrize(
     [{"FEATURE_FLAGS": {"SEMANTIC_LAYERS": True}}],
     indirect=True,
 )
+
+
+@pytest.fixture
+def action_provider(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
+    """Provide an accessible stored layer and its configuration action provider."""
+    layer = MagicMock(type="personal", configuration='{"host":"provider"}')
+    provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
+    provider.configuration_class.model_json_schema.return_value = {
+        "type": "object",
+        "properties": {},
+    }
+    provider.execute_configuration_action.return_value = SemanticLayerActionResult(
+        "https://provider.example/authorize"
+    )
+    provider.get_configuration_actions.return_value = [
+        SemanticLayerAction(
+            id="connect", label="Connect", status="required", required=True
+        )
+    ]
+    mocker.patch("superset.semantic_layers.api.get_user_id", return_value=42)
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+    mocker.patch.dict(
+        "superset.semantic_layers.api.registry", {"personal": provider}, clear=True
+    )
+    from tests.unit_tests.extensions.storage.conftest import create_manifest
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry._extension_manifests",
+        {"personal": create_manifest()},
+    )
+    return layer, provider
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("configuration", [{"host": "provider"}, '{"host":"provider"}'])
+@pytest.mark.parametrize("execute", [False, True])
+def test_stored_layer_personal_actions(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    configuration: dict[str, str] | str,
+    execute: bool,
+) -> None:
+    """Personal actions use authorized stored configuration and host completion URLs."""
+    layer, provider = action_provider
+    layer.configuration = configuration
+    path = f"/api/v1/semantic_layer/{uuid_lib.uuid4()}/actions"
+    response = client.post(f"{path}/connect") if execute else client.get(path)
+    assert response.status_code == 200
+    layer.raise_for_access.assert_called_once_with()
+    provider.configuration_class.model_validate.assert_called_once_with(
+        {"host": "provider"}
+    )
+    parsed_config = provider.configuration_class.model_validate.return_value
+    if execute:
+        result = response.json["result"]
+        uuid_lib.UUID(result["tab_id"])
+        assert result["redirect_url"] == "https://provider.example/authorize"
+        provider.execute_configuration_action.assert_called_once_with(
+            "connect",
+            parsed_config,
+            f"http://example.com/api/v1/semantic_layer/oauth2/complete/{result['tab_id']}",
+        )
+    else:
+        assert response.json["result"] == [
+            {
+                "id": "connect",
+                "label": "Connect",
+                "status": "required",
+                "required": True,
+                "message": None,
+            }
+        ]
+        provider.get_configuration_actions.assert_called_once_with(parsed_config)
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["actions", "actions/connect", "oauth2/connect"])
+@pytest.mark.parametrize(
+    "failure,status",
+    [
+        ("disabled", 404),
+        ("anonymous", 401),
+        ("missing", 404),
+        ("forbidden", 403),
+        ("invalid_view", 400),
+        ("unknown_type", 400),
+    ],
+)
+def test_personal_actions_reject_inaccessible_layers(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    mocker: MockerFixture,
+    endpoint: str,
+    failure: str,
+    status: int,
+) -> None:
+    """Action entry points check user and resource access before calling providers."""
+    layer, provider = action_provider
+    if failure == "disabled":
+        mocker.patch(
+            "superset.semantic_layers.api.is_semantic_layers_enabled",
+            return_value=False,
+        )
+    elif failure == "anonymous":
+        mocker.patch("superset.semantic_layers.api.get_user_id", return_value=None)
+    elif failure == "missing":
+        mocker.patch(
+            "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid",
+            return_value=None,
+        )
+    elif failure == "forbidden":
+        layer.raise_for_access.side_effect = SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                message="Access denied",
+                level=ErrorLevel.ERROR,
+            )
+        )
+    elif failure == "unknown_type":
+        layer.type = "unregistered"
+    query = {"tab_id": str(uuid_lib.uuid4())}
+    if failure == "invalid_view":
+        query["view_uuid"] = "not-a-uuid"
+    path = f"/api/v1/semantic_layer/{uuid_lib.uuid4()}/{endpoint}"
+    response = (
+        client.post(path, query_string=query)
+        if endpoint == "actions/connect"
+        else client.get(path, query_string=query)
+    )
+    assert response.status_code == status
+    provider.get_configuration_actions.assert_not_called()
+    provider.execute_configuration_action.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("tab_id", [None, "invalid"])
+def test_oauth2_start_rejects_invalid_tab_id(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    tab_id: str | None,
+) -> None:
+    """OAuth redirects require a valid initiating tab correlation ID."""
+    response = client.get(
+        f"/api/v1/semantic_layer/{uuid_lib.uuid4()}/oauth2/connect",
+        query_string={} if tab_id is None else {"tab_id": tab_id},
+    )
+    assert response.status_code == 400
+    assert response.json["message"] == "Invalid OAuth2 tab ID"
+    action_provider[1].execute_configuration_action.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["actions/connect", "oauth2/connect"])
+def test_action_provider_rejects_operation(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    endpoint: str,
+) -> None:
+    """Invalid actions return 400; redirect errors keep provider details private."""
+    action_provider[1].execute_configuration_action.side_effect = ValueError(
+        "private-detail"
+    )
+    prefix = "" if endpoint.startswith("type/") else f"{uuid_lib.uuid4()}/"
+    path = f"/api/v1/semantic_layer/{prefix}{endpoint}"
+    response = (
+        client.get(path, query_string={"tab_id": str(uuid_lib.uuid4())})
+        if endpoint.startswith("oauth2")
+        else client.post(path, json={})
+    )
+    assert response.status_code == 400
+    assert response.json["message"] == "Unable to start the connection"
+    assert "private-detail" not in response.text
+
+
+@SEMANTIC_LAYERS_APP
+def test_unbound_configuration_actions_require_private_draft(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+) -> None:
+    """An unbound configuration cannot read or replace personal credentials."""
+    response = client.post(
+        "/api/v1/semantic_layer/type/personal/actions/connect",
+        json={"configuration": {}},
+    )
+    assert response.status_code == 400
+    action_provider[1].execute_configuration_action.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("disabled,status", [(True, 404), (False, 401)])
+def test_oauth2_completion_requires_enabled_feature_and_user(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    disabled: bool,
+    status: int,
+) -> None:
+    """Completion pages enforce the feature flag and authenticated principal."""
+    mocker.patch(
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
+        return_value=not disabled,
+    )
+    mocker.patch("superset.semantic_layers.api.get_user_id", return_value=None)
+    response = client.get(f"/api/v1/semantic_layer/oauth2/complete/{uuid_lib.uuid4()}")
+    assert response.status_code == status
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("method", ["get_dimensions", "get_metrics"])
+def test_semantic_view_structure_preserves_oauth_redirect(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+) -> None:
+    """Structure failures retain the OAuth contract needed to authorize from Explore."""
+    view = MagicMock()
+    error = OAuth2RedirectError("/connect", str(uuid_lib.uuid4()), "/complete")
+    getattr(view.implementation, method).side_effect = error
+    session = mocker.patch("superset.semantic_layers.api.db.session")
+    session.query.return_value.filter_by.return_value.first.return_value = view
+    response = client.get("/api/v1/semantic_view/1/structure")
+    assert response.status_code == 403
+    assert response.json["errors"][0]["error_type"] == "OAUTH2_REDIRECT"
+    assert response.json["errors"][0]["extra"] == error.error.extra
 
 
 @SEMANTIC_LAYERS_APP
@@ -313,6 +553,7 @@ def test_get_types(
 ) -> None:
     """Test GET /types returns registered semantic layer types."""
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake Semantic Layer"
     mock_cls.description = "Connect to Snowflake."
     mock_cls.short_name = None
@@ -412,6 +653,7 @@ def test_configuration_schema(
 ) -> None:
     """Test POST /schema/configuration returns schema without partial config."""
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -427,9 +669,482 @@ def test_configuration_schema(
 
     assert response.status_code == 200
     assert response.json["result"] == {"type": "object"}
+    assert response.json["actions"] == []
     mock_cls.get_configuration_schema.assert_called_once_with(
         None, transport=ANY, readiness=ANY
     )
+
+
+@SEMANTIC_LAYERS_APP
+def test_configuration_schema_returns_actions(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Configuration schema reports the current user's provider actions."""
+    mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
+    mock_cls.get_configuration_schema.return_value = {"type": "object"}
+    mock_cls.get_configuration_actions.return_value = [
+        SemanticLayerAction(
+            id="oauth2",
+            label="Connect to Quiver",
+            status="required",
+            required=True,
+        )
+    ]
+    mocker.patch.dict(
+        "superset.semantic_layers.api.registry",
+        {"quiver": mock_cls},
+        clear=True,
+    )
+
+    response = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={"type": "quiver"},
+    )
+
+    assert response.status_code == 200
+    assert response.json["actions"] == [
+        {
+            "id": "oauth2",
+            "label": "Connect to Quiver",
+            "status": "required",
+            "required": True,
+            "message": None,
+        }
+    ]
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("changed", [False, True])
+def test_edit_schema_uses_saved_credentials_only_for_unchanged_configuration(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture, changed: bool
+) -> None:
+    """Restore masked secrets and scope OAuth status to the authorized saved layer."""
+    from superset_core.semantic_layers.oauth2 import OAuth2Config
+
+    from superset.extensions.storage.secrets import semantic_secret_resource
+    from superset.semantic_layers.oauth2_client import _binding
+
+    class Configuration(BaseModel):
+        host: str
+        client_secret: SecretStr
+
+    oauth = OAuth2Config(
+        authorization_url="https://issuer.example/authorize",
+        token_url="https://issuer.example/token",  # noqa: S106
+        client_id="client",
+        resource_origins=("https://api.example",),
+    )
+    configuration = {"host": "https://api.example", "client_secret": "private-value"}
+    layer = MagicMock(type="personal", configuration=json.dumps(configuration))
+    identifier = str(uuid_lib.uuid4())
+    provider = MagicMock(configuration_class=Configuration)
+    provider.get_oauth2_config.return_value = oauth
+    provider.get_configuration_schema.return_value = {"type": "object"}
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    from tests.unit_tests.extensions.storage.conftest import create_manifest
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry._extension_manifests",
+        {"personal": create_manifest()},
+    )
+    mocker.patch("superset.semantic_layers.drafts.require_manager", return_value=42)
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+
+    def read_tokens(key: str) -> dict[str, str | float]:
+        assert semantic_secret_resource.get() == identifier
+        return {"binding": _binding(oauth), "expires_at": time.time() + 3600}
+
+    secrets = mocker.patch(
+        "superset.extensions.storage.secrets.SecretsState.get", side_effect=read_tokens
+    )
+    credentials = mocker.patch(
+        "superset.semantic_layers.oauth2_client.discovery_credentials", return_value={}
+    )
+    submitted = {**configuration, "client_secret": PASSWORD_MASK}
+    if changed:
+        submitted = {**configuration, "host": "https://other.example"}
+    response = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={
+            "type": "personal",
+            "configuration": submitted,
+            "semantic_layer_uuid": identifier,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json["actions"][0]["status"] == (
+        "required" if changed else "connected"
+    )
+    assert secrets.call_count == (0 if changed else 1)
+    assert (
+        credentials.call_args.args[1]["client_secret"].get_secret_value()
+        == "private-value"
+    )
+    layer.raise_for_access.assert_called_once_with()
+    assert "private-value" not in response.text
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("failure", ["manager", "missing", "type", "modify", "access"])
+def test_edit_schema_refuses_unavailable_saved_configuration(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture, failure: str
+) -> None:
+    """Saved credentials require both connection-management and object access."""
+    layer = MagicMock(type="personal", configuration="{}")
+    provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    manager = mocker.patch(
+        "superset.semantic_layers.drafts.require_manager", return_value=42
+    )
+    modify = mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    lookup = mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+    if failure == "manager":
+        manager.side_effect = ValueError("Denied")
+    elif failure == "missing":
+        lookup.return_value = None
+    elif failure == "type":
+        layer.type = "other"
+    elif failure == "modify":
+        modify.return_value = False
+    else:
+        layer.raise_for_access.side_effect = SupersetSecurityException(
+            SupersetError(
+                message="Denied",
+                error_type=SupersetErrorType.GENERIC_BACKEND_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        )
+    response = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={
+            "type": "personal",
+            "configuration": {},
+            "semantic_layer_uuid": str(uuid_lib.uuid4()),
+        },
+    )
+    assert response.status_code == 400
+    provider.get_configuration_schema.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("method", ["post", "put"])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        "bad",
+        {"configuration": []},
+        {"configuration": {}, "type": []},
+        {"configuration": {}, "semantic_layer_uuid": 42},
+        {"configuration": {}, "semantic_layer_uuid": "bad"},
+    ],
+)
+def test_malformed_private_drafts_return_400(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+    payload: Any,
+) -> None:
+    """Malformed client JSON never escapes validation as a server error."""
+    mocker.patch("superset.semantic_layers.drafts.require_manager", return_value=42)
+    route = "/api/v1/semantic_layer/drafts"
+    if method == "put":
+        route += f"/{uuid_lib.uuid4()}"
+    response = getattr(client, method)(route, json=payload)
+    assert response.status_code == 400
+
+
+@SEMANTIC_LAYERS_APP
+def test_execute_private_draft_action(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    mocker: MockerFixture,
+) -> None:
+    """Authorization uses owned staged configuration and a host completion URL."""
+    _, provider = action_provider
+    provider.get_oauth2_config.return_value = None
+    draft = MagicMock(type="personal", configuration='{"host":"staged"}')
+    load = mocker.patch(
+        "superset.semantic_layers.drafts.load_draft", return_value=draft
+    )
+    identifier = str(uuid_lib.uuid4())
+    response = client.post(
+        f"/api/v1/semantic_layer/drafts/{identifier}/actions/connect",
+    )
+    assert response.status_code == 200
+    assert load.call_args.args[1] == identifier
+    result = response.json["result"]
+    provider.execute_configuration_action.assert_called_once_with(
+        "connect",
+        provider.configuration_class.model_validate.return_value,
+        f"http://example.com/api/v1/semantic_layer/oauth2/complete/{result['tab_id']}",
+    )
+
+
+@SEMANTIC_LAYERS_APP
+def test_private_draft_action_refuses_unavailable_draft(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    mocker: MockerFixture,
+) -> None:
+    """Missing, expired and other users' drafts cannot start authorization."""
+    mocker.patch("superset.semantic_layers.drafts.load_draft", side_effect=ValueError)
+    response = client.post(
+        f"/api/v1/semantic_layer/drafts/{uuid_lib.uuid4()}/actions/connect",
+    )
+    assert response.status_code == 400
+    action_provider[1].execute_configuration_action.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+def test_private_draft_crud_success(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture, method: str
+) -> None:
+    """Draft routes return identifiers and expiry while delegating owned mutations."""
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    identifier = str(uuid_lib.uuid4())
+    draft = SimpleNamespace(
+        uuid=identifier, expires_on=datetime(2026, 1, 1), base_generation=None
+    )
+    save = mocker.patch(
+        "superset.semantic_layers.drafts.save_draft", return_value=draft
+    )
+    discard = mocker.patch("superset.semantic_layers.drafts.discard_draft")
+    route = "/api/v1/semantic_layer/drafts"
+    if method != "POST":
+        route += f"/{identifier}"
+    response = client.open(
+        route, method=method, json={"type": "personal", "configuration": {}}
+    )
+    assert response.status_code == (201 if method == "POST" else 200)
+    assert response.json["result"]["uuid"] == identifier
+    if method == "DELETE":
+        discard.assert_called_once_with(identifier)
+        save.assert_not_called()
+    else:
+        save.assert_called_once()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_private_draft_masked_secret_refusal(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture, method: str
+) -> None:
+    """Invalid masked credentials return actionable validation errors and roll back."""
+    message = "Re-enter the credential before connecting."
+    mocker.patch(
+        "superset.semantic_layers.drafts.save_draft",
+        side_effect=SemanticLayerInvalidError(message),
+    )
+    rollback = mocker.patch("superset.semantic_layers.api.db.session.rollback")
+    route = "/api/v1/semantic_layer/drafts"
+    if method == "PUT":
+        route += f"/{uuid_lib.uuid4()}"
+    response = client.open(
+        route, method=method, json={"type": "personal", "configuration": {}}
+    )
+    assert response.status_code == 400
+    assert response.json["message"] == message
+    rollback.assert_called_once()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "draft",
+        "draft-unknown",
+        "actions",
+        "actions/oauth2",
+        "actions/unknown",
+        "oauth2/oauth2",
+        "oauth2/unknown",
+    ],
+)
+def test_standard_oauth_action_routes(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    mocker: MockerFixture,
+    endpoint: str,
+) -> None:
+    """Standard OAuth uses the host flow and rejects provider-specific action IDs."""
+    from superset_core.semantic_layers.oauth2 import OAuth2Config
+
+    layer, provider = action_provider
+    provider.get_oauth2_config.return_value = OAuth2Config(
+        authorization_url="https://issuer.example/authorize",
+        token_url="https://issuer.example/token",  # noqa: S106
+        client_id="client",
+        resource_origins=("https://api.example",),
+    )
+    mocker.patch("superset.semantic_layers.drafts.load_draft", return_value=layer)
+    start = mocker.patch(
+        "superset.semantic_layers.oauth2_client.start_authorization",
+        return_value="https://issuer.example/authorize",
+    )
+    mocker.patch(
+        "superset.semantic_layers.oauth2_client.configuration_actions",
+        return_value=[
+            SemanticLayerAction(
+                id="oauth2", label="Connect", status="required", required=True
+            )
+        ],
+    )
+    identifier = str(uuid_lib.uuid4())
+    tab_id = str(uuid_lib.uuid4())
+    if endpoint.startswith("draft"):
+        action = "unknown" if endpoint.endswith("unknown") else "oauth2"
+        route = f"/api/v1/semantic_layer/drafts/{identifier}/actions/{action}"
+    else:
+        route = f"/api/v1/semantic_layer/{identifier}/{endpoint}?tab_id={tab_id}"
+    method = (
+        "GET" if endpoint == "actions" or endpoint.startswith("oauth2/") else "POST"
+    )
+    response = client.open(route, method=method)
+    expected = (
+        400
+        if endpoint.endswith("unknown")
+        else 302
+        if endpoint.startswith("oauth2/")
+        else 200
+    )
+    assert response.status_code == expected
+    if expected == 400 or endpoint == "actions":
+        start.assert_not_called()
+    else:
+        start.assert_called_once()
+    provider.execute_configuration_action.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize(
+    "case",
+    ["draft", "saved", "denied", "error", "no-code", "invalid-state", "transport"],
+)
+def test_host_oauth_callback_routes(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    mocker: MockerFixture,
+    case: str,
+) -> None:
+    """Callbacks consume state, recheck access, and conceal provider errors/tokens."""
+    from flask import Response
+
+    layer, _ = action_provider
+    resource, tab_id = str(uuid_lib.uuid4()), str(uuid_lib.uuid4())
+    consume = mocker.patch(
+        "superset.semantic_layers.oauth2_client.consume_attempt",
+        return_value={"resource": resource},
+    )
+    finish = mocker.patch(
+        "superset.semantic_layers.oauth2_client.finish_authorization",
+        return_value=tab_id,
+    )
+    mocker.patch("superset.semantic_layers.drafts.load_draft", return_value=layer)
+    mocker.patch.object(
+        SemanticLayerRestApi, "_action_layer", return_value=(layer, None)
+    )
+    if case == "draft":
+        mocker.patch(
+            "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid",
+            return_value=None,
+        )
+    elif case == "denied":
+        mocker.patch.object(
+            SemanticLayerRestApi,
+            "_action_layer",
+            return_value=(None, Response(status=403)),
+        )
+    elif case == "invalid-state":
+        consume.side_effect = ValueError("Invalid state")
+    elif case == "transport":
+        finish.side_effect = ProviderRequestError(ProviderRequestFailure.TIMEOUT)
+    code = "private-code-sentinel"
+    provider_error = "private-provider-error-sentinel"
+    params = {"state": "one-use", "code": code}
+    if case == "error":
+        params["error"] = provider_error
+    elif case == "no-code":
+        del params["code"]
+    response = client.get("/api/v1/semantic_layer/oauth2/callback", query_string=params)
+    consume.assert_called_once_with("one-use")
+    if case in {"denied", "invalid-state", "error", "no-code"}:
+        finish.assert_not_called()
+    else:
+        finish.assert_called_once()
+        assert finish.call_args.args[-1] == code
+    assert response.status_code == (
+        302 if case in {"draft", "saved"} else 403 if case == "denied" else 400
+    )
+    if response.status_code == 302:
+        assert response.location.endswith(f"/oauth2/complete/{tab_id}")
+    else:
+        assert code not in response.text
+        assert provider_error not in response.text
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize(
+    "failure", ["draft-type", "identifier-type", "configuration-type", "unmask"]
+)
+def test_schema_credential_binding_rejects_malformed_inputs(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    mocker: MockerFixture,
+    failure: str,
+) -> None:
+    """Schema discovery refuses malformed or mismatched credential-resource bindings."""
+    layer, provider = action_provider
+    mocker.patch("superset.semantic_layers.drafts.require_manager", return_value=42)
+    mocker.patch(
+        "superset.commands.utils.current_user_can_modify_object", return_value=True
+    )
+    unmask = mocker.patch(
+        "superset.commands.semantic_layer.update.unmask_stored_configuration",
+        return_value={},
+    )
+    body: dict[str, Any] = {
+        "type": "personal",
+        "configuration": {},
+        "semantic_layer_uuid": str(uuid_lib.uuid4()),
+    }
+    if failure == "draft-type":
+        body = {"type": "personal", "draft_uuid": str(uuid_lib.uuid4())}
+        mocker.patch(
+            "superset.semantic_layers.drafts.load_draft",
+            return_value=MagicMock(type="other"),
+        )
+    elif failure == "identifier-type":
+        body["semantic_layer_uuid"] = 42
+    elif failure == "configuration-type":
+        body["configuration"] = []
+    else:
+        unmask.side_effect = SemanticLayerInvalidError("invalid")
+    response = client.post("/api/v1/semantic_layer/schema/configuration", json=body)
+    assert response.status_code == 400
+    provider.get_configuration_schema.assert_not_called()
 
 
 @SEMANTIC_LAYERS_APP
@@ -442,6 +1157,7 @@ def test_configuration_schema_with_partial_config(
     mock_config_obj = MagicMock()
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "type": "object",
         "properties": {"account": {"type": "string"}},
@@ -481,6 +1197,7 @@ def test_configuration_schema_read_only_user_gets_static_schema(
 ) -> None:
     """Without write access the submitted configuration is not used at all."""
     mock_cls: MagicMock = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -516,6 +1233,7 @@ def test_configuration_schema_writer_gets_enriched_schema(
     """With write access the submitted configuration enriches the schema."""
     mock_config_obj: MagicMock = MagicMock()
     mock_cls: MagicMock = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {"properties": {}}
     mock_cls.configuration_class.model_validate.return_value = mock_config_obj
     mock_cls.get_configuration_schema.return_value = {
@@ -556,6 +1274,7 @@ def test_configuration_schema_with_invalid_partial_config(
     from pydantic import ValidationError as PydanticValidationError
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "type": "object",
         "properties": {},
@@ -623,6 +1342,7 @@ def test_runtime_schema(
     mock_dao.find_by_uuid.return_value = mock_layer
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_runtime_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -660,6 +1380,7 @@ def test_runtime_schema_no_body(
     mock_dao.find_by_uuid.return_value = mock_layer
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_runtime_schema.return_value = {"type": "object"}
 
     mocker.patch.dict(
@@ -770,6 +1491,7 @@ def test_runtime_schema_exception(
     mock_dao.find_by_uuid.return_value = mock_layer
 
     mock_cls: MagicMock = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_runtime_schema.side_effect = ValueError("provider-private-detail")
 
     mocker.patch.dict(
@@ -806,10 +1528,12 @@ def test_runtime_schema_flag_off_returns_404(
 
 
 @SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("with_draft", [False, True])
 def test_post_semantic_layer(
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
+    with_draft: bool,
 ) -> None:
     """Test POST / creates a semantic layer."""
     test_uuid = uuid_lib.uuid4()
@@ -821,16 +1545,20 @@ def test_post_semantic_layer(
     )
     mock_command.return_value.run.return_value = new_model
 
-    payload = {
+    payload: dict[str, Any] = {
         "name": "My Layer",
         "type": "snowflake",
         "configuration": {"account": "test"},
     }
+    draft_uuid = uuid_lib.uuid4()
+    if with_draft:
+        payload["draft_uuid"] = str(draft_uuid)
     response = client.post("/api/v1/semantic_layer/", json=payload)
 
     assert response.status_code == 201
     assert response.json["result"]["uuid"] == str(test_uuid)
-    mock_command.assert_called_once_with(payload)
+    expected = {**payload, "draft_uuid": draft_uuid} if with_draft else payload
+    mock_command.assert_called_once_with(expected)
 
 
 @SEMANTIC_LAYERS_APP
@@ -1516,6 +2244,7 @@ def test_mask_configuration_redacts_write_only_fields(mocker: MockerFixture) -> 
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {
             "account": {"type": "string"},
@@ -1541,6 +2270,7 @@ def test_mask_configuration_skips_falsy_secret_values(
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {"password": {"type": "string", "writeOnly": True}},
     }
@@ -1561,6 +2291,7 @@ def test_mask_configuration_no_write_only_properties(mocker: MockerFixture) -> N
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {"account": {"type": "string"}},
     }
@@ -1597,6 +2328,7 @@ def test_mask_configuration_schema_error(mocker: MockerFixture) -> None:
     layer.type = "snowflake"
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.side_effect = ValueError("boom")
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -1630,6 +2362,7 @@ def test_get_semantic_layer_masks_write_only_configuration(
     mock_dao.find_by_uuid.return_value = layer
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.get_configuration_schema.return_value = {
         "properties": {"password": {"type": "string", "writeOnly": True}},
     }
@@ -1742,6 +2475,7 @@ def test_parse_partial_config_strict_success() -> None:
     from superset.semantic_layers.api import _parse_partial_config
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -1759,6 +2493,7 @@ def test_parse_partial_config_falls_back_to_partial() -> None:
     from superset.semantic_layers.api import _parse_partial_config
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -1779,6 +2514,7 @@ def test_parse_partial_config_returns_none_on_failure() -> None:
     from superset.semantic_layers.api import _parse_partial_config
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -1797,6 +2533,7 @@ def test_configuration_schema_enrichment_error_fallback(
 ) -> None:
     """Test configuration_schema falls back when enrichment raises."""
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.configuration_class.model_json_schema.return_value = {
         "properties": {},
     }
@@ -1877,6 +2614,7 @@ def test_connections_list(
     mock_db_session.query.side_effect = [db_query, sl_query]
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -2092,6 +2830,7 @@ def test_connections_sort_by_name(
     mock_db_session.query.side_effect = [db_query, sl_query]
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -2196,6 +2935,7 @@ def test_connections_source_type_semantic_layer_only(
     mock_db_session.query.return_value = sl_query
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -2255,6 +2995,7 @@ def test_connections_semantic_layer_filters_by_perms(
     mock_db_session.query.return_value = sl_query
 
     mock_cls = MagicMock()
+    mock_cls.get_oauth2_config.return_value = None
     mock_cls.name = "Snowflake"
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -3509,6 +4250,7 @@ def test_layer_validation_does_not_expose_secrets(
         return_value=True,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
 
     def validate_provider(configuration: dict[str, Any]) -> Configuration:
         """Model a validator exposing configuration in a non-Pydantic exception."""
@@ -3530,7 +4272,11 @@ def test_layer_validation_does_not_expose_secrets(
         "configuration": {
             "auth": {
                 "kind": "invalid" if failure == "discriminator" else "password",
-                "password": PASSWORD_MASK if operation == "update" else secret,
+                "password": (
+                    PASSWORD_MASK
+                    if operation == "update" and failure != "discriminator"
+                    else secret
+                ),
             }
         },
     }
@@ -3624,6 +4370,7 @@ def test_put_rejects_empty_or_reordered_masked_configuration(
         return_value=True,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.return_value = {
         "properties": {
             "accounts": {
@@ -3658,13 +4405,15 @@ def test_put_rejects_empty_or_reordered_masked_configuration(
 
 @SEMANTIC_LAYERS_APP
 @pytest.mark.parametrize("guess", ["wrong-guess", "stored-token"])
+@pytest.mark.parametrize("reuse_password", [False, True])
 def test_put_masked_list_secret_replacements_are_not_an_equality_oracle(
     client: FlaskClient,
     full_api_access: None,
     mocker: MockerFixture,
     guess: str,
+    reuse_password: bool,
 ) -> None:
-    """Wrong and right guesses are both refused, without an identity signal."""
+    """Secret guesses have identical outcomes for masked and explicit updates."""
     layer: MagicMock = MagicMock()
     layer.configure_mock(
         type="oracle_test",
@@ -3681,6 +4430,7 @@ def test_put_masked_list_secret_replacements_are_not_an_equality_oracle(
         return_value=True,
     )
     provider: MagicMock = MagicMock()
+    provider.get_oauth2_config.return_value = None
     provider.get_configuration_schema.return_value = {
         "properties": {
             "accounts": {
@@ -3702,21 +4452,34 @@ def test_put_masked_list_secret_replacements_are_not_an_equality_oracle(
         f"/api/v1/semantic_layer/{layer.uuid}",
         json={
             "configuration": {
-                "accounts": [{"host": "a", "password": PASSWORD_MASK, "token": guess}]
+                "accounts": [
+                    {
+                        "host": "a",
+                        "password": PASSWORD_MASK
+                        if reuse_password
+                        else "explicit-password",
+                        "token": guess,
+                    }
+                ]
             }
         },
     )
-    assert response.status_code == 422
-    assert response.json == {
-        "message": (
+    if reuse_password:
+        assert response.status_code == 422
+        provider.configuration_class.model_validate.assert_not_called()
+        dao.update.assert_not_called()
+        assert response.json["message"] == (
             "This update changes the configuration while reusing a stored "
             "secret value (a masked field). Re-enter all credentials to confirm "
             "a configuration change."
         )
-    }
-    provider.configuration_class.model_validate.assert_not_called()
-    dao.update.assert_not_called()
-    layer.clear_metadata_cache.assert_not_called()
+        return
+    assert response.status_code == 200
+    assert response.json == {"result": {"uuid": str(layer.uuid)}}
+    provider.configuration_class.model_validate.assert_called_once_with(
+        {"accounts": [{"host": "a", "password": "explicit-password", "token": guess}]}
+    )
+    dao.update.assert_called_once()
 
 
 @SEMANTIC_LAYERS_APP
@@ -3771,6 +4534,12 @@ def test_post_semantic_view_provider_validation(
     )
     layer.implementation.get_semantic_view.return_value = lookup_result
     layer.implementation.get_semantic_view.side_effect = lookup_error
+    from superset.semantic_layers.registry import ContextualSemanticLayer
+
+    implementation = layer.implementation
+    layer.implementation = ContextualSemanticLayer(
+        "host", implementation, str(uuid_lib.uuid4())
+    )
     mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
         return_value=layer,
@@ -3806,11 +4575,11 @@ def test_post_semantic_view_provider_validation(
     assert "secret" not in caplog.text
     dao.create.assert_not_called()
     if unique:
-        layer.implementation.get_semantic_view.assert_called_once_with(
+        implementation.get_semantic_view.assert_called_once_with(
             "orders", {"db": "prod"}
         )
     else:
-        layer.implementation.get_semantic_view.assert_not_called()
+        implementation.get_semantic_view.assert_not_called()
 
 
 @SEMANTIC_LAYERS_APP
@@ -3861,6 +4630,7 @@ def test_metadata_endpoints_preserve_only_typed_transport_errors(
         dao: MagicMock = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
         dao.find_by_uuid.return_value = layer
         provider: MagicMock = MagicMock()
+        provider.get_oauth2_config.return_value = None
         provider.get_runtime_schema.side_effect = error
         mocker.patch.dict(
             "superset.semantic_layers.api.registry", {"fixture": provider}, clear=True
@@ -3892,3 +4662,314 @@ def test_old_view_configuration_returns_actionable_structure_error(
     assert "Re-select fields" in response.json["message"]
     assert "owner" in response.json["message"]
     assert "re-add" not in response.json["message"]
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("view_granted", [True, False])
+def test_oauth2_start_checks_originating_view(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    view_granted: bool,
+) -> None:
+    """A view grant permits personal OAuth without granting its sibling views."""
+    from superset.semantic_layers.models import SemanticView
+
+    layer = SemanticLayer(
+        uuid=uuid_lib.uuid4(),
+        type="personal",
+        configuration='{"host":"provider"}',
+        perm="layer-permission",
+    )
+    view = SemanticView(
+        uuid=uuid_lib.uuid4(), semantic_layer=layer, perm="view-permission"
+    )
+    mocker.patch("superset.semantic_layers.api.get_user_id", return_value=42)
+    mocker.patch.object(
+        security_manager, "can_access_all_datasources", return_value=False
+    )
+    mocker.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda permission, value: view_granted and value == view.perm,
+    )
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+    query = mocker.patch("superset.semantic_layers.api.db.session.query")
+    query.return_value.filter.return_value.one_or_none.return_value = view
+    provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
+    provider.execute_configuration_action.return_value = SemanticLayerActionResult(
+        "https://provider.example/authorize"
+    )
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    tab_id = uuid_lib.uuid4()
+    response = client.get(
+        f"/api/v1/semantic_layer/{layer.uuid}/oauth2/connect"
+        f"?view_uuid={view.uuid}&tab_id={tab_id}"
+    )
+    if view_granted:
+        assert response.status_code == 302
+        assert response.location == "https://provider.example/authorize"
+        assert provider.execute_configuration_action.call_args.args[2] == (
+            f"http://example.com/api/v1/semantic_layer/oauth2/complete/{tab_id}"
+        )
+        # The database lookup must bind the view to this layer.
+        filters = query.return_value.filter.call_args.args
+        assert filters[1].right.value == layer.uuid
+    else:
+        assert response.status_code == 403
+        provider.execute_configuration_action.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+def test_oauth2_start_rejects_view_from_another_layer(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture
+) -> None:
+    """A missing view/layer pair must not start an action using stored config."""
+    mocker.patch("superset.semantic_layers.api.get_user_id", return_value=42)
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid",
+        return_value=MagicMock(uuid=uuid_lib.uuid4()),
+    )
+    query = mocker.patch("superset.semantic_layers.api.db.session.query")
+    query.return_value.filter.return_value.one_or_none.return_value = None
+    response = client.get(
+        f"/api/v1/semantic_layer/{uuid_lib.uuid4()}/oauth2/connect"
+        f"?view_uuid={uuid_lib.uuid4()}&tab_id={uuid_lib.uuid4()}"
+    )
+    assert response.status_code == 404
+
+
+@SEMANTIC_LAYERS_APP
+def test_oauth2_completion_contains_only_correlation_id(
+    app: Any, client: FlaskClient, full_api_access: None, mocker: MockerFixture
+) -> None:
+    """The existing completion page notifies both supported transports."""
+    from pathlib import Path
+
+    from jinja2 import FileSystemLoader
+
+    mocker.patch.object(
+        app,
+        "jinja_loader",
+        FileSystemLoader(Path(__file__).resolve().parents[3] / "superset/templates"),
+    )
+    mocker.patch("superset.semantic_layers.api.get_user_id", return_value=42)
+    tab_id = uuid_lib.uuid4()
+    response = client.get(f"/api/v1/semantic_layer/oauth2/complete/{tab_id}")
+    assert response.status_code == 200
+    assert str(tab_id) in response.text
+    assert "BroadcastChannel" in response.text
+    assert "oauth2_auth_complete" in response.text
+    assert "access_token" not in response.text
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["schema/runtime", "views"])
+def test_discovery_authentication_error(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    endpoint: str,
+) -> None:
+    """Provider auth failures reach discovery clients as actionable OAuth errors."""
+    mocker.patch("superset.utils.core.get_user_id", return_value=42)
+    mocker.patch("superset.security_manager.is_guest_user", return_value=False)
+    layer = SemanticLayer(
+        uuid=uuid_lib.uuid4(),
+        type="personal",
+        configuration="{}",
+    )
+    mocker.patch.object(SemanticLayer, "raise_for_access")
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+    from superset_core.semantic_layers.context import ExecutionMethod
+
+    provider = MagicMock(supported_execution_methods={ExecutionMethod.CONNECTION})
+    provider.get_oauth2_config.return_value = None
+    implementation = provider.from_configuration.return_value
+    implementation.configuration = {}
+    auth_error = SemanticLayerAuthenticationRequiredError("connect", "Connect first")
+    provider.get_runtime_schema.side_effect = auth_error
+    implementation.get_semantic_views.side_effect = auth_error
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+
+    response = client.post(
+        f"/api/v1/semantic_layer/{layer.uuid}/{endpoint}", json={"runtime_data": {}}
+    )
+
+    assert response.status_code == 403
+    error = response.json["errors"][0]
+    assert error["error_type"] == "OAUTH2_REDIRECT"
+    assert f"/{layer.uuid}/oauth2/connect?" in error["extra"]["url"]
+    assert uuid_lib.UUID(error["extra"]["tab_id"])
+    provider.execute_configuration_action.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("partial", [False, True])
+def test_bulk_create_preserves_oauth_and_committed_views(
+    client: Any, full_api_access: None, mocker: MockerFixture, partial: bool
+) -> None:
+    """Authorization failures retain both recovery details and committed results."""
+    error = OAuth2RedirectError("/connect", "flow", "/complete")
+    created = MagicMock(uuid=uuid_lib.uuid4())
+    created.name = "orders"
+    command = mocker.patch(
+        "superset.semantic_layers.api.CreateSemanticViewCommand"
+    ).return_value
+    command.run.side_effect = [created, error] if partial else [error]
+    names = ["orders", "customers", "products"] if partial else ["orders"]
+    response = client.post(
+        "/api/v1/semantic_view/",
+        json={
+            "views": [
+                {"name": name, "semantic_layer_uuid": str(uuid_lib.uuid4())}
+                for name in names
+            ]
+        },
+    )
+    assert response.status_code == 403
+    assert response.json["errors"][0]["extra"] == error.error.extra
+    assert response.json["result"]["created"] == (
+        [{"uuid": str(created.uuid), "name": "orders"}] if partial else []
+    )
+    assert command.run.call_count == (2 if partial else 1)
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["schema", "actions"])
+def test_personal_oauth_configuration_preserves_aliases(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    endpoint: str,
+) -> None:
+    """Discovery and action status can revalidate alias-only provider models."""
+    from superset_core.semantic_layers.oauth2 import OAuth2Config
+
+    class AliasedConfiguration(BaseModel):
+        """Provider configuration accepting public aliases only."""
+
+        host: str = Field(alias="providerHost")
+        client_secret: SecretStr = Field(alias="clientSecret")
+
+    configuration = {"providerHost": "https://api.example", "clientSecret": "private"}
+    layer = MagicMock(
+        type="personal", uuid=uuid_lib.uuid4(), configuration=configuration
+    )
+    provider = MagicMock(configuration_class=AliasedConfiguration)
+    provider.get_oauth2_config.return_value = OAuth2Config(
+        authorization_url="https://issuer.example/authorize",
+        token_url="https://issuer.example/token",  # noqa: S106
+        client_id="client",
+        resource_origins=("https://api.example",),
+    )
+    provider.get_configuration_schema.return_value = {"type": "object"}
+    mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    mocker.patch("superset.semantic_layers.api.get_user_id", return_value=42)
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
+    )
+    from tests.unit_tests.extensions.storage.conftest import create_manifest
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry._extension_manifests",
+        {"personal": create_manifest()},
+    )
+    mocker.patch(
+        "superset.extensions.storage.secrets.SecretsState.get", return_value=None
+    )
+    response = (
+        client.post(
+            "/api/v1/semantic_layer/schema/configuration",
+            json={
+                "type": "personal",
+                "configuration": configuration,
+            },
+        )
+        if endpoint == "schema"
+        else client.get(f"/api/v1/semantic_layer/{layer.uuid}/actions")
+    )
+    assert response.status_code == 200
+    actions = response.json["actions" if endpoint == "schema" else "result"]
+    assert actions[0]["status"] == "required"
+    assert all(
+        isinstance(call.args[0], AliasedConfiguration)
+        for call in provider.get_oauth2_config.call_args_list
+    )
+
+
+def test_configuration_discovery_invalid_credentials_keep_form_usable(
+    mocker: MockerFixture,
+) -> None:
+    """Invalid grants use unresolved credentials without leaking values."""
+    from superset_core.semantic_layers.config import SemanticCredentialReadiness
+
+    from superset.semantic_layers.api import _enrich_configuration_schema
+
+    class Configuration(BaseModel):
+        """A parsed provider configuration."""
+
+    provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
+    provider.get_configuration_schema.return_value = {"type": "object"}
+    mocker.patch(
+        "superset.semantic_layers.oauth2_client.discovery_credentials",
+        side_effect=ValueError("private-grant"),
+    )
+    result = _enrich_configuration_schema(
+        provider,
+        Configuration(),
+        SemanticCredentialReadiness.RESOLVED,
+    )
+    assert result == ({"type": "object"}, None, None)
+    assert provider.get_configuration_schema.call_args.kwargs["credentials"] is None
+    assert provider.get_configuration_schema.call_args.kwargs["readiness"] == (
+        SemanticCredentialReadiness.UNRESOLVED
+    )
+
+
+def test_configuration_schema_preserves_oauth_redirect(mocker: MockerFixture) -> None:
+    """An explicit OAuth redirect must reach the API's structured error handler."""
+    from superset_core.semantic_layers.config import SemanticCredentialReadiness
+
+    from superset.semantic_layers.api import _enrich_configuration_schema
+
+    error = OAuth2RedirectError("/connect", "flow", "/complete")
+    provider = MagicMock()
+    provider.get_oauth2_config.return_value = None
+    provider.get_configuration_schema.side_effect = error
+    with pytest.raises(OAuth2RedirectError) as raised:
+        _enrich_configuration_schema(
+            provider, None, SemanticCredentialReadiness.UNRESOLVED
+        )
+    assert raised.value is error
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["actions", "actions/connect", "oauth2/connect"])
+def test_action_unexpected_failure_hides_provider_details(
+    client: FlaskClient,
+    full_api_access: None,
+    action_provider: tuple[MagicMock, MagicMock],
+    caplog: pytest.LogCaptureFixture,
+    endpoint: str,
+) -> None:
+    """All saved-connection action boundaries suppress raw provider failures."""
+    provider = action_provider[1]
+    error = RuntimeError("private-provider-token-sentinel")
+    provider.get_configuration_actions.side_effect = error
+    provider.execute_configuration_action.side_effect = error
+    path = f"/api/v1/semantic_layer/{uuid_lib.uuid4()}/{endpoint}"
+    response = (
+        client.post(path)
+        if endpoint == "actions/connect"
+        else client.get(path, query_string={"tab_id": str(uuid_lib.uuid4())})
+    )
+    assert response.status_code == 500
+    assert response.json == {"error": "Fatal error"}
+    assert "private-provider-token-sentinel" not in caplog.text
