@@ -26,11 +26,13 @@ returns the documented 400/404 errors.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy_continuum import version_class
 
+from superset import security_manager
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.extensions import db
 from superset.utils import json as _json
@@ -661,3 +663,280 @@ class TestDatasetRestoreApi(SupersetTestCase):
                 if dataset is not None:
                     db.session.delete(dataset)
             db.session.commit()
+
+
+class TestDatasetRestoreDataAccess(SupersetTestCase):
+    """Restore re-runs the data-access check on the content being restored,
+    consistent with the create/update path.
+
+    An editor of a virtual dataset whose stored SQL reads a table the editor
+    currently cannot reach must be refused the restore, exactly as the update
+    PUT of that same content is refused. Granting the editor access to the
+    source lets the restore proceed, and no-op restores for an editor who
+    holds access are unaffected.
+    """
+
+    PROBE = "restore_access_probe"
+    ROLE = "restore_dataaccess_editor"
+
+    @pytest.fixture(autouse=True)
+    def _load_data(self, load_birth_names_dashboard_with_slices):  # noqa: PT004, F811
+        pass
+
+    def tearDown(self) -> None:  # noqa: N802
+        self._drop_probe_and_role()
+        super().tearDown()
+
+    def _drop_probe_and_role(self) -> None:
+        db.session.rollback()
+        for dataset in (
+            db.session.query(SqlaTable).filter_by(table_name=self.PROBE).all()
+        ):
+            dataset.editors = []
+            db.session.delete(dataset)
+        if (user := security_manager.find_user(self.ROLE)) is not None:
+            user.roles = []
+            db.session.delete(user)
+        db.session.commit()
+        if (role := security_manager.find_role(self.ROLE)) is not None:
+            db.session.delete(role)
+            db.session.commit()
+
+    def _build_virtual_history(
+        self,
+        template_params: str | None = None,
+        later_edit: dict[str, Any] | None = None,
+    ) -> tuple[Any, str]:
+        """Create a virtual dataset reading ``birth_names`` and one later edit.
+
+        Returns the dataset's uuid and the version_uuid of its first (insert)
+        version, the target to restore to. By default every version carries
+        the same source-reading SQL, so restoring any of them re-binds that
+        SQL. ``template_params`` is stored on the first version, and
+        ``later_edit`` (attribute name to value) is applied as the later edit,
+        so the live dataset can differ from the version being restored.
+        """
+        from superset.daos.version import derive_version_uuid
+
+        self._drop_probe_and_role()  # defensive: clear any leftover from a prior run
+        _persist_fixture_state()
+        source: SqlaTable = (
+            db.session.query(SqlaTable)
+            .filter(SqlaTable.table_name == "birth_names")
+            .first()
+        )
+        assert source is not None
+
+        virtual = SqlaTable(
+            table_name=self.PROBE,
+            database=source.database,
+            schema=source.schema,
+            sql="SELECT * FROM birth_names",
+            template_params=template_params,
+        )
+        db.session.add(virtual)
+        db.session.commit()  # insert version (op=0)
+        entity_uuid = virtual.uuid
+        entity_id = virtual.id
+
+        virtual.description = "a later edit, to give the history a second row"
+        for attribute, value in (later_edit or {}).items():
+            setattr(virtual, attribute, value)
+        db.session.commit()
+
+        ver_cls = version_class(SqlaTable)
+        # Filter by (id, uuid): the integer id is reused across test-created
+        # entities, so a predecessor's version rows share this id; only the
+        # uuid pins the rows that belong to this dataset.
+        earliest_tx = (
+            db.session.query(ver_cls.transaction_id)
+            .filter(ver_cls.id == entity_id, ver_cls.uuid == entity_uuid)
+            .order_by(ver_cls.transaction_id.asc())
+            .first()
+        )
+        assert earliest_tx is not None
+        return entity_uuid, str(derive_version_uuid(entity_uuid, earliest_tx[0]))
+
+    def _make_editor_without_access(self, entity_uuid: Any) -> Any:
+        """A non-admin editor of the probe that holds no data-source grant."""
+        from superset.subjects.utils import get_user_subject
+
+        user = self.create_user_with_roles(
+            self.ROLE,
+            [self.ROLE],
+            should_create_roles=True,  # Gamma copy WITHOUT data permissions
+        )
+        subject = get_user_subject(user.id)
+        assert subject is not None
+        dataset = db.session.query(SqlaTable).filter_by(uuid=entity_uuid).one()
+        dataset.editors = [subject]
+        db.session.commit()
+        return user
+
+    def test_restore_refused_for_editor_without_source_access(self) -> None:
+        """Mirror the update PUT: an editor lacking access to the restored
+        SQL's table is refused the restore; granting access lets it proceed."""
+        from superset.commands.dataset.exceptions import DatasetForbiddenError
+        from superset.commands.dataset.restore_version import (
+            RestoreDatasetVersionCommand,
+        )
+        from superset.utils.core import override_user
+
+        entity_uuid, version_uuid = self._build_virtual_history()
+        editor = self._make_editor_without_access(entity_uuid)
+
+        # Sanity: the editor really is an editor (editorship alone passes).
+        with override_user(editor):
+            security_manager.raise_for_editorship(
+                db.session.query(SqlaTable).filter_by(uuid=entity_uuid).one()
+            )
+
+        with override_user(editor):
+            with pytest.raises(DatasetForbiddenError):
+                RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        db.session.rollback()
+
+        # Grant the same editor access to any data source: the restore now
+        # proceeds, confirming it was the data-access gate (not editorship)
+        # that refused it and that legitimate editors are unaffected.
+        role = security_manager.find_role(self.ROLE)
+        security_manager.add_permission_role(
+            role,
+            security_manager.find_permission_view_menu(
+                "all_datasource_access", "all_datasource_access"
+            ),
+        )
+        db.session.commit()
+        with override_user(editor):
+            result = RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        assert result.entity.uuid == entity_uuid
+
+    def test_restore_succeeds_for_admin_editor(self) -> None:
+        """An admin (editor with full access) restores the same version; the
+        data-access re-check is a no-op for a holder of the grant."""
+        from superset.commands.dataset.restore_version import (
+            RestoreDatasetVersionCommand,
+        )
+        from superset.utils.core import override_user
+
+        entity_uuid, version_uuid = self._build_virtual_history()
+        admin = self.get_user(ADMIN_USERNAME)
+
+        with override_user(admin):
+            result = RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        assert result.entity.uuid == entity_uuid
+
+    def test_restore_of_physical_dataset_to_virtual_version_checks_its_sql(
+        self,
+    ) -> None:
+        """The live dataset is physical and the version being restored is
+        virtual, so the restore is authorized against the version's SQL."""
+        from superset.commands.dataset.exceptions import DatasetForbiddenError
+        from superset.commands.dataset.restore_version import (
+            RestoreDatasetVersionCommand,
+        )
+        from superset.sql.parse import Table
+        from superset.utils.core import override_user
+
+        entity_uuid, version_uuid = self._build_virtual_history(
+            later_edit={"sql": None}
+        )
+        editor = self._make_editor_without_access(entity_uuid)
+
+        # The editor may read the live dataset's own physical table, and
+        # nothing else: a check made against the live (physical) definition
+        # would pass, so only one made against the version's SQL refuses.
+        live = db.session.query(SqlaTable).filter_by(uuid=entity_uuid).one()
+        assert not live.sql
+        role = security_manager.find_role(self.ROLE)
+        security_manager.add_permission_role(
+            role,
+            security_manager.add_permission_view_menu(
+                "datasource_access", live.get_perm()
+            ),
+        )
+        db.session.commit()
+        with override_user(editor):
+            security_manager.raise_for_access(
+                database=live.database,
+                table=Table(live.table_name, live.schema, live.catalog),
+                allow_editorship=False,
+            )
+
+        with override_user(editor):
+            with pytest.raises(DatasetForbiddenError):
+                RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        db.session.rollback()
+        db.session.expire_all()
+        live = db.session.query(SqlaTable).filter_by(uuid=entity_uuid).one()
+        assert not live.sql
+
+        # With access to the tables the version's SQL reads, the same
+        # restore goes through and the dataset is virtual again.
+        security_manager.add_permission_role(
+            security_manager.find_role(self.ROLE),
+            security_manager.find_permission_view_menu(
+                "all_datasource_access", "all_datasource_access"
+            ),
+        )
+        db.session.commit()
+        with override_user(editor):
+            result = RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
+        assert result.entity.sql == "SELECT * FROM birth_names"
+
+    def test_restore_access_check_receives_the_version_values(self) -> None:
+        """``raise_for_access`` is called with the catalog, schema, SQL and
+        parsed template params of the version being restored, not with the
+        live dataset's."""
+        from unittest.mock import patch
+
+        from superset.commands.dataset.restore_version import (
+            RestoreDatasetVersionCommand,
+        )
+        from superset.utils.core import override_user
+
+        entity_uuid, version_uuid = self._build_virtual_history(
+            # ``applied_filters`` is a name the template processor keeps for
+            # itself, so the check is expected to receive the params without it.
+            template_params='{"version_param": "version", "applied_filters": []}',
+            later_edit={
+                "catalog": "live_catalog",
+                "schema": "live_schema",
+                "sql": "SELECT 1 AS live_only",
+                "template_params": '{"live_param": "live"}',
+            },
+        )
+        live = db.session.query(SqlaTable).filter_by(uuid=entity_uuid).one()
+        database_id = live.database_id
+        version = (
+            db.session.query(version_class(SqlaTable))
+            .filter_by(id=live.id, uuid=entity_uuid)
+            .order_by(version_class(SqlaTable).transaction_id.asc())
+            .first()
+        )
+        version_catalog, version_schema = version.catalog, version.schema
+        assert (live.catalog, live.schema) == ("live_catalog", "live_schema")
+        assert (version_catalog, version_schema) != (live.catalog, live.schema)
+        admin = self.get_user(ADMIN_USERNAME)
+
+        with (
+            override_user(admin),
+            patch(
+                "superset.commands.dataset.restore_version"
+                ".security_manager.raise_for_access"
+            ) as raise_for_access,
+        ):
+            result = RestoreDatasetVersionCommand(entity_uuid, UUID(version_uuid)).run()
+
+        raise_for_access.assert_called_once()
+        assert raise_for_access.call_args.args == ()
+        kwargs = raise_for_access.call_args.kwargs
+        assert kwargs.pop("database").id == database_id
+        assert kwargs == {
+            "sql": "SELECT * FROM birth_names",
+            "catalog": version_catalog,
+            "schema": version_schema,
+            "template_params": {"version_param": "version"},
+            "allow_editorship": False,
+        }
+        assert result.entity.sql == "SELECT * FROM birth_names"
