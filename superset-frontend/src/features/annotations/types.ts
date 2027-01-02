@@ -22,10 +22,16 @@ type user = {
   last_name: string;
 };
 
+export type AnnotationDimensions = Record<
+  string,
+  (string | number | boolean)[]
+>;
+
 export type AnnotationObject = {
   changed_by?: user;
   changed_on_delta_humanized?: string;
   created_by?: user;
+  dimensions?: AnnotationDimensions | null;
   end_dttm: string;
   id?: number;
   json_metadata?: string;

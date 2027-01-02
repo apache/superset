@@ -468,6 +468,35 @@
         },
         "type": "object"
       },
+      "AnnotationData": {
+        "properties": {
+          "columns": {
+            "description": "Columns available in the annotation result. Only present on a native (Superset) annotation layer.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "records": {
+            "description": "Records mapping each column name to its value",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rejected_filter_columns": {
+            "description": "Columns of dashboard filters the layer skipped: for a chart-sourced layer, filters on columns its source dataset lacks; for a Superset annotation layer, filters with an operator annotation dimensions cannot be matched on. Only present on a layer whose `overrides` inherit the dashboard filters of the chart drawing it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "type": "object"
+      },
       "AnnotationLayer": {
         "properties": {
           "annotationType": {
@@ -522,7 +551,7 @@
             "additionalProperties": {
               "nullable": true
             },
-            "description": "which properties should be overridable",
+            "description": "Properties of the source chart to override. A null value inherits the property from the chart drawing the layer; `filters` only accepts null, which applies that chart's dashboard filters to the source chart.",
             "nullable": true,
             "type": "object"
           },
@@ -709,6 +738,9 @@
       },
       "AnnotationRestApi.get": {
         "properties": {
+          "dimensions": {
+            "nullable": true
+          },
           "end_dttm": {
             "format": "date-time",
             "nullable": true,
@@ -768,6 +800,9 @@
           "created_by": {
             "$ref": "#/components/schemas/AnnotationRestApi.get_list.User1"
           },
+          "dimensions": {
+            "nullable": true
+          },
           "end_dttm": {
             "format": "date-time",
             "nullable": true,
@@ -825,6 +860,16 @@
       },
       "AnnotationRestApi.post": {
         "properties": {
+          "dimensions": {
+            "additionalProperties": {
+              "items": {},
+              "minItems": 1,
+              "type": "array"
+            },
+            "description": "Dimension values the annotation applies to, keyed by column name, for example {\"country\": [\"USA\", \"Canada\"]}. An annotation layer that applies dashboard filters hides the annotation when none of its values for a filtered column pass the filter. An annotation without values for a column passes every filter on that column.",
+            "nullable": true,
+            "type": "object"
+          },
           "end_dttm": {
             "description": "The annotation end date time",
             "format": "date-time",
@@ -861,6 +906,16 @@
       },
       "AnnotationRestApi.put": {
         "properties": {
+          "dimensions": {
+            "additionalProperties": {
+              "items": {},
+              "minItems": 1,
+              "type": "array"
+            },
+            "description": "Dimension values the annotation applies to, keyed by column name, for example {\"country\": [\"USA\", \"Canada\"]}. An annotation layer that applies dashboard filters hides the annotation when none of its values for a filtered column pass the filter. An annotation without values for a column passes every filter on that column.",
+            "nullable": true,
+            "type": "object"
+          },
           "end_dttm": {
             "description": "The annotation end date time",
             "format": "date-time",
@@ -2475,15 +2530,12 @@
       "ChartDataResponseResult": {
         "properties": {
           "annotation_data": {
-            "description": "All requested annotation data",
-            "items": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AnnotationData"
             },
+            "description": "All requested annotation data, by layer name",
             "nullable": true,
-            "type": "array"
+            "type": "object"
           },
           "applied_filters": {
             "description": "A list with applied filters",
