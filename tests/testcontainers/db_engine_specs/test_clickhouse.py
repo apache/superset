@@ -45,6 +45,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -165,8 +166,8 @@ def test_physical_table_metadata_serializes_expression_columns(
     database.db_engine_spec = ClickHouseConnectEngineSpec
     database.get_dialect.return_value = engine.dialect
     database.get_extra.return_value = {}
-    database.get_columns.side_effect = (
-        lambda table: ClickHouseConnectEngineSpec.get_columns(inspect(engine), table)
+    database.get_columns.side_effect = lambda table: (
+        ClickHouseConnectEngineSpec.get_columns(inspect(engine), table)
     )
 
     columns = get_physical_table_metadata(
@@ -549,6 +550,36 @@ def test_log_comment_tags_sqllab_queries_next_to_query_id(engine: Engine) -> Non
         ).scalar_one()
     assert query_id == query.extra["cancel_query"]
     assert json.loads(_logged_comment(engine, marker)) == {"sqllab_query_id": 42}
+
+
+def test_uploaded_uint64_values_read_back_unchanged(engine: Engine) -> None:
+    """
+    Values above Int64's range come out of pandas as uint64. This module reads
+    ClickHouse's UInt64 as signed, so an upload has to store them in a type
+    that reads back as the same number through Superset's normal query path.
+    """
+    import pandas as pd
+
+    from tests.integration_tests.test_app import app
+
+    with app.app_context():
+        from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    values = [2**63, 2**64 - 1, 0]
+    df = pd.DataFrame({"n": pd.Series(values, dtype="uint64")})
+
+    with patch.object(
+        ClickHouseConnectEngineSpec, "get_engine", return_value=nullcontext(engine)
+    ):
+        ClickHouseConnectEngineSpec.df_to_sql(
+            MagicMock(), Table("uint_upload"), df, {"if_exists": "replace"}
+        )
+
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT n FROM uint_upload")).scalars().all()
+
+    assert [int(value) for value in rows] == values
+    assert all(int(value) >= 0 for value in rows)
 
 
 def test_estimate_statement_cost_reads_real_explain_estimate(engine: Engine) -> None:

@@ -17,8 +17,10 @@
 
 import io
 from datetime import datetime
+from typing import Any
 
 import pandas as pd
+import pytest
 from openpyxl import load_workbook, Workbook
 
 from superset.utils.excel_display import (
@@ -28,6 +30,7 @@ from superset.utils.excel_display import (
     d3_time_to_excel,
     detected_currency_from_frame,
     ExcelColumnDisplay,
+    metric_currency_formats,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
@@ -82,6 +85,55 @@ def test_d3_time_to_excel_common_patterns() -> None:
     assert d3_time_to_excel("%Y-%m-%d %H:%M:%S") == "yyyy-mm-dd hh:mm:ss"
     assert d3_time_to_excel("%d/%m/%Y") == "dd/mm/yyyy"
     assert d3_time_to_excel("%Q") is None
+
+
+@pytest.mark.parametrize(
+    ("d3_format", "excel_format"),
+    [
+        ("%d de %B de %Y", 'dd "de" mmmm "de" yyyy'),
+        ("%B %d at %H:%M", 'mmmm dd "at" hh:mm'),
+        ("%Y-%m-%dT%H:%M:%S", 'yyyy-mm-dd"T"hh:mm:ss'),
+        ("%Hh%M", 'hh"h"mm'),
+        ("%Y年%m月%d日", 'yyyy"年"mm"月"dd"日"'),
+        ("%Y [%m]", 'yyyy "["mm"]"'),
+        ('%d "%b"', 'dd \\"mmm\\"'),
+        ("%d.%m.%Y, %I:%M %p", "dd.mm.yyyy, hh:mm AM/PM"),
+    ],
+)
+def test_d3_time_to_excel_quotes_text(d3_format: str, excel_format: str) -> None:
+    """Text in a date format is quoted, or Excel reads its letters as codes."""
+    assert d3_time_to_excel(d3_format) == excel_format
+
+
+def test_d3_time_to_excel_unsupported_directives() -> None:
+    """A directive without an Excel code leaves the cell format alone."""
+    assert d3_time_to_excel("%d %%") is None
+    assert d3_time_to_excel("%Y%") is None
+    assert d3_time_to_excel("week %W") is None
+
+
+@pytest.mark.parametrize(
+    "d3_format",
+    [
+        "local!%Y-%m-%d %H:%M:%S",
+        "local!%d-%m-%Y %H:%M:%S",
+        "local!%H:%M:%S",
+        # The chart trims the format, so this one is in the viewer's time too
+        " local!%H:%M",
+    ],
+)
+def test_d3_time_to_excel_skips_viewer_local_formats(d3_format: str) -> None:
+    """The viewer's time zone is unknown, so the cell keeps its default format."""
+    assert d3_time_to_excel(d3_format) is None
+    assert styles_from_table_form_data(
+        ["when", "day"],
+        {
+            "column_config": {
+                "when": {"d3TimeFormat": d3_format, "horizontalAlign": "right"},
+                "day": {"d3TimeFormat": d3_format},
+            }
+        },
+    ) == {"when": ExcelColumnDisplay(number_format=None, alignment="right")}
 
 
 def test_styles_from_table_form_data_generated_config() -> None:
@@ -177,6 +229,126 @@ def test_attach_datasource_formats_fills_omitted_chart_maps() -> None:
         {"column_formats": {"sales": ",.2f"}},
     )
     assert unchanged["columnFormats"] == {"sales": ".0f"}
+
+
+def test_attach_datasource_formats_reads_metric_currencies() -> None:
+    """A currency saved on a dataset metric reaches the Table styles."""
+    merged = attach_datasource_formats(
+        {"viz_type": "table"},
+        {
+            "column_formats": {"sales": ",.2f"},
+            "metrics": [
+                {"metric_name": "sales", "currency": {"symbol": "USD"}},
+                {"metric_name": "orders", "currency": None},
+                {"metric_name": "rate", "currency": {"symbolPosition": "prefix"}},
+            ],
+        },
+    )
+    assert merged["currencyFormats"] == {"sales": {"symbol": "USD"}}
+    styles = styles_from_table_form_data(["sales", "orders", "rate"], merged)
+    assert list(styles) == ["sales"]
+    assert styles["sales"].number_format == '"$"#,##0.00'
+
+
+def test_attach_datasource_formats_metric_currency_wins_over_map() -> None:
+    """Metric currencies are added to a currency map and replace its entries."""
+    merged = attach_datasource_formats(
+        {"viz_type": "table"},
+        {
+            "currency_formats": {
+                "sales": {"symbol": "EUR"},
+                "refunds": {"symbol": "GBP"},
+            },
+            "metrics": [
+                {"metric_name": "sales", "currency": {"symbol": "USD"}},
+                {"metric_name": "tax", "currency": {"symbol": "USD"}},
+            ],
+        },
+    )
+    assert merged["currencyFormats"] == {
+        "sales": {"symbol": "USD"},
+        "refunds": {"symbol": "GBP"},
+        "tax": {"symbol": "USD"},
+    }
+
+
+@pytest.mark.parametrize(
+    "datasource_data",
+    [
+        {"metrics": ["sales"]},
+        {"metrics": [{"currency": {"symbol": "USD"}}]},
+        {"metrics": [{"metric_name": "sales", "currency": "USD"}]},
+        {"currency_formats": ["sales"]},
+        {"currency_formats": {"sales": "USD"}},
+        {"currency_formats": {1: {"symbol": "USD"}}},
+    ],
+)
+def test_metric_currency_formats_skips_malformed_entries(
+    datasource_data: dict[str, Any],
+) -> None:
+    """A malformed metric or currency is left out instead of raising."""
+    assert metric_currency_formats(datasource_data) == {}
+
+
+def test_styles_from_table_form_data_percentage_metrics() -> None:
+    """Percentage metrics default to ",.3%" and take no currency, like the chart."""
+    styles = styles_from_table_form_data(
+        ["sales", "%sales", "%SUM(qty)", "%cost", "%other"],
+        {
+            "percent_metrics": [
+                "sales",
+                {
+                    "label": "SUM(qty)",
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(qty)",
+                },
+                "cost",
+            ],
+            "column_config": {
+                "%SUM(qty)": {"d3NumberFormat": ".1%"},
+                "%cost": {
+                    "currencyFormat": {"symbol": "USD", "symbolPosition": "prefix"}
+                },
+            },
+        },
+    )
+    assert {header: style.number_format for header, style in styles.items()} == {
+        "%sales": "#,##0.000%",
+        "%SUM(qty)": "0.0%",
+        "%cost": "#,##0.000%",
+    }
+
+
+@pytest.mark.parametrize(
+    ("verbose_map", "expected"),
+    [
+        (
+            {"points": "%sales", "%sales": "Revenue share"},
+            {"%sales": '"$"#,##0.00', "Revenue share": "#,##0.000%"},
+        ),
+        (
+            {"sales_share": "%sales"},
+            {"points": '"$"#,##0.00', "%sales": "#,##0.000%"},
+        ),
+        ({"points": "%sales"}, {"%sales": '"$"#,##0.00'}),
+    ],
+)
+def test_styles_from_table_form_data_renamed_percentage_metric(
+    verbose_map: dict[str, str], expected: dict[str, str]
+) -> None:
+    """Labels that clash do not put the percentage format on a regular metric."""
+    styles = styles_from_table_form_data(
+        [verbose_map.get(column, column) for column in ("points", "%sales")],
+        {
+            "metrics": ["points"],
+            "percent_metrics": ["sales"],
+            "currencyFormats": {
+                "points": {"symbol": "USD", "symbolPosition": "prefix"}
+            },
+        },
+        verbose_map=verbose_map,
+    )
+    assert {header: style.number_format for header, style in styles.items()} == expected
 
 
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:

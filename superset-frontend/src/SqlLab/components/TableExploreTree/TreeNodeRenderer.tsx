@@ -34,6 +34,7 @@ import {
   type TreeNodeData,
   type TableReference,
   getTableKey,
+  parseTreeNodeId,
 } from './types';
 
 const StyledColumnNode = styled.div`
@@ -149,10 +150,18 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
 }) => {
   const theme = useTheme();
   const { data } = node;
-  const parts = data.id.split(':');
-  const [identifier, _dbId, parsedSchema, parsedTable] = parts;
-  const schema = data.schema ?? parsedSchema;
-  const tableName = data.type === 'table' ? data.name : parsedTable;
+  // Parse node identifiers using the shared, encoded-ID parser.
+  // Empty placeholder nodes have their own ID format and are handled below.
+  const parsedNode = data.type === 'empty' ? null : parseTreeNodeId(data.id);
+  const identifier = parsedNode?.type;
+  const _dbId = parsedNode?.dbId;
+  const parsedSchema = parsedNode?.schema;
+  const parsedTable =
+    parsedNode?.type === 'table' || parsedNode?.type === 'column'
+      ? parsedNode.tableName
+      : undefined;
+  const schema = data.schema ?? parsedSchema ?? '';
+  const tableName = data.type === 'table' ? data.name : (parsedTable ?? '');
   const table = { schema, table_name: tableName };
   const isChecked = selectedTables.some(
     value => tableReferenceKey(value) === tableReferenceKey(table),

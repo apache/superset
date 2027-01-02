@@ -20,9 +20,10 @@ import logging
 import math
 import re
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Optional, Union
 
 import jwt
 import numpy as np
@@ -226,7 +227,7 @@ def dumps(  # pylint: disable=too-many-arguments
     """
 
     results_string = ""
-    dumps_kwargs: Dict[str, Any] = {
+    dumps_kwargs: dict[str, Any] = {
         "default": default,
         "allow_nan": allow_nan,
         "ignore_nan": ignore_nan,
@@ -278,6 +279,30 @@ def _parse_sensitive_path(json_path: str) -> JSONPath:
     read by ``find``, so one instance can be shared.
     """
     return parse(json_path)
+
+
+def loads_object(raw: Union[str, None]) -> Union[dict[str, Any], None]:
+    """
+    Parse JSON text that should hold an object.
+
+    Empty text and a literal ``null`` both read as an absent object rather
+    than an unreadable one, so a caller validating what a stored object
+    references treats them as "nothing is configured" instead of "cannot tell".
+
+    :param raw: The stored JSON text (e.g. ``position_json``/``json_metadata``)
+    :returns: The parsed object (``{}`` when empty or ``null``), or ``None``
+        when the value is not readable as JSON or holds a non-object such as
+        a list
+    """
+    try:
+        data = loads(raw or "{}")
+    except (JSONDecodeError, TypeError):
+        # A column holding something other than text is unreadable in the same
+        # sense as malformed JSON, so it reads as "cannot tell", not as empty.
+        return None
+    if data is None:
+        return {}
+    return data if isinstance(data, dict) else None
 
 
 def redact_sensitive(

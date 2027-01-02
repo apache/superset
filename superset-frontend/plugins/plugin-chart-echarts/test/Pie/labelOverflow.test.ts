@@ -16,10 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { splitGraphemes } from '@superset-ui/core';
 import {
   applyLabelOverflow,
   LABEL_ELLIPSIS,
-  splitGraphemes,
   truncateLine,
   wrapLine,
 } from '../../src/Pie/labelOverflow';

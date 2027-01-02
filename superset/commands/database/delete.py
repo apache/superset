@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from flask_babel import lazy_gettext as _
 
@@ -39,19 +38,24 @@ logger = logging.getLogger(__name__)
 class DeleteDatabaseCommand(BaseCommand):
     def __init__(self, model_id: int):
         self._model_id = model_id
-        self._model: Optional[Database] = None
 
     @transaction(on_error=partial(on_error, reraise=DatabaseDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._model
-        DatabaseDAO.delete([self._model])
+        model = self._load_model()
+        self._validate_not_in_use()
+        DatabaseDAO.delete([model])
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._model = DatabaseDAO.find_by_id(self._model_id)
-        if not self._model:
+        self._load_model()
+        self._validate_not_in_use()
+
+    def _load_model(self) -> Database:
+        model = DatabaseDAO.find_by_id(self._model_id)
+        if not model:
             raise DatabaseNotFoundError()
+        return model
+
+    def _validate_not_in_use(self) -> None:
         # Check there are no associated ReportSchedules
 
         if reports := ReportScheduleDAO.find_by_database_id(self._model_id):

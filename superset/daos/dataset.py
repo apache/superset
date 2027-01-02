@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
 from sqlalchemy.sql.elements import ColumnElement
@@ -100,6 +100,30 @@ class DatasetDAO(BaseDAO[SqlaTable]):
     """
 
     base_filter = DatasourceFilter
+
+    @classmethod
+    def hard_delete(cls, items: list[SqlaTable]) -> None:
+        """
+        Delete datasets together with their editor association rows.
+
+        The association rows are removed with a direct ``DELETE`` and the loaded
+        ``editors`` collection is expired afterwards. Otherwise the flush would
+        delete the rows a second time from the in-memory collection, and a
+        concurrent removal of those rows raises ``StaleDataError``.
+
+        :param items: The datasets to delete
+        """
+        from superset.subjects.models import sqlatable_editors
+
+        if table_ids := [item.id for item in items if item.id is not None]:
+            db.session.execute(
+                delete(sqlatable_editors).where(
+                    sqlatable_editors.c.table_id.in_(table_ids)
+                )
+            )
+        for item in items:
+            db.session.expire(item, ["editors"])
+        super().hard_delete(items)
 
     @classmethod
     def apply_column_operators(
@@ -481,11 +505,13 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             or default_catalog
         )
         # This is a best-effort read for a friendly early error; it does not
-        # lock, so two concurrent creates could both pass it. That race is
-        # benign: the DB-level UniqueConstraint on
-        # (database_id, catalog, schema, table_name) (see SqlaTable.__table_args__)
-        # is the real guard — the losing commit fails with IntegrityError rather
-        # than landing a second active dataset over the same physical table.
+        # lock, so two concurrent creates could both pass it. There is no
+        # physical unique constraint on (database_id, catalog, schema,
+        # table_name) to catch the loser — the UniqueConstraint in
+        # SqlaTable.__table_args__ exists only for ``import_from_dict``
+        # filter matching and is absent from the migrations — so this
+        # application-level check is the only guard, and the residual
+        # race stays open until a partial unique index lands.
         return (
             db.session.query(SqlaTable.id)
             .filter(
@@ -1102,7 +1128,11 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         dataset = DatasetDAO.find_by_id(dataset_id)
         if not dataset:
             return None
-        return db.session.get(SqlMetric, metric_id)
+        return (
+            db.session.query(SqlMetric)
+            .filter(SqlMetric.table_id == dataset_id, SqlMetric.id == metric_id)
+            .one_or_none()
+        )
 
     @staticmethod
     def get_table_by_name(database_id: int, table_name: str) -> SqlaTable | None:
@@ -1149,7 +1179,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return query.one_or_none()
 
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, list[str]]:
         filterable = super().get_filterable_columns_and_operators()
         # Add custom fields
         filterable.update(DATASET_CUSTOM_FIELDS)

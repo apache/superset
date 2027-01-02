@@ -39,7 +39,7 @@
     url('../fonts/Roboto-Bold.woff2') format('woff2'),
     url('../fonts/Roboto-Bold.woff') format('woff');
   font-weight: 700;
-  font-style: bold;
+  font-style: normal;
 }
 
 /* Hiding ugly linkout icons */
@@ -124,8 +124,8 @@ ul.dropdown__menu svg {
 :root {
   --ifm-color-primary: #20a7c9;
   --ifm-color-primary-dark: #1985a0;
-  --ifm-color-primary-darker: #t;
-  --ifm-color-primary-darkest: #ffffff;
+  --ifm-color-primary-darker: #177891;
+  --ifm-color-primary-darkest: #135f73;
   --ifm-color-primary-light: #79cade;
   --ifm-color-primary-lighter: #a5dbe9;
   --ifm-color-primary-lightest: #d2edf4;

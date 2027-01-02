@@ -3247,6 +3247,7 @@ def test_import_blocked_by_soft_deleted_logical_duplicate_with_new_uuid(
     with pytest.raises(ImportFailedError) as excinfo:
         import_dataset(config)
     assert "same physical table" in str(excinfo.value)
+    assert excinfo.value.status == 409
 
 
 def test_import_soft_deleted_dataset_restore_removes_orphan_children(
@@ -3730,6 +3731,9 @@ def test_import_overwrite_rename_onto_soft_deleted_twin_blocked(
         import_dataset(config, overwrite=True)
     assert "cannot be overwritten" in str(excinfo.value)
     assert config["uuid"] in str(excinfo.value)
+    # A client-caused naming conflict must surface as 409, not a 500 that
+    # looks like a server bug to Sentry.
+    assert excinfo.value.status == 409
     # The alive row keeps its original identity.
     assert existing.table_name == "original_tbl"
 
@@ -5191,7 +5195,8 @@ def test_import_command_reports_failed_deferred_data_load(
 ) -> None:
     """
     A data load that fails after the bundle's files are imported is reported
-    against the bundle with a reference, like a failure during the import step.
+    against its dataset file and database, like a failure during the import
+    step: a database error is a 400 with connection text and a reference.
     """
     from sqlalchemy.exc import OperationalError
 
@@ -5224,8 +5229,13 @@ def test_import_command_reports_failed_deferred_data_load(
 
     load_data.assert_called_once()
     assert excinfo.value.__cause__ is error
-    assert excinfo.value.status == 500
-    assert "Could not import dataset bundle." in excinfo.value.message
+    assert excinfo.value.status == 400
+    assert (
+        "Could not import datasets/imported_dataset.yaml "
+        '(database "imported_database").' in excinfo.value.message
+    )
+    assert "A database operation failed." in excinfo.value.message
+    assert "dataset bundle" not in excinfo.value.message
     assert "Reference: " in excinfo.value.message
     assert "secret-driver-text" not in excinfo.value.message
 

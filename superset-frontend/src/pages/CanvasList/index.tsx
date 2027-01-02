@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
@@ -31,6 +31,8 @@ import {
   CertifiedBadge,
   ConfirmStatusChange,
   DeleteModal,
+  Input,
+  Modal,
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -102,29 +104,49 @@ function CanvasModifiedCell({
 
 function CanvasActionsCell({
   canvas: original,
+  duplicating,
+  onDuplicate,
   onShare,
   onDelete,
 }: {
   canvas: CanvasObject;
+  duplicating: boolean;
+  onDuplicate: (canvas: CanvasObject) => void;
   onShare: (canvas: CanvasObject) => void;
   onDelete: (canvas: CanvasObject) => void;
 }) {
-  const actions: ListViewActionProps[] = [
-    {
-      label: 'share-action',
-      tooltip: t('Share canvas'),
-      placement: 'bottom',
-      icon: 'UserOutlined',
-      onClick: () => onShare(original),
-    },
-    {
-      label: 'delete-action',
-      tooltip: t('Delete canvas'),
-      placement: 'bottom',
-      icon: 'DeleteOutlined',
-      onClick: () => onDelete(original),
-    },
-  ];
+  // Duplicate, Share and Delete are all editors-only: a copy would make
+  // a viewer the editor of widgets shared with them only through this
+  // canvas, so they could reshare them. The row says whether this user
+  // may change the canvas, on the terms its page offers Share.
+  const actions: ListViewActionProps[] = [];
+  if (original.can_edit) {
+    actions.push(
+      {
+        label: 'duplicate-action',
+        tooltip: t('Duplicate canvas'),
+        placement: 'bottom',
+        icon: 'CopyOutlined',
+        // One copy per click: disabled while its request is in flight.
+        disabled: duplicating,
+        onClick: () => onDuplicate(original),
+      },
+      {
+        label: 'share-action',
+        tooltip: t('Share canvas'),
+        placement: 'bottom',
+        icon: 'UserOutlined',
+        onClick: () => onShare(original),
+      },
+      {
+        label: 'delete-action',
+        tooltip: t('Delete canvas'),
+        placement: 'bottom',
+        icon: 'DeleteOutlined',
+        onClick: () => onDelete(original),
+      },
+    );
+  }
   return (
     <VisibleActions>
       <ListViewActionsBar actions={actions} />
@@ -176,17 +198,83 @@ function CanvasList({
   const [canvasSharing, setCanvasSharing] = useState<CanvasObject | null>(null);
   const canWrite = hasPerm('can_write');
 
+  // `undefined` while the name modal is closed.
+  const [newTitle, setNewTitle] = useState<string>();
+
+  const [creating, setCreating] = useState(false);
+  // Bumped on every create and every close, so a response only acts if its
+  // modal is still the one open, and a second submit is dropped while one runs.
+  const createRequestRef = useRef(0);
+  const createInFlightRef = useRef(false);
+
+  const closeNewCanvasModal = () => {
+    createRequestRef.current += 1;
+    createInFlightRef.current = false;
+    setCreating(false);
+    setNewTitle(undefined);
+  };
+
   const createCanvas = () => {
+    if (createInFlightRef.current) return;
+    createInFlightRef.current = true;
+    setCreating(true);
+    createRequestRef.current += 1;
+    const request = createRequestRef.current;
     SupersetClient.post({
       endpoint: '/api/v1/canvas/',
-      jsonPayload: { title: t('Untitled canvas') },
+      jsonPayload: { title: newTitle?.trim() || t('Untitled canvas') },
     }).then(
-      ({ json }) => history.push(`/canvas/${json.id}/`),
-      createErrorHandler(errMsg =>
-        addDangerToast(t('There was an issue creating the canvas: %s', errMsg)),
-      ),
+      ({ json }) => {
+        if (request !== createRequestRef.current) {
+          refreshData();
+          return;
+        }
+        history.push(`/canvas/${json.id}/`);
+      },
+      createErrorHandler(errMsg => {
+        if (request !== createRequestRef.current) return;
+        createInFlightRef.current = false;
+        setCreating(false);
+        addDangerToast(t('There was an issue creating the canvas: %s', errMsg));
+      }),
     );
   };
+
+  // Canvases with a duplicate request in flight, by id: the row action
+  // is disabled for them, and the ref drops a second click that lands
+  // before the disabled state renders.
+  const [duplicatingIds, setDuplicatingIds] = useState<ReadonlySet<number>>(
+    new Set(),
+  );
+  const duplicatingRef = useRef<Set<number>>(new Set());
+
+  const duplicateCanvas = useCallback(
+    ({ id, title }: CanvasObject) => {
+      if (duplicatingRef.current.has(id)) return;
+      duplicatingRef.current.add(id);
+      setDuplicatingIds(new Set(duplicatingRef.current));
+      const settle = () => {
+        duplicatingRef.current.delete(id);
+        setDuplicatingIds(new Set(duplicatingRef.current));
+      };
+      SupersetClient.post({
+        endpoint: `/api/v1/canvas/${id}/duplicate`,
+        jsonPayload: {},
+      }).then(
+        ({ json }) => {
+          settle();
+          history.push(`/canvas/${json.id}/`);
+        },
+        createErrorHandler(errMsg => {
+          settle();
+          addDangerToast(
+            t('There was an issue duplicating %s: %s', title, errMsg),
+          );
+        }),
+      );
+    },
+    [history, addDangerToast],
+  );
 
   const deleteCanvas = ({ id, title }: CanvasObject) => {
     SupersetClient.delete({ endpoint: `/api/v1/canvas/${id}` }).then(
@@ -221,11 +309,13 @@ function CanvasList({
     ({ row: { original } }: any) => (
       <CanvasActionsCell
         canvas={original}
+        duplicating={duplicatingIds.has(original.id)}
+        onDuplicate={duplicateCanvas}
         onShare={setCanvasSharing}
         onDelete={setCanvasDeleting}
       />
     ),
-    [],
+    [duplicateCanvas, duplicatingIds],
   );
 
   const initialSort = [{ id: 'changed_on', desc: true }];
@@ -283,7 +373,7 @@ function CanvasList({
         name: t('Canvas'),
         buttonStyle: 'primary',
         icon: <Icons.PlusOutlined iconSize="m" />,
-        onClick: createCanvas,
+        onClick: () => setNewTitle(''),
       },
     );
   }
@@ -322,6 +412,27 @@ function CanvasList({
   return (
     <>
       <SubMenu {...menuData} />
+      <Modal
+        show={newTitle !== undefined}
+        title={t('New canvas')}
+        primaryButtonName={t('Create')}
+        onHandledPrimaryAction={createCanvas}
+        primaryButtonLoading={creating}
+        onHide={closeNewCanvasModal}
+        destroyOnHidden
+        name="new-canvas"
+      >
+        <Input
+          autoFocus
+          aria-label={t('Canvas title')}
+          data-test="new-canvas-title"
+          placeholder={t('Untitled canvas')}
+          value={newTitle ?? ''}
+          onChange={event => setNewTitle(event.target.value)}
+          onPressEnter={createCanvas}
+          maxLength={500}
+        />
+      </Modal>
       {canvasDeleting && (
         <DeleteModal
           description={t(

@@ -22,7 +22,7 @@ from typing import Any
 
 import requests
 from flask import current_app as app
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import joinedload, Query
 
 try:
@@ -46,7 +46,7 @@ from superset.extensions import db
 from superset.models.core import Database, DatabaseUserOAuth2Tokens
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
-from superset.models.sql_lab import TabState
+from superset.models.sql_lab import SavedQuery, TabState
 from superset.utils.core import DatasourceType
 from superset.utils.ssh_tunnel import unmask_password_info
 
@@ -255,11 +255,22 @@ class DatabaseDAO(BaseDAO[Database]):
         if is_feature_enabled("SOFT_DELETE"):
             dataset_ids = dataset_ids.where(SqlaTable.deleted_at.is_(None))
 
+        # Charts built on a saved query lose their datasource too, because the
+        # saved query is deleted along with the database.
+        saved_query_ids = select(SavedQuery.id).where(SavedQuery.db_id == database.id)
         charts = (
             db.session.query(Slice)
             .filter(
-                Slice.datasource_id.in_(dataset_ids),
-                Slice.datasource_type == DatasourceType.TABLE,
+                or_(
+                    and_(
+                        Slice.datasource_id.in_(dataset_ids),
+                        Slice.datasource_type == DatasourceType.TABLE,
+                    ),
+                    and_(
+                        Slice.datasource_id.in_(saved_query_ids),
+                        Slice.datasource_type == DatasourceType.SAVEDQUERY,
+                    ),
+                )
             )
             .all()
         )
@@ -287,12 +298,18 @@ class DatabaseDAO(BaseDAO[Database]):
         related_dataset_count = cls._related_datasets_query(database_id).count()
         related_datasets = cls._iter_related_datasets(database_id)
 
+        # Saved queries are deleted along with the database, for every user.
+        saved_query_count = (
+            db.session.query(SavedQuery).filter(SavedQuery.db_id == database_id).count()
+        )
+
         return {
             "charts": charts,
             "dashboards": dashboards,
             "sqllab_tab_states": sqllab_tab_states,
             "datasets": related_datasets,
             "dataset_count": related_dataset_count,
+            "saved_query_count": saved_query_count,
         }
 
     @classmethod
@@ -453,8 +470,8 @@ class DatabaseDAO(BaseDAO[Database]):
                 table_name,
                 **cls._get_odps_schema_kwargs(uri, schema, connect_args),
             )
-            if table.exist_partition:
-                partition_spec = table.table_schema.partitions
+            partition_spec = table.table_schema.partitions or []
+            if partition_spec:
                 partition_fields = [partition.name for partition in partition_spec]
                 return True, partition_fields
             return False, []

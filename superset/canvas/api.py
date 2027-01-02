@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import wraps
 from typing import Any
 from uuid import UUID
@@ -55,6 +55,7 @@ from superset.canvas.filters import (
 )
 from superset.canvas.query_errors import CanvasQueryFailedError
 from superset.canvas.schemas import (
+    CanvasDuplicateSchema,
     CanvasFromDashboardSchema,
     CanvasPostSchema,
     CanvasPutSchema,
@@ -79,6 +80,7 @@ from superset.commands.canvas.draft import (
     RewindCanvasDraftCommand,
     save_notes,
 )
+from superset.commands.canvas.duplicate import DuplicateCanvasCommand
 from superset.commands.canvas.exceptions import (
     CanvasCreateFailedError,
     CanvasDeleteFailedError,
@@ -301,6 +303,7 @@ def describe_widget(widget: type[Widget]) -> dict[str, Any]:
         "schemaVersion": widget.schema_version,
         "container": behavior.container,
         "structural": behavior.structural,
+        "createdElsewhere": behavior.created_elsewhere,
         "acceptedChildren": names(behavior.accepted_children),
         "allowedParents": names(behavior.allowed_parents),
         "gridColumns": behavior.grid_columns,
@@ -319,9 +322,9 @@ def describe_widget(widget: type[Widget]) -> dict[str, Any]:
     }
 
 
-def _can_edit(canvas: Canvas) -> bool:
+def _editable(canvases: Iterable[Canvas]) -> set[int]:
     """
-    Whether the current user may change ``canvas``.
+    The ids of the ``canvases`` the current user may change.
 
     Both gates the write route applies: the route-level ``can_write`` on
     Canvas that ``@protect()`` enforces, and the object-level editorship
@@ -329,12 +332,20 @@ def _can_edit(canvas: Canvas) -> bool:
     editorship would advertise editing to a role the route itself refuses.
     """
     if not security_manager.can_access("can_write", "Canvas"):
-        return False
-    try:
-        security_manager.raise_for_editorship(canvas)
-    except SupersetSecurityException:
-        return False
-    return True
+        return set()
+    editable = set()
+    for canvas in canvases:
+        try:
+            security_manager.raise_for_editorship(canvas)
+        except SupersetSecurityException:
+            continue
+        editable.add(canvas.id)
+    return editable
+
+
+def _can_edit(canvas: Canvas) -> bool:
+    """Whether the current user may change ``canvas``; see ``_editable``."""
+    return canvas.id in _editable([canvas])
 
 
 def _get_canvas(id_or_uuid: str) -> Canvas:
@@ -357,6 +368,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         RouteMethod.RELATED,
         "bulk_delete",
         "from_dashboard",
+        "duplicate",
         "get_definition",
         "get_definition_changes",
         "get_schema",
@@ -380,6 +392,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "from_dashboard": "write",
+        "duplicate": "write",
         "get_definition": "read",
         "get_definition_changes": "read",
         "get_schema": "read",
@@ -396,7 +409,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "restore_version": "write",
     }
     openapi_spec_tag = "Canvases"
-    openapi_spec_component_schemas = (CanvasFromDashboardSchema,)
+    openapi_spec_component_schemas = (CanvasDuplicateSchema, CanvasFromDashboardSchema)
 
     base_filters = [["id", CanvasAccessFilter, lambda: []]]
 
@@ -490,6 +503,20 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             ["type", subject_type_filter("SUBJECTS_RELATED_TYPES_CANVASES"), lambda: []]
         ],
     }
+
+    def pre_get_list(self, data: dict[str, Any]) -> None:
+        """
+        Say on each row whether the current user may change that canvas, on the
+        terms the canvas page's ``canEdit`` uses. Editorship can come through a
+        role or a group, so a client can't work it out from ``editors``.
+        """
+        super().pre_get_list(data)
+        ids = data.get("ids", [])
+        # Iterated only past the can_write check, so a caller without it
+        # reads nothing.
+        editable = _editable(CanvasDAO.find_for_editorship(ids))
+        for row, row_id in zip(data.get("result", []), ids, strict=False):
+            row["can_edit"] = row_id in editable
 
     @expose("/", methods=("POST",))
     @protect()
@@ -627,6 +654,76 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             uuid=str(converted.canvas.uuid),
             report=report_payload(converted.report),
         )
+
+    @expose("/<id_or_uuid>/duplicate", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.duplicate",
+        log_to_statsd=False,
+        include_request_data=False,
+        allow_extra_payload=True,
+    )
+    @_handle_canvas_errors
+    def duplicate(
+        self, id_or_uuid: str, *, add_extra_log_payload: LogPayload
+    ) -> Response:
+        """Duplicate a canvas.
+        ---
+        post:
+          summary: Duplicate a canvas
+          description: >-
+            Creates a copy of the canvas owned by the caller, carrying its
+            definition, description, CSS and theme. Only an editor of the
+            canvas may duplicate it, as with dashboard copy: a viewer is
+            refused, since a copy would make them the editor of widgets
+            shared with them only through this canvas. The copy does not
+            carry the source's slug, certification, external management,
+            editors or viewers. A canvas the caller cannot read is
+            reported as not found.
+          parameters:
+          - in: path
+            schema:
+              type: string
+            name: id_or_uuid
+            description: The canvas id or uuid
+          requestBody:
+            required: false
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/CanvasDuplicateSchema'
+          responses:
+            201:
+              description: The new canvas
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      uuid:
+                        type: string
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        try:
+            item = CanvasDuplicateSchema().load(request.get_json(silent=True) or {})
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        canvas = DuplicateCanvasCommand(id_or_uuid, item.get("title")).run()
+        add_extra_log_payload(canvas_id=canvas.id)
+        return self.response(201, id=canvas.id, uuid=str(canvas.uuid))
 
     @expose("/<int:pk>", methods=("PUT",))
     @protect()
@@ -1534,9 +1631,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     @validate_feature_flags(["VERSION_HISTORY"])
     @statsd_metrics
     @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: (
-            f"{self.__class__.__name__}.list_versions"
-        ),
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.list_versions",
         log_to_statsd=False,
     )
     def list_versions(self, uuid_str: str) -> Response:

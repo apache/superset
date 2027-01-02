@@ -51,7 +51,7 @@ from superset.commands.utils import (
 )
 from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
-from superset.dashboards.schemas import validate_css, validate_dashboard_title
+from superset.dashboards.schemas import validate_css
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import feature_flag_manager
 from superset.models.dashboard import Dashboard
@@ -68,6 +68,7 @@ from superset.time_range_limits.save_check import filter_default_errors
 from superset.utils import json
 from superset.utils.core import remove_duplicates, send_email_smtp
 from superset.utils.decorators import on_error, transaction
+from superset.utils.schema import validate_not_whitespace_only
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +243,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
 
         self._validate_title(model, properties, exceptions)
         self._validate_limits(model, properties, exceptions)
+        self._validate_stored_metadata(model, properties, exceptions)
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
 
@@ -262,7 +264,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
         if new_title == model.dashboard_title:
             return
         try:
-            validate_dashboard_title(new_title)
+            validate_not_whitespace_only(new_title)
         except ValidationError as ex:
             exceptions.append(
                 ValidationError(ex.messages, field_name="dashboard_title")
@@ -291,6 +293,36 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             )
         if errors:
             exceptions.append(ValidationError(errors))
+
+    @staticmethod
+    def _validate_stored_metadata(
+        model: Dashboard,
+        properties: dict[str, Any],
+        exceptions: list[ValidationError],
+    ) -> None:
+        """Refuse an update whose ``json_metadata`` cannot be merged into the
+        stored metadata.
+
+        ``run`` merges a submitted ``json_metadata`` into the stored one after
+        it deactivates reports and emails their owners, and stored metadata
+        that is malformed JSON or not an object fails that merge. An update
+        that sends no ``json_metadata`` merges nothing and is not checked.
+        """
+        if not properties.get("json_metadata"):
+            return
+        stored: object
+        try:
+            stored = model.params_dict
+        except json.JSONDecodeError:
+            stored = None
+        if not isinstance(stored, dict):
+            exceptions.append(
+                ValidationError(
+                    "The dashboard's stored metadata is not a JSON object, so "
+                    "the update cannot be merged into it.",
+                    field_name="json_metadata",
+                )
+            )
 
     def _validate_layout_chart_nodes(
         self, model: Dashboard, properties: dict[str, Any]
