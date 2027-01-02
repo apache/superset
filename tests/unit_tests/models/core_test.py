@@ -3522,7 +3522,7 @@ def _login_rejecting_database(mocker: MockerFixture, engine: Any) -> Database:
     mocker.patch("superset.models.core.g", g)
     mocker.patch("superset.utils.oauth2.g", g)
     metadata_db = mocker.patch("superset.utils.oauth2.db")
-    metadata_db.session.query().filter_by().one_or_none.return_value = (
+    metadata_db.session.query().filter_by().order_by().limit().first.return_value = (
         mocker.MagicMock(access_token="stale-token")  # noqa: S106
     )
     return database
@@ -3801,7 +3801,7 @@ def test_get_raw_connection_survives_a_lost_refresh_race(
     metadata_db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.Session", return_value=metadata_db.session)
     # The rejected token is read first, then the winner's committed replacement.
-    metadata_db.session.query().filter_by().one_or_none.side_effect = [
+    metadata_db.session.query().filter_by().order_by().limit().first.side_effect = [
         mocker.MagicMock(access_token="stale-token"),  # noqa: S106
         mocker.MagicMock(access_token="winning-token"),  # noqa: S106
     ]
@@ -3842,12 +3842,15 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
         spec, "get_oauth2_fresh_token", side_effect=ValueError("refresh refused")
     )
     metadata_db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
     token = mocker.MagicMock(
         access_token="expired-token",  # noqa: S106
         access_token_expiration=datetime.now() - timedelta(seconds=1),
         refresh_token="refused-token",  # noqa: S106
     )
-    metadata_db.session.query().filter_by().one_or_none.return_value = token
+    metadata_db.session.query().filter_by().order_by().limit().first.return_value = (
+        token
+    )
     mocker.patch("superset.utils.oauth2.DistributedLock")
     # The refusal is persisted by an isolated session before the lock is released,
     # so a lock waiter finds no token instead of exchanging the refused one again.
@@ -3856,7 +3859,7 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
     mocker.patch(
         "superset.utils.oauth2.Session", side_effect=[isolated_session, lock_session]
     )
-    isolated_session.query().filter_by().one_or_none.return_value = token
+    isolated_session.query().filter_by().order_by().limit().first.return_value = token
     mocker.patch.object(
         Database,
         "_get_sqla_engine",
@@ -3874,7 +3877,7 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
 
     assert not isinstance(exc.value, OAuth2TokenRefreshError)
     exchange.assert_called_once_with({}, "refused-token")
-    isolated_session.delete.assert_called_once_with(token)
+    retire.assert_called_once_with(isolated_session, token)
     isolated_session.flush.assert_called_once()
     isolated_session.commit.assert_called_once_with()
     isolated_session.close.assert_called_once_with()

@@ -73,6 +73,59 @@ OAUTH2_LOCK_BACKOFF_BASE = 2
 OAUTH2_LOCK_BACKOFF_MAX_TRIES = 8
 
 
+def _find_latest_token(
+    session: Session,
+    user_id: int,
+    database_id: int,
+    *,
+    populate_existing: bool = False,
+) -> DatabaseUserOAuth2Tokens | None:
+    """
+    Return the most recently issued OAuth2 token for a (user_id, database_id) pair.
+
+    There's a unique index on (user_id, database_id), so under normal operation
+    at most one row ever exists. However production has occasionally surfaced
+    duplicate rows (e.g. from a race predating the unique index, or a DB where
+    the enforcing migration hasn't run yet), which makes a plain ``one_or_none()``
+    raise ``MultipleResultsFound`` and turn into an unhandled 500. Querying with
+    an explicit order and ``.first()`` instead tolerates duplicates by
+    deterministically picking the newest row (highest id), matching the
+    "keep the highest id" convention used when de-duplicating this table in
+    migration da0e3f0081bf.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.models.core import DatabaseUserOAuth2Tokens
+
+    query = session.query(DatabaseUserOAuth2Tokens)
+    if populate_existing:
+        query = query.populate_existing()
+    return (
+        query.filter_by(user_id=user_id, database_id=database_id)
+        .order_by(DatabaseUserOAuth2Tokens.id.desc())
+        .limit(1)
+        .first()
+    )
+
+
+def _retire_token(session: Session, token: DatabaseUserOAuth2Tokens) -> None:
+    """
+    Delete the observed token and any older duplicate rows for its pair.
+
+    Deleting only the newest row would let ``_find_latest_token`` fall back to an
+    older duplicate (stale credentials) on the next lookup. Rows with a higher id
+    than the observed one were issued after it was read, so they are preserved.
+    Runs in the caller's ``session`` so it commits/rolls back with the caller.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.models.core import DatabaseUserOAuth2Tokens
+
+    session.query(DatabaseUserOAuth2Tokens).filter(
+        DatabaseUserOAuth2Tokens.user_id == token.user_id,
+        DatabaseUserOAuth2Tokens.database_id == token.database_id,
+        DatabaseUserOAuth2Tokens.id <= token.id,
+    ).delete(synchronize_session="fetch")
+
+
 def generate_code_verifier() -> str:
     """
     Generate a PKCE code verifier (RFC 7636).
@@ -126,17 +179,10 @@ def get_oauth2_access_token(
     process to acquire the lock will perform the refresh, and other processes should find
     a valid token when they retry.
     """  # noqa: E501
-    # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
-
     # Looking up a token must not flush a pending dataset write before refresh
     # has had a chance to persist its rotating credentials independently.
     with db.session.no_autoflush:
-        token = (
-            db.session.query(DatabaseUserOAuth2Tokens)
-            .filter_by(user_id=user_id, database_id=database_id)
-            .one_or_none()
-        )
+        token = _find_latest_token(db.session, user_id, database_id)
     if token is None:
         return _record_oauth2_access_token(database_id, user_id, None)
 
@@ -147,7 +193,7 @@ def get_oauth2_access_token(
         return refresh_oauth2_token(config, database_id, user_id, db_engine_spec)
 
     # since the access token is expired and there's no refresh token, delete the entry
-    db.session.delete(token)
+    _retire_token(db.session, token)
 
     return _record_oauth2_access_token(database_id, user_id, None)
 
@@ -175,15 +221,8 @@ def _oauth2_token_session() -> Iterator[Session]:
 
 def _synchronize_oauth2_token(refreshed: DatabaseUserOAuth2Tokens) -> None:
     """Retain the returned credential, never a later worker's replacement."""
-    # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
-
     with db.session.no_autoflush:
-        token = (
-            db.session.query(DatabaseUserOAuth2Tokens)
-            .filter_by(user_id=refreshed.user_id, database_id=refreshed.database_id)
-            .one_or_none()
-        )
+        token = _find_latest_token(db.session, refreshed.user_id, refreshed.database_id)
         if token is not None:
             for attribute in (
                 "access_token",
@@ -231,7 +270,6 @@ def _refresh_oauth2_token_locked(  # noqa: C901
 ) -> str | None:
     """Refresh a token while serializing and durably persisting the exchange."""
     # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
 
     if has_sqlite_transaction(db.session.connection()):
         # SQLite cannot durably store a rotated token on another connection
@@ -253,11 +291,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
         ),
     ):
         # Short circuit in case another request already deleted the token
-        token = (
-            token_session.query(DatabaseUserOAuth2Tokens)
-            .filter_by(user_id=user_id, database_id=database_id)
-            .one_or_none()
-        )
+        token = _find_latest_token(token_session, user_id, database_id)
         if token is None:
             return None
 
@@ -281,7 +315,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             return token.access_token
 
         if not token.refresh_token:
-            token_session.delete(token)
+            _retire_token(token_session, token)
             token_session.commit()  # pylint: disable=consider-using-transaction
             return None
 
@@ -299,7 +333,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
                 db_engine_spec.engine,
                 type(ex).__name__,
             )
-            token_session.delete(token)
+            _retire_token(token_session, token)
             token_session.flush()
             token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
@@ -402,15 +436,8 @@ def _read_refreshed_access_token(
     Read through an isolated session so the commit made by the worker that won the
     lock is visible even when the caller's session already holds a snapshot.
     """
-    # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
-
     with _oauth2_token_session() as token_session:
-        token = (
-            token_session.query(DatabaseUserOAuth2Tokens)
-            .filter_by(user_id=user_id, database_id=database_id)
-            .one_or_none()
-        )
+        token = _find_latest_token(token_session, user_id, database_id)
         if token is None or token.access_token == rejected_access_token:
             return None
         _synchronize_oauth2_token(token)
@@ -473,7 +500,6 @@ def _execute_with_oauth2_retry(  # noqa: C901
 ) -> T:
     """Retry within an operation-local record of connection credentials."""
     # pylint: disable=import-outside-toplevel
-    from superset.models.core import DatabaseUserOAuth2Tokens
 
     database_id = database.id
     user = getattr(g, "user", None)
@@ -483,11 +509,7 @@ def _execute_with_oauth2_retry(  # noqa: C901
         # Retain the identity-map entry for refresh synchronization. Capture its
         # scalar value before operation() can commit and expire the instance.
         with db.session.no_autoflush:
-            token = (
-                db.session.query(DatabaseUserOAuth2Tokens)
-                .filter_by(user_id=user_id, database_id=database_id)
-                .one_or_none()
-            )
+            token = _find_latest_token(db.session, user_id, database_id)
     rejected_access_token = token.access_token if token is not None else None
     retry_context = _oauth2_retry_active.set(True)
     try:
