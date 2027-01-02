@@ -230,7 +230,13 @@ def hang_in_browser(manager: Any) -> bytes | None:
     return None
 
 
-async def wait_until(predicate: Callable[[], bool], timeout: float = 5) -> None:
+async def wait_until(predicate: Callable[[], bool], timeout: float = 30) -> None:
+    """Poll until ``predicate`` holds; the timeout only bounds a real hang.
+
+    The condition is checked before every deadline test, and it is reached in
+    milliseconds when the code works, so a generous timeout costs nothing on a
+    passing run while a loaded runner cannot turn a slow poll into a failure.
+    """
     deadline = time.monotonic() + timeout
     while not predicate():
         assert time.monotonic() < deadline, "condition not met in time"
@@ -688,6 +694,12 @@ async def preview_through_auth_hook() -> Any:
 # runner cannot turn the race the other way.
 TOOL_DEADLINE_SECONDS = 10
 
+# A tool deadline far shorter than the PNG timeout, yet long enough that a
+# runner stalling the capture thread for a second or so still launches the
+# browser before the deadline: with no time left at capture start no browser is
+# launched, and a test waiting for one would fail.
+SHORT_TOOL_DEADLINE_SECONDS = 3
+
 
 @contextmanager
 def capture_sees_seconds_left(seconds: float) -> Iterator[None]:
@@ -745,17 +757,34 @@ async def test_client_cancel_through_the_tool_wrapper_kills_the_browser(
         await wait_until(lambda: png_capture.admission._active == 0)
 
 
+@pytest.mark.parametrize("launch_stall", [0, 0.6])
 @pytest.mark.asyncio
 async def test_tool_deadline_shorter_than_capture_timeout_kills_the_browser(
-    png_preview_enabled: Any,
+    png_preview_enabled: Any, launch_stall: float
 ) -> None:
-    """The tool call's own deadline bounds the capture, not only the PNG timeout."""
+    """The tool call's own deadline bounds the capture, not only the PNG timeout.
+
+    ``launch_stall`` delays the capture's start against the call's clock, as a
+    loaded runner does; the deadline must leave room for it rather than race it.
+    With a deadline under the stall no time is left, no browser is launched and
+    the test would wait for one in vain.
+    """
+    real_bind = module._bind_to_tool_call
+
+    def stalled_bind(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(launch_stall)
+        return real_bind(*args, **kwargs)
+
     with (
         patch.dict(
             png_preview_enabled.config,
-            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 0.3},
+            {
+                "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30,
+                "SQLLAB_TIMEOUT": SHORT_TOOL_DEADLINE_SECONDS,
+            },
         ),
         capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
+        patch.object(module, "_bind_to_tool_call", stalled_bind),
     ):
         try:
             outcome: Any = await preview_through_auth_hook()
