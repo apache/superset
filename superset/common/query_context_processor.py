@@ -27,7 +27,7 @@ from typing import Any, cast, ClassVar, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
-from flask import current_app
+from flask import current_app, has_request_context
 from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
@@ -46,6 +46,7 @@ from superset.common.query_actions import (
     validate_raw_row_support,
 )
 from superset.common.utils.query_cache_manager import QueryCacheManager
+from superset.common.utils.query_coalescing import CoalescedQuery
 from superset.common.utils.time_range_utils import (
     get_dataset_now,
     get_since_until_from_time_range,
@@ -719,7 +720,10 @@ class QueryContextProcessor:
         phases: dict[str, int] = {}
         tags = self._metric_tags()
         try:
-            result = self._get_df_payload_result(query_obj, force_cached, phases, tags)
+            with CoalescedQuery() as coalesced:
+                result = self._get_df_payload_result(
+                    query_obj, force_cached, phases, coalesced, tags
+                )
         finally:
             self._emit_acquisition_metrics(phases, metrics_start_ns, tags)
         return result
@@ -736,6 +740,7 @@ class QueryContextProcessor:
         query_obj: QueryObject,
         force_cached: bool | None,
         phases: dict[str, int],
+        coalesced: CoalescedQuery,
         tags: dict[str, str] | None = None,
     ) -> QueryAcquisitionResult:
         """
@@ -783,18 +788,7 @@ class QueryContextProcessor:
             tags=tags,
         )
 
-        # Entries without any filter reporting predate applied/rejected metadata.
-        # Rejected-only results are complete too (e.g. incompatible dashboard filters).
-        if (
-            query_obj
-            and cache_key
-            and cache.is_loaded
-            and not cache.applied_filter_columns
-            and not cache.rejected_filter_columns
-            and query_obj.filter
-            and len(query_obj.filter) > 0
-        ):
-            cache.is_loaded = False
+        self._discard_incomplete_entry(query_obj, cache)
 
         cache_resolution_ns = max(0, time.perf_counter_ns() - cache_resolution_start_ns)
         self._emit_cache_outcome(
@@ -802,6 +796,10 @@ class QueryContextProcessor:
             hit=cache.is_loaded,
             cache_resolution_ns=cache_resolution_ns,
             tags=tags,
+        )
+
+        cache = self._join_coalesced_query(
+            coalesced, query_obj, None if cache_bypassed else cache_key, cache
         )
 
         data_acquisition_ns: int | None = None
@@ -881,6 +879,10 @@ class QueryContextProcessor:
                 # this forced refresh ran, so a follow-up request carrying the same
                 # nonce reads the freshly-cached result instead of recomputing it.
                 self._mark_force_executed(query_obj, cache_key, cache.result_persisted)
+            coalesced.set_outcome(
+                cache_key if cache.result_persisted else None,
+                lambda: chart_query_cancel_requested(self._query_context.client_id),
+            )
 
         payload_assembly_start_ns = time.perf_counter_ns()
         phases["payload_assembly_start_ns"] = payload_assembly_start_ns
@@ -983,6 +985,52 @@ class QueryContextProcessor:
             payload_assembly_ns=payload_assembly_ns,
         )
         return QueryAcquisitionResult(payload=payload, timing=timing)
+
+    @staticmethod
+    def _discard_incomplete_entry(
+        query_obj: QueryObject, cache: QueryCacheManager
+    ) -> QueryCacheManager:
+        """Treat a cached result without any filter reporting as a miss."""
+        # Entries without any filter reporting predate applied/rejected metadata.
+        # Rejected-only results are complete too (e.g. incompatible dashboard filters).
+        if (
+            query_obj
+            and cache.is_loaded
+            and not cache.applied_filter_columns
+            and not cache.rejected_filter_columns
+            and query_obj.filter
+        ):
+            cache.is_loaded = False
+        return cache
+
+    def _join_coalesced_query(
+        self,
+        coalesced: CoalescedQuery,
+        query_obj: QueryObject,
+        cache_key: str | None,
+        cache: QueryCacheManager,
+    ) -> QueryCacheManager:
+        """Wait for a concurrent request that is running the same query, if any."""
+        if (
+            cache_key is None
+            or cache.is_loaded
+            or not feature_flag_manager.is_feature_enabled("CHART_QUERY_COALESCING")
+        ):
+            return cache
+        shared = coalesced.join(
+            cache_key,
+            lambda: self._discard_incomplete_entry(
+                query_obj, QueryCacheManager.get(cache_key, CacheRegion.DATA)
+            ),
+            lambda: chart_query_cancel_requested(self._query_context.client_id),
+            # Background work can lead, but a waiting task would hold its worker
+            # and could not be aborted.
+            wait=has_request_context(),
+        )
+        if shared is None:
+            # A request stopped while it waited must not run the query itself.
+            self._honor_recorded_stop()
+        return shared or cache
 
     @classmethod
     def _read_result_cache(

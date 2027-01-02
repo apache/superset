@@ -202,6 +202,12 @@
         "description": "Enable caching per impersonation key in datasources with user impersonation"
       },
       {
+        "name": "CHART_QUERY_COALESCING",
+        "default": false,
+        "lifecycle": "testing",
+        "description": "Run one database query when several chart-data requests miss the same cache key at the same time. Requires a shared DATA_CACHE_CONFIG and DISTRIBUTED_COORDINATION_CONFIG."
+      },
+      {
         "name": "DATE_FORMAT_IN_EMAIL_SUBJECT",
         "default": false,
         "lifecycle": "testing",

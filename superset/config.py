@@ -947,6 +947,11 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @lifecycle: testing
     # @docs: https://superset.apache.org/docs/contributing/misc#async-chart-queries
     "GLOBAL_ASYNC_QUERIES": False,
+    # Run one database query when several chart-data requests miss the same cache
+    # key at the same time. Requires a shared DATA_CACHE_CONFIG and
+    # DISTRIBUTED_COORDINATION_CONFIG.
+    # @lifecycle: testing
+    "CHART_QUERY_COALESCING": False,
     # When impersonating a user, use the email prefix instead of username
     # @lifecycle: testing
     "IMPERSONATE_WITH_EMAIL_PREFIX": False,
