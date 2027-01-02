@@ -54,10 +54,13 @@ test.beforeEach(async ({ page }) => {
 test('executes a simple SELECT query and displays results', async () => {
   await expect(sqlLabPage.databaseSelector.element).toBeVisible();
 
-  const response = await sqlLabPage.executeQuery('SELECT 1 AS test_col');
+  const response = await sqlLabPage.executeQuery('SELECT 37 AS test_col');
   expectStatus(response, 200);
 
   await sqlLabPage.waitForQueryResults('test_col');
+  const cell = sqlLabPage.resultsGrid.getCellByColumnId(0, 'test_col');
+  await expect(cell).toBeVisible();
+  await expect(cell).toHaveText('37');
   const headers = await sqlLabPage.resultsGrid.getHeaderTexts();
   expect(headers.some(h => h.includes('test_col'))).toBe(true);
 });
@@ -74,18 +77,24 @@ test('shows error message for invalid SQL', async () => {
 });
 
 test('re-runs a query and refreshes results', async () => {
-  const firstResponse = await sqlLabPage.executeQuery('SELECT 1 AS first_col');
+  const firstResponse = await sqlLabPage.executeQuery('SELECT 41 AS first_col');
   expectStatus(firstResponse, 200);
   await sqlLabPage.waitForQueryResults('first_col');
+  const firstCell = sqlLabPage.resultsGrid.getCellByColumnId(0, 'first_col');
+  await expect(firstCell).toBeVisible();
+  await expect(firstCell).toHaveText('41');
 
   const firstHeaders = await sqlLabPage.resultsGrid.getHeaderTexts();
   expect(firstHeaders.some(h => h.includes('first_col'))).toBe(true);
 
   const secondResponse = await sqlLabPage.executeQuery(
-    'SELECT 2 AS second_col',
+    'SELECT 42 AS second_col',
   );
   expectStatus(secondResponse, 200);
   await sqlLabPage.waitForQueryResults('second_col');
+  const secondCell = sqlLabPage.resultsGrid.getCellByColumnId(0, 'second_col');
+  await expect(secondCell).toBeVisible();
+  await expect(secondCell).toHaveText('42');
 
   const secondHeaders = await sqlLabPage.resultsGrid.getHeaderTexts();
   expect(secondHeaders.some(h => h.includes('second_col'))).toBe(true);

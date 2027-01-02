@@ -472,7 +472,7 @@ holidays==0.109
     #   prophet
 httpcore==1.0.9
     # via httpx
-httpcore2==2.15.1
+httpcore2==2.18.4
     # via httpx2
 httpx==0.28.1
     # via
@@ -480,7 +480,7 @@ httpx==0.28.1
     #   microsoft-teams-common
     #   sqlalchemy-cf-analytics-engine
     #   testcontainers
-httpx2==2.15.1
+httpx2==2.18.4
     # via
     #   apache-superset
     #   fastmcp-slim

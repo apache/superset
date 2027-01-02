@@ -249,7 +249,7 @@ MCP_EMBEDDED_GUEST_AUTH_ENABLED = True  # opt-in for the MCP transport (default 
 - Data access is scoped by core's existing `raise_for_access` (dataset allowlist,
   dashboard access, RLS) — guests only reach their token's resources.
 - Guest tokens carry no scopes, so they are refused (HTTP 403) when
-  `MCP_REQUIRED_SCOPES` is set with `MCP_AUTH_ENABLED` (see Required Scopes).
+  `MCP_REQUIRED_SCOPES` is set (see Required Scopes).
 - Guests are default-deny: they may call only the tools in `MCP_GUEST_ALLOWED_TOOLS`
   (dashboard and chart read tools, scoped to the token's dashboards), enforced at
   both tool listing and call time regardless of `MCP_RBAC_ENABLED`. Every other
@@ -423,7 +423,7 @@ except SupersetSecurityException as e:
 ### Required Scopes
 
 `MCP_REQUIRED_SCOPES` lists the scopes every token must carry on the
-HTTP transports (Streamable HTTP and SSE) when JWT authentication is enabled.
+HTTP transports (Streamable HTTP and SSE).
 The stdio entry point runs without an auth provider and does not enforce this setting.
 
 For example:
@@ -436,18 +436,24 @@ MCP_REQUIRED_SCOPES = ["superset:dashboard:read"]
 The API key dialog offers resource scopes like the one above, not general
 scopes like `superset:read`. Only admins can issue general scopes via the API.
 
-The default auth factory enforces this setting only with JWT auth on
-(`MCP_AUTH_ENABLED = True`):
+The default auth factory enforces this setting on each credential type it
+accepts:
 
-- **JWT**: the JWT verifier rejects a token missing any required scope (HTTP 401).
-- **API key**: `CompositeTokenVerifier` inherits the JWT verifier's required
-  scopes, and FastMCP's transport refuses (HTTP 403) a key whose stored scopes
-  don't include all of them, including a key with no scopes.
+- **JWT** (`MCP_AUTH_ENABLED = True`): the JWT verifier rejects a token missing
+  any required scope (HTTP 401).
+- **API key**: `CompositeTokenVerifier` takes its required scopes from the JWT
+  verifier, or from `MCP_REQUIRED_SCOPES` when there is no JWT verifier
+  (`MCP_AUTH_ENABLED = False`). FastMCP's transport refuses (HTTP 403) a key
+  whose stored scopes don't include all of them, including a key with no scopes.
 - **Embedded guest token**: guest tokens carry no scopes, so every guest token is
   refused (HTTP 403) while `MCP_REQUIRED_SCOPES` is set.
 
-With `MCP_AUTH_ENABLED = False` the setting is not enforced on API keys or guest
-tokens. The startup log states which of these applies. Per-tool scope checks
+API keys and guest tokens are treated the same with `MCP_AUTH_ENABLED` on and
+off. Without a JWT verifier the setting is read as the JWT verifier reads it (a
+list, or a comma- or space-separated string), and a value that is neither a
+string nor a collection of scopes stops the server from starting. A custom
+`MCP_AUTH_FACTORY` decides its own required scopes. The startup log lists the
+required scopes and the credential types they affect. Per-tool scope checks
 (`superset:read`, `superset:<resource>:<action>`, ...) are separate and are
 described in the admin docs under "Token scopes and tool access".
 

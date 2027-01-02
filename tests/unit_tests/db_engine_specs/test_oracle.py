@@ -25,6 +25,8 @@ from sqlalchemy.dialects import oracle
 from sqlalchemy.dialects.oracle import DATE, NVARCHAR, VARCHAR
 from sqlalchemy.sql import quoted_name
 
+from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+from superset.exceptions import QueryStoppedException
 from superset.sql.parse import LimitMethod
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
@@ -740,3 +742,33 @@ def test_register_engine_events_ignores_other_dialects() -> None:
     dialect = sqlite.dialect()
     OracleEngineSpec.register_engine_events(mock.Mock(dialect=dialect))
     assert not hasattr(dialect, "_supports_offset_fetch")
+
+
+@pytest.mark.parametrize("operation", ["execute", "fetchone"])
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_get_cancel_query_id_propagates_interrupt(
+    operation: str, exception_type: type[BaseException]
+) -> None:
+    """Cancellation lookup must preserve timeouts and Stop rather than fall back."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.models.sql_lab import Query
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Session lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    cursor = mock.Mock()
+    getattr(cursor, operation).side_effect = error
+    with pytest.raises(exception_type) as raised:
+        OracleEngineSpec.get_cancel_query_id(cursor, Query())
+    assert raised.value is error
+    cursor.execute.assert_called_once()

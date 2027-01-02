@@ -16995,6 +16995,9 @@ msgstr "Wstrzymaj automatyczne odświeżanie, jeśli karta jest nieaktywna"
 msgid "Pause auto-refresh"
 msgstr "Wstrzymaj automatyczne odświeżanie"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 #, fuzzy
 msgid "Pending"
 msgstr "oczekujący"
