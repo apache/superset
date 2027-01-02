@@ -7673,6 +7673,9 @@ msgstr ""
 msgid "Error importing dataset"
 msgstr ""
 
+msgid "Error importing report schedule."
+msgstr ""
+
 msgid "Error importing theme."
 msgstr ""
 
@@ -9273,6 +9276,9 @@ msgid "Import CSS templates"
 msgstr ""
 
 msgid "Import Error"
+msgstr ""
+
+msgid "Import alerts and reports"
 msgstr ""
 
 msgid "Import annotation layer failed for an unknown reason"
@@ -13664,6 +13670,9 @@ msgid "Report schedule client error"
 msgstr ""
 
 msgid "Report schedule execution started successfully"
+msgstr ""
+
+msgid "Report schedule imported"
 msgstr ""
 
 msgid "Report schedule system error"
@@ -20936,6 +20945,9 @@ msgstr ""
 msgid "You are editing a query from the virtual dataset "
 msgstr ""
 
+msgid "You are importing one or more alerts or reports that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite? Imported schedules are created inactive."
+msgstr ""
+
 msgid "You are importing one or more charts that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
 msgstr ""
 
@@ -22330,6 +22342,9 @@ msgid "red — increase / green — decrease"
 msgstr ""
 
 msgid "report"
+msgstr ""
+
+msgid "report schedule"
 msgstr ""
 
 msgid "reports"

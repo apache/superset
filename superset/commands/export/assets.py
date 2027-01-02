@@ -29,6 +29,7 @@ from superset.commands.database.export import ExportDatabasesCommand
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.export.models import ExportModelsCommand
 from superset.commands.query.export import ExportSavedQueriesCommand
+from superset.commands.report.export import ExportReportSchedulesCommand
 from superset.commands.tag.export import ExportTagsCommand
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
@@ -43,8 +44,8 @@ METADATA_FILE_NAME = "metadata.yaml"
 
 class ExportAssetsCommand(BaseCommand):
     """
-    Command that exports all databases, datasets, charts, dashboards, saved queries
-    and annotation layers.
+    Command that exports all databases, datasets, charts, dashboards, saved
+    queries, annotation layers and alert/report schedules.
     """
 
     def run(self) -> Iterator[tuple[str, Callable[[], str]]]:
@@ -68,6 +69,11 @@ class ExportAssetsCommand(BaseCommand):
         # Annotation, and chart files leave those references out otherwise.
         if security_manager.can_access("can_read", "Annotation"):
             commands.append(ExportAnnotationLayersCommand)
+        # Schedules reference charts, dashboards and databases by UUID and
+        # carry recipient details, so they are exported last and only for
+        # users who may read report schedules.
+        if security_manager.can_access("can_read", "ReportSchedule"):
+            commands.append(ExportReportSchedulesCommand)
 
         dashboard_ids: list[int | str] = []
         chart_ids: list[int | str] = []

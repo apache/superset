@@ -611,7 +611,8 @@ class TestReportSchedulesApi(SupersetTestCase):
         assert "can_write" in data["permissions"]
         assert "can_subscribe" in data["permissions"]
         assert "can_execute" in data["permissions"]
-        assert len(data["permissions"]) == 4
+        assert "can_export" in data["permissions"]
+        assert len(data["permissions"]) == 5
 
     @pytest.mark.usefixtures("create_report_schedules")
     def test_get_report_schedule_not_found(self):

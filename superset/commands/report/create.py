@@ -52,8 +52,13 @@ logger = logging.getLogger(__name__)
 
 
 class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
-    def __init__(self, data: dict[str, Any]):
+    def __init__(self, data: dict[str, Any], *, preserve_recipients: bool = False):
         self._properties = data.copy()
+        # Import only: keep the bundle's recipients verbatim instead of
+        # applying the chart/dashboard subscription rule below. The
+        # subscription endpoint never sets this, so a subscription still
+        # always lands on the requesting user's own email.
+        self._preserve_recipients = preserve_recipients
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleCreateFailedError))
     def run(self) -> ReportSchedule:
@@ -89,6 +94,8 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
         client-provided recipient values. Raises validation error if
         user has no email address.
         """
+        if self._preserve_recipients:
+            return
         creation_method = self._properties.get("creation_method")
 
         # For reports from charts/dashboards, always use current user

@@ -714,6 +714,36 @@ The same action is available through the API as
 run. It responds with `403` for users who aren't editors of the schedule and
 `503` when the Celery broker can't be reached.
 
+## Exporting and Importing Schedules
+
+Alert and report schedules can be exported and imported like other Superset
+assets, which makes it possible to promote them between environments (for
+example from staging to production) or keep them under source control.
+
+- In the Alerts & Reports list, use **Bulk select** and then **Export** to
+  download the selected schedules as a ZIP of YAML files (one file per
+  schedule under `reports/`), or use the import button to upload such a ZIP.
+  The same operations are available through `GET /api/v1/report/export/` and
+  `POST /api/v1/report/import/`, and schedules are included in the full
+  assets export/import bundle.
+- A schedule is identified by its name and type. Referenced charts,
+  dashboards and databases are referenced by UUID, so import those assets
+  first (or include them in the same assets bundle); importing a schedule
+  whose reference cannot be resolved fails with an error naming the missing
+  UUID. Recipients are carried over as configured. Editors and the
+  **Run as** users are referenced by name: editors that don't exist in the
+  target environment are skipped, and a **Run as** user that doesn't exist
+  (or that the importing user may not assign) is left unset rather than
+  silently replaced with another user.
+- Imported schedules are always created **inactive**, even if they were
+  active when exported, so importing a bundle never starts sending
+  notifications by surprise. Review the schedule and activate it explicitly.
+  Importing over an existing schedule requires the overwrite option and also
+  leaves the schedule inactive.
+- Exporting requires the `can export on ReportSchedule` permission and
+  importing requires `can write on ReportSchedule` (Alpha and Admin have
+  both by default).
+
 ## Alert History Chart
 
 An alert's execution log has an **Alert History Chart** link, next to **Back to all**. It plots

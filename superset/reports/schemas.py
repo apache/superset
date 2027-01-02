@@ -66,6 +66,11 @@ get_delete_ids_schema = {
     "items": {"type": "integer"},
     "example": [1, 2, 3],
 }
+get_export_ids_schema = {
+    "type": "array",
+    "items": {"type": "integer"},
+    "example": [1, 2, 3],
+}
 get_rendered_charts_schema = {
     "type": "object",
     "properties": {
@@ -229,8 +234,10 @@ class ReportRecipientSchema(Schema):
 
         config = data.get("recipient_config_json") or {}
 
-        def validate_addresses(field: str, value: str | None, required: bool) -> None:
-            if not value or not value.strip():
+        def validate_addresses(field: str, value: Any, required: bool) -> None:
+            # Import carries the config dict verbatim, so a non-string
+            # target reaches here; treat it as missing, not a crash.
+            if not isinstance(value, str) or not value.strip():
                 if required:
                     raise ValidationError(
                         {field: ["Email target is required for Email recipients"]}
@@ -261,7 +268,8 @@ class ReportRecipientSchema(Schema):
         if data.get("type") != ReportRecipientType.SLACKV2.value:
             return
 
-        target = ((data.get("recipient_config_json") or {}).get("target") or "").strip()
+        raw_target = (data.get("recipient_config_json") or {}).get("target")
+        target = raw_target.strip() if isinstance(raw_target, str) else ""
         # Superset splits a target on commas, semicolons and whitespace, so each
         # part has to be a channel id on its own.
         channels = [channel for channel in re.split(r"[,;\s]+", target) if channel]
@@ -896,3 +904,88 @@ class ReportScheduleExecuteResponseSchema(Schema):
         metadata={"description": _("UUID to track the execution status")}
     )
     message = fields.String(metadata={"description": _("Success message")})
+
+
+class ImportV1ReportRecipientSchema(ReportRecipientSchema):
+    # Inherits the ordinary recipient validators (an Email recipient
+    # needs a valid target, a SlackV2 recipient needs a channel id, not
+    # a channel name), so an imported recipient is held to exactly the
+    # rules the create/update form enforces. Only the config field
+    # differs: it stays a verbatim dict because config shapes differ
+    # per notification type (webhook/Teams destinations carry keys the
+    # nested form schema would strip); the create/update commands
+    # validate those on import.
+    recipient_config_json = fields.Dict(load_default=dict)
+
+
+class ImportV1ReportEditorSchema(Schema):
+    type = fields.String(
+        required=True, validate=validate.OneOf(choices=("user", "role", "group"))
+    )
+    name = fields.String(required=True)
+
+
+class ImportV1ReportScheduleSchema(Schema):
+    """Schema for one exported alert/report schedule YAML file.
+
+    Schedules have no UUID; ``(name, type)`` is the identity. Referenced
+    charts, dashboards and databases are referenced by UUID, editors and
+    executor users by name.
+    """
+
+    name = fields.String(required=True, validate=[Length(1, 150)])
+    type = fields.String(
+        required=True,
+        validate=validate.OneOf(choices=tuple(key.value for key in ReportScheduleType)),
+    )
+    description = fields.String(allow_none=True)
+    context_markdown = fields.String(allow_none=True)
+    email_subject = fields.String(allow_none=True)
+    active = fields.Boolean()
+    crontab = fields.String(required=True, validate=[validate_crontab, Length(1, 1000)])
+    timezone = fields.String(validate=validate.OneOf(choices=tuple(all_timezones)))
+    report_format = fields.String(
+        allow_none=True,
+        validate=validate.OneOf(choices=tuple(key.value for key in ReportDataFormat)),
+    )
+    sql = fields.String(allow_none=True)
+    validator_type = fields.String(
+        allow_none=True,
+        validate=validate.OneOf(
+            choices=tuple(key.value for key in ReportScheduleValidatorType)
+        ),
+    )
+    validator_config_json = fields.Dict(allow_none=True)
+    log_retention = fields.Integer(allow_none=True, validate=[Range(min=0)])
+    grace_period = fields.Integer(allow_none=True, validate=[Range(min=1)])
+    working_timeout = fields.Integer(allow_none=True, validate=[Range(min=1)])
+    force_screenshot = fields.Boolean()
+    custom_width = fields.Integer(allow_none=True)
+    custom_height = fields.Integer(allow_none=True)
+    include_cta = fields.Boolean(allow_none=True)
+    creation_method = fields.String(
+        allow_none=True,
+        validate=validate.OneOf(
+            choices=tuple(key.value for key in ReportCreationMethod)
+        ),
+    )
+    extra = fields.Dict(allow_none=True)
+    retry_on_failure = fields.Boolean()
+    retry_max_attempts = fields.Integer(validate=[Range(min=1, max=10)])
+    send_failed_reports = fields.Boolean()
+    retry_notify_owners = fields.Boolean()
+    retry_notify_recipients = fields.Boolean()
+    chart_uuid = fields.UUID(allow_none=True)
+    dashboard_uuid = fields.UUID(allow_none=True)
+    database_uuid = fields.UUID(allow_none=True)
+    recipients = fields.List(fields.Nested(ImportV1ReportRecipientSchema))
+    editors = fields.List(fields.Nested(ImportV1ReportEditorSchema))
+    run_as = fields.String(allow_none=True)
+    run_as_type = fields.String(
+        allow_none=True, validate=validate.OneOf(_REPORT_EXECUTOR_TYPES)
+    )
+    run_alert_query_as = fields.String(allow_none=True)
+    run_alert_query_as_type = fields.String(
+        allow_none=True, validate=validate.OneOf(_REPORT_EXECUTOR_TYPES)
+    )
+    version = fields.String(required=True)
