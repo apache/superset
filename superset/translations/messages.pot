@@ -278,6 +278,10 @@ msgid "%(firstSuggestions)s or %(lastSuggestion)s instead of \"%(undefinedParame
 msgstr ""
 
 #, python-format
+msgid "%(format)s upload"
+msgstr ""
+
+#, python-format
 msgid "%(global)s and %(dashboard)s; both enforced"
 msgstr ""
 
@@ -11657,6 +11661,9 @@ msgstr ""
 msgid "No sort (original order)"
 msgstr ""
 
+msgid "No sources were found in this file."
+msgstr ""
+
 msgid "No stored results found, you need to re-run your query"
 msgstr ""
 
@@ -14798,6 +14805,15 @@ msgstr ""
 msgid "Select a sheet name from the uploaded file"
 msgstr ""
 
+msgid "Select a source"
+msgstr ""
+
+msgid "Select a source from the file."
+msgstr ""
+
+msgid "Select a source to upload"
+msgstr ""
+
 msgid "Select a tab"
 msgstr ""
 
@@ -15088,6 +15104,9 @@ msgid "Selected table or view"
 msgstr ""
 
 msgid "Selecting a database is required"
+msgstr ""
+
+msgid "Selecting a source is required"
 msgstr ""
 
 msgid "Selection method"
@@ -19556,6 +19575,9 @@ msgstr ""
 msgid "Unable to identify temporal column for date range time comparison.Please ensure your dataset has a properly configured time column."
 msgstr ""
 
+msgid "Unable to inspect the file."
+msgstr ""
+
 #, python-format
 msgid "Unable to interpret the time offset: %(offset)s. Use a relative time such as \"1 month ago\"."
 msgstr ""
@@ -19815,6 +19837,14 @@ msgid "Updating chart was stopped"
 msgstr ""
 
 msgid "Upload"
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s"
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s to database"
 msgstr ""
 
 msgid "Upload CSV"

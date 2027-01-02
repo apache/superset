@@ -332,7 +332,7 @@ const SubMenuComponent: FunctionComponent<SubMenuProps> = props => {
                   .map(item =>
                     item.disable
                       ? {
-                          key: item.label,
+                          key: item.name ?? item.label,
                           disabled: true,
                           label: (
                             <Tooltip
@@ -348,7 +348,7 @@ const SubMenuComponent: FunctionComponent<SubMenuProps> = props => {
                           ),
                         }
                       : {
-                          key: item.label,
+                          key: item.name ?? item.label,
                           label: (
                             <Typography.Link
                               href={item.url}

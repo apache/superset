@@ -122,6 +122,12 @@ const setupMocks = ({
     permissions,
   });
   fetchMock.get('glob:*/api/v1/database/?q=*', uploadResponse);
+  fetchMock.get('glob:*/api/v1/database/upload_formats/', {
+    result: [
+      { id: 'csv', name: 'CSV', extensions: ['csv'] },
+      { id: 'acme.sqlite', name: 'SQLite', extensions: ['sqlite'] },
+    ],
+  });
   fetchMock.get('glob:*/api/v1/database/related/*', { result: [], count: 0 });
   fetchMock.get(CONNECTIONS_ROUTE, {
     result: rows,
@@ -605,6 +611,9 @@ test.each([true, false])(
       await userEvent.click(await screen.findByText('Upload file to database'));
       expect(
         await screen.findByRole('menuitem', { name: 'Upload CSV' }),
+      ).not.toHaveAttribute('aria-disabled', 'true');
+      expect(
+        screen.getByRole('menuitem', { name: 'Upload SQLite' }),
       ).not.toHaveAttribute('aria-disabled', 'true');
     } else {
       expect(

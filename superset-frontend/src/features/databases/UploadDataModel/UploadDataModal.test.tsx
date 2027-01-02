@@ -20,7 +20,9 @@ import fetchMock from 'fetch-mock';
 import UploadDataModal, {
   validateUploadFileExtension,
 } from 'src/features/databases/UploadDataModel';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import {
+  createStore,
   render,
   screen,
   waitFor,
@@ -49,13 +51,15 @@ const columnarProps = {
   type: 'columnar',
 };
 
+const metadataRoute = 'glob:*api/v1/database/upload_metadata/';
+
 // Helper function to setup common mocks
 const setupMocks = () => {
   fetchMock.post('glob:*api/v1/database/1/upload/', {});
   fetchMock.post('glob:*api/v1/database/csv_metadata/', {});
   fetchMock.post('glob:*api/v1/database/excel_metadata/', {});
   fetchMock.post('glob:*api/v1/database/columnar_metadata/', {});
-  fetchMock.post('glob:*api/v1/database/upload_metadata/', {});
+  fetchMock.post(metadataRoute, {}, { name: metadataRoute });
 
   fetchMock.get(
     'glob:*api/v1/database/?q=(filters:!((col:allow_file_upload,opr:eq,value:!t)),page:0,page_size:100)',
@@ -521,6 +525,95 @@ test('Excel form submission', async () => {
   expect((formData.get('file') as File).name).toBe('test.xls');
 }, 60000);
 
+test('Excel sheet selection updates the preview and submits the chosen sheet', async () => {
+  fetchMock.modifyRoute(metadataRoute, {
+    response: {
+      result: {
+        items: [
+          { sheet_name: 'Sheet1', column_names: ['first_a', 'first_b'] },
+          { sheet_name: 'Sheet2', column_names: ['region', 'revenue'] },
+        ],
+      },
+    },
+  });
+  render(<UploadDataModal {...excelProps} />, { useRedux: true });
+
+  fireEvent.change(screen.getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'two_sheets.xlsx')] },
+  });
+  expect(await screen.findByText('first_a')).toBeInTheDocument();
+  expect(screen.getByText('first_b')).toBeInTheDocument();
+
+  // The sheet selector lives in the General information panel, open by default.
+  await userEvent.click(
+    screen.getByRole('combobox', { name: /choose sheet name/i }),
+  );
+  await userEvent.click(await screen.findByText('Sheet2'));
+
+  expect(await screen.findByText('region')).toBeInTheDocument();
+  expect(screen.getByText('revenue')).toBeInTheDocument();
+  expect(screen.queryByText('first_a')).not.toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByRole('combobox', { name: /select a database/i }),
+  );
+  await userEvent.click(await screen.findByText('database1'));
+  await userEvent.type(
+    screen.getByRole('textbox', { name: /table name/i }),
+    'table1',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.called('glob:*api/v1/database/1/upload/'),
+    ).toBe(true);
+  });
+  const [upload] = fetchMock.callHistory.calls(
+    'glob:*api/v1/database/1/upload/',
+  );
+  const formData = upload.options?.body as FormData;
+  expect(formData.get('type')).toBe('excel');
+  expect(formData.get('sheet_name')).toBe('Sheet2');
+  expect((formData.get('file') as File).name).toBe('two_sheets.xlsx');
+}, 60000);
+
+test('Excel keeps a sheet name typed before the file is picked when preview is off', async () => {
+  render(<UploadDataModal {...excelProps} />, { useRedux: true });
+  await userEvent.click(screen.getByTestId('previewUploadedFile'));
+  const sheetSelect = screen.getByRole('combobox', {
+    name: /choose sheet name/i,
+  });
+  await userEvent.click(sheetSelect);
+  await userEvent.type(sheetSelect, 'Sheet2');
+  await userEvent.click(
+    await screen.findByText('Sheet2', {
+      selector: '.ant-select-item-option-content',
+    }),
+  );
+  const sheetItem = sheetSelect.closest('.ant-form-item');
+  expect(sheetItem).toHaveTextContent('Sheet2');
+  fireEvent.change(screen.getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'two_sheets.xlsx')] },
+  });
+  await userEvent.click(
+    screen.getByRole('combobox', { name: /select a database/i }),
+  );
+  await userEvent.click(await screen.findByText('database1'));
+  await userEvent.type(
+    screen.getByRole('textbox', { name: /table name/i }),
+    'table1',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
+  const uploadRoute = 'glob:*api/v1/database/1/upload/';
+  await waitFor(() => {
+    expect(fetchMock.callHistory.called(uploadRoute)).toBe(true);
+  });
+  const [upload] = fetchMock.callHistory.calls(uploadRoute);
+  const formData = upload.options?.body as FormData;
+  expect(formData.get('sheet_name')).toBe('Sheet2');
+}, 60000);
+
 test('Columnar form submission', async () => {
   render(<UploadDataModal {...columnarProps} />, { useRedux: true });
 
@@ -658,4 +751,120 @@ test('renders the collaps tab Columnar correctly and resets to default tab after
   rerender(<UploadDataModal {...columnarProps} show={false} />);
   rerender(<UploadDataModal {...columnarProps} />);
   expect(generalInfoTab).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('shows a readable toast when file inspection returns a field validation error', async () => {
+  const message = 'The selected file cannot be inspected.';
+  fetchMock.modifyRoute(metadataRoute, {
+    response: { status: 400, body: { message: { file: [message] } } },
+  });
+  const store = createStore({}, reducerIndex);
+  render(
+    <UploadDataModal
+      show
+      onHide={() => {}}
+      type="acme.sqlite"
+      formatName="SQLite"
+      allowedExtensions={['sqlite']}
+    />,
+    { store },
+  );
+
+  fireEvent.change(screen.getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'demo.sqlite')] },
+  });
+
+  await waitFor(() => {
+    const { messageToasts } = store.getState() as unknown as {
+      messageToasts: { text: string }[];
+    };
+    expect(messageToasts.map(toast => toast.text)).toContain(message);
+  });
+});
+
+test('an extension upload submits the selected source from the current file', async () => {
+  fetchMock.modifyRoute(metadataRoute, {
+    response: ({ options }) => {
+      const body = options?.body as FormData | undefined;
+      const file = body?.get('file');
+      return {
+        result: {
+          sources:
+            file instanceof File && file.name === 'old.sqlite'
+              ? [{ id: 'old', name: 'Old source' }]
+              : [
+                  { id: 'table1', name: 'First table' },
+                  { id: 'table2', name: 'Second table' },
+                ],
+        },
+      };
+    },
+  });
+  render(
+    <UploadDataModal
+      show
+      onHide={() => {}}
+      type="acme.sqlite"
+      formatName="SQLite"
+      allowedExtensions={['sqlite']}
+    />,
+    { useRedux: true },
+  );
+
+  const input = screen.getByTestId('model-file-input');
+  expect(input).toHaveAttribute('accept', '.sqlite');
+  const uploadButton = screen.getByRole('button', { name: 'Upload' });
+  expect(uploadButton).toBeDisabled();
+
+  fireEvent.change(input, {
+    target: { files: [new File(['test'], 'old.sqlite')] },
+  });
+  const sourceSelect = screen.getByRole('combobox', {
+    name: 'Select a source',
+  });
+  await waitFor(() => expect(sourceSelect).toBeEnabled());
+  await userEvent.click(sourceSelect);
+  await userEvent.click(await screen.findByText('Old source'));
+
+  fireEvent.change(screen.getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'new.sqlite')] },
+  });
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls(metadataRoute)).toHaveLength(2);
+  });
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Select a database' }),
+  );
+  await userEvent.click(await screen.findByText('database1'));
+  await userEvent.type(
+    screen.getByRole('textbox', { name: /table name/i }),
+    'destination',
+  );
+  await waitFor(() => expect(uploadButton).toBeEnabled());
+  await userEvent.click(uploadButton);
+  expect(
+    await screen.findByText('Selecting a source is required'),
+  ).toBeVisible();
+  expect(fetchMock.callHistory.called('glob:*api/v1/database/1/upload/')).toBe(
+    false,
+  );
+
+  await userEvent.click(sourceSelect);
+  await userEvent.click(await screen.findByText('Second table'));
+  await userEvent.click(uploadButton);
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.called('glob:*api/v1/database/1/upload/'),
+    ).toBe(true);
+  });
+
+  const [upload] = fetchMock.callHistory.calls(
+    'glob:*api/v1/database/1/upload/',
+  );
+  const payload = upload.options?.body as FormData;
+  expect(payload.get('type')).toBe('acme.sqlite');
+  expect(payload.get('source_id')).toBe('table2');
+  expect(payload.get('table_name')).toBe('destination');
+  expect((payload.get('file') as File).name).toBe('new.sqlite');
+  expect(payload.has('sheet_name')).toBe(false);
 });
