@@ -18,6 +18,7 @@
  */
 import fetchMock from 'fetch-mock';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -25,6 +26,7 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
+import type { ImportModelsModalProps } from 'src/components/ImportModal';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
@@ -38,6 +40,21 @@ jest.mock('react-router-dom', () => ({
     ...jest.requireActual('react-router-dom').useHistory(),
     push: mockPush,
   }),
+}));
+// Capture the props CanvasList hands the import modal: the modal
+// reports the database passwords a bundle needs through the setters
+// it is given and reads the fields back to render the inputs, so
+// the wiring itself is what a regression here would break.
+const mockImportModalProps: ImportModelsModalProps[] = [];
+// Mock the modal's own module, not the `src/components` barrel:
+// spreading `jest.requireActual('src/components')` loads the whole
+// barrel from inside the mock factory, which cycles back into the
+// modules under test and can leave their imports undefined.
+jest.mock('src/components/ImportModal', () => ({
+  ImportModal: (props: ImportModelsModalProps) => {
+    mockImportModalProps.push(props);
+    return props.show ? <dialog open /> : null;
+  },
 }));
 jest.mock('src/middleware/realtime', () => ({
   connectRealtime: jest.fn(),
@@ -60,6 +77,7 @@ beforeEach(() => {
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
   mockPush.mockReset();
+  mockImportModalProps.length = 0;
   fetchMock.get('glob:*/api/v1/canvas/_info*', {
     permissions: ['can_write'],
   });
@@ -263,6 +281,68 @@ test('shares a canvas by setting its editors from the list row', async () => {
     method: 'PUT',
   });
   expect(JSON.parse(call.options.body as string)).toEqual({ editors: [7] });
+});
+
+test('offers import and per-row export with write and export permissions', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write', 'can_export'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.get('glob:*/api/v1/canvas/?*', { result: canvases, count: 2 });
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+  expect(await screen.findAllByTestId('export-action')).toHaveLength(2);
+
+  fireEvent.click(screen.getByTestId('import-button'));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+});
+
+test('keeps the import modal password and SSH tunnel fields in state', async () => {
+  // A bundle whose database needs a password stops at the modal's
+  // password prompt; the fields it asks for must round-trip through
+  // CanvasList state, as they do on DashboardList, or no password
+  // input ever renders and the import cannot continue.
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+  fireEvent.click(screen.getByTestId('import-button'));
+  await screen.findByRole('dialog');
+
+  const latest = () => mockImportModalProps[mockImportModalProps.length - 1];
+  const file = 'databases/examples.yaml';
+  const rounds: Array<
+    [() => string[] | undefined, ((fields: string[]) => void) | undefined]
+  > = [
+    [() => latest().passwordFields, latest().setPasswordFields],
+    [
+      () => latest().sshTunnelPasswordFields,
+      latest().setSSHTunnelPasswordFields,
+    ],
+    [
+      () => latest().sshTunnelPrivateKeyFields,
+      latest().setSSHTunnelPrivateKeyFields,
+    ],
+    [
+      () => latest().sshTunnelPrivateKeyPasswordFields,
+      latest().setSSHTunnelPrivateKeyPasswordFields,
+    ],
+  ];
+  rounds.forEach(([fields, setFields]) => {
+    expect(fields()).toEqual([]);
+    expect(setFields).toBeInstanceOf(Function);
+    act(() => setFields?.([file]));
+    expect(fields()).toEqual([file]);
+  });
+  expect(latest().encryptedExtraFields).toEqual([]);
+  expect(latest().setEncryptedExtraFields).toBeInstanceOf(Function);
+  act(() =>
+    latest().setEncryptedExtraFields?.([{ fileName: file, fields: [] }]),
+  );
+  expect(latest().encryptedExtraFields).toEqual([
+    { fileName: file, fields: [] },
+  ]);
 });
 
 test('offers duplicate only to editors, then opens the copy', async () => {

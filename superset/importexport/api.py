@@ -201,8 +201,12 @@ class ImportExportRestApi(BaseSupersetApi):
                         type: string
                       warnings:
                         description: >-
-                          fields skipped because this Superset version doesn't
-                          recognise them, as `<file>: <field path>`
+                          import warnings: fields skipped because this
+                          Superset version doesn't recognise them, as
+                          `<file>: <field path>`, and canvas references
+                          that could not be resolved here (a deleted
+                          chart, dataset or saved widget, say) kept as
+                          placeholders, as full sentences
                         type: array
                         items:
                           type: string

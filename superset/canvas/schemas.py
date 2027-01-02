@@ -159,3 +159,39 @@ class CanvasPutSchema(DiscardIsManagedExternallyMixin, Schema):
     external_url = fields.String(
         allow_none=True, metadata={"description": external_url_description}
     )
+
+
+get_export_ids_schema = {
+    "type": "array",
+    "items": {"type": "integer"},
+    "example": [1, 2, 3],
+}
+
+
+class ImportV1CanvasSchema(Schema):
+    """One ``canvases/*.yaml`` file in an export bundle."""
+
+    uuid = fields.UUID(required=True)
+    title = fields.String(required=True, validate=Length(1, 500))
+    description = fields.String(allow_none=True)
+    # The definition as a mapping; its format version is checked against
+    # ``definition_version`` (and the supported version) on import.
+    definition = fields.Dict(required=True)
+    definition_version = fields.Integer(required=True)
+    slug = fields.String(
+        allow_none=True,
+        validate=[
+            Length(1, 255),
+            Regexp(
+                r"^(?!\d+$)(?!list$)[\w-]+$",
+                error="Use letters, digits, - and _; not all digits, not 'list'.",
+            ),
+        ],
+    )
+    css = fields.String(allow_none=True)
+    theme_uuid = fields.UUID(allow_none=True)
+    certified_by = fields.String(allow_none=True)
+    certification_details = fields.String(allow_none=True)
+    is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
+    external_url = fields.String(allow_none=True)
+    version = fields.String(required=True)

@@ -35,12 +35,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
-from superset.models.helpers import AuditMixinNullable, UUIDMixin
+from superset.models.helpers import AuditMixinNullable, ImportExportMixin
 from superset.subjects.models import canvas_editors, canvas_viewers, Subject
 from superset.utils import core as utils, json
 
 
-class Canvas(AuditMixinNullable, UUIDMixin, Model):
+class Canvas(AuditMixinNullable, ImportExportMixin, Model):
     """
     A canvas and its placements of widget instances.
 
@@ -96,6 +96,22 @@ class Canvas(AuditMixinNullable, UUIDMixin, Model):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+    # The portable content of a canvas. Sharing (editors/viewers), the
+    # operation log and the revision counter are local to one environment
+    # and are not exported; the theme travels by UUID as ``theme_uuid``.
+    export_fields = [
+        "title",
+        "description",
+        "definition",
+        "definition_version",
+        "slug",
+        "css",
+        "certified_by",
+        "certification_details",
+        "is_managed_externally",
+        "external_url",
+    ]
 
     def __repr__(self) -> str:
         return f"Canvas<{self.id}>"

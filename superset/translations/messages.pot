@@ -3686,6 +3686,9 @@ msgstr ""
 msgid "Canvas could not be updated."
 msgstr ""
 
+msgid "Canvas imported"
+msgstr ""
+
 msgid "Canvas parameters are invalid."
 msgstr ""
 
@@ -7978,6 +7981,9 @@ msgstr ""
 msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
+msgid "Export canvas"
+msgstr ""
+
 msgid "Export dashboards?"
 msgstr ""
 
@@ -9278,6 +9284,12 @@ msgstr ""
 msgid "Import annotation layer failed for an unknown reason"
 msgstr ""
 
+msgid "Import canvas failed for an unknown reason"
+msgstr ""
+
+msgid "Import canvases"
+msgstr ""
+
 msgid "Import chart failed for an unknown reason"
 msgstr ""
 
@@ -9326,6 +9338,10 @@ msgstr ""
 
 #, python-format
 msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
+msgstr ""
+
+#, python-format
+msgid "Imported with warnings: %s"
 msgstr ""
 
 msgid "In"
@@ -17359,6 +17375,9 @@ msgstr ""
 msgid "The password reset was successful"
 msgstr ""
 
+msgid "The passwords for the databases below are needed in order to import them together with the canvases. Please note that the \"Certificate\" section of the database configuration is not present in export files, and should be added manually after the import if it is needed."
+msgstr ""
+
 msgid "The passwords for the databases below are needed in order to import them together with the charts. Please note that the \"Certificate\" section of the database configuration is not present in export files, and should be added manually after the import if it is needed."
 msgstr ""
 
@@ -18124,6 +18143,9 @@ msgstr ""
 msgid "There was an issue exporting the selected %s"
 msgstr ""
 
+msgid "There was an issue exporting the selected canvases"
+msgstr ""
+
 msgid "There was an issue exporting the selected charts"
 msgstr ""
 
@@ -18525,6 +18547,9 @@ msgid "This field is used as a unique identifier to attach the metric to charts.
 msgstr ""
 
 msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
+msgid "This file is not a supported canvas export. Re-export the canvas from a compatible Superset version, then retry with the new ZIP file."
 msgstr ""
 
 msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
@@ -20936,6 +20961,9 @@ msgstr ""
 msgid "You are editing a query from the virtual dataset "
 msgstr ""
 
+msgid "You are importing one or more canvases that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
+msgstr ""
+
 msgid "You are importing one or more charts that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
 msgstr ""
 
@@ -21593,6 +21621,9 @@ msgstr ""
 
 #, python-format
 msgid "cannot exceed %s"
+msgstr ""
+
+msgid "canvas"
 msgstr ""
 
 msgid "canvases"

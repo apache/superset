@@ -19445,7 +19445,7 @@
                       "type": "string"
                     },
                     "warnings": {
-                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "description": "import warnings: fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`, and canvas references that could not be resolved here (a deleted chart, dataset or saved widget, say) kept as placeholders, as full sentences",
                       "items": {
                         "type": "string"
                       },
@@ -20146,6 +20146,66 @@
         ]
       }
     },
+    "/api/v1/canvas/export/": {
+      "get": {
+        "parameters": [
+          {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get_export_ids_schema"
+                }
+              }
+            },
+            "in": "query",
+            "name": "q"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Canvas export"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Download canvases as YAML files",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
     "/api/v1/canvas/from_dashboard/{id_or_slug}": {
       "post": {
         "description": "Copies the dashboard's layout, charts, native filters and settings into a new canvas and leaves the dashboard as it is. The charts stay the same saved charts. Anything the canvas does not model, such as cross-filtering, is listed in `report` rather than blocking the conversion.",
@@ -20231,6 +20291,107 @@
           }
         ],
         "summary": "Create a canvas showing what a dashboard shows",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/import/": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "encrypted_extra_secrets": {
+                    "description": "JSON map of sensitive values for masked_encrypted_extra fields, keyed by file path in the bundle.",
+                    "type": "string"
+                  },
+                  "formData": {
+                    "description": "upload file (ZIP)",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
+                  "overwrite": {
+                    "description": "overwrite existing canvases and widgets?",
+                    "type": "boolean"
+                  },
+                  "overwrite_all": {
+                    "description": "overwrite all existing assets within the canvas?",
+                    "type": "boolean"
+                  },
+                  "passwords": {
+                    "description": "JSON map of passwords for each featured database in the ZIP file, keyed by its path in the bundle.",
+                    "type": "string"
+                  },
+                  "ssh_tunnel_passwords": {
+                    "description": "JSON map of passwords for each ssh_tunnel associated to a featured database in the ZIP file, keyed by its path in the bundle.",
+                    "type": "string"
+                  },
+                  "ssh_tunnel_private_key_passwords": {
+                    "description": "JSON map of private_key_passwords for each ssh_tunnel associated to a featured database in the ZIP file, keyed by its path in the bundle.",
+                    "type": "string"
+                  },
+                  "ssh_tunnel_private_keys": {
+                    "description": "JSON map of private_keys for each ssh_tunnel associated to a featured database in the ZIP file, keyed by its path in the bundle.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "warnings": {
+                      "description": "import warnings: fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`, and references that could not be resolved here (a deleted chart, dataset or saved widget, say) kept as placeholders, as full sentences",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Canvas import result"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Import canvases from a ZIP file",
         "tags": [
           "Canvases"
         ]

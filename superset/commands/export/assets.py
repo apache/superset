@@ -23,6 +23,7 @@ import yaml
 from superset import security_manager
 from superset.commands.annotation_layer.export import ExportAnnotationLayersCommand
 from superset.commands.base import BaseCommand
+from superset.commands.canvas.export import ExportCanvasesCommand
 from superset.commands.chart.export import ExportChartsCommand
 from superset.commands.dashboard.export import ExportDashboardsCommand
 from superset.commands.database.export import ExportDatabasesCommand
@@ -34,6 +35,7 @@ from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.dataset import DatasetDAO
 from superset.dashboards.dataset_references import dashboard_dataset_ids
+from superset.extensions import feature_flag_manager
 from superset.utils import json
 from superset.utils.core import DatasourceType
 from superset.utils.dict_import_export import EXPORT_VERSION
@@ -43,8 +45,8 @@ METADATA_FILE_NAME = "metadata.yaml"
 
 class ExportAssetsCommand(BaseCommand):
     """
-    Command that exports all databases, datasets, charts, dashboards, saved queries
-    and annotation layers.
+    Command that exports all databases, datasets, charts, dashboards, saved
+    queries, annotation layers and canvases.
     """
 
     def run(self) -> Iterator[tuple[str, Callable[[], str]]]:
@@ -68,6 +70,13 @@ class ExportAssetsCommand(BaseCommand):
         # Annotation, and chart files leave those references out otherwise.
         if security_manager.can_access("can_read", "Annotation"):
             commands.append(ExportAnnotationLayersCommand)
+        # Canvases exist only behind the CANVAS flag; their saved widgets
+        # and theme travel with them (see ExportCanvasesCommand), while the
+        # charts and datasets they reference are already in the bundle.
+        if feature_flag_manager.is_feature_enabled(
+            "CANVAS"
+        ) and security_manager.can_access("can_read", "Canvas"):
+            commands.append(ExportCanvasesCommand)
 
         dashboard_ids: list[int | str] = []
         chart_ids: list[int | str] = []

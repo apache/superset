@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from superset import db
 from superset.daos.base import BaseDAO
 from superset.widgets.filters import WidgetFilter
 from superset.widgets.models import Widget
@@ -21,3 +22,14 @@ from superset.widgets.models import Widget
 
 class WidgetDAO(BaseDAO[Widget]):
     base_filter = WidgetFilter
+
+    @staticmethod
+    def lock(widget_id: int) -> Widget:
+        """Reload the widget row under a write lock for the transaction."""
+        return (
+            db.session.query(Widget)
+            .filter(Widget.id == widget_id)
+            .with_for_update()
+            .populate_existing()
+            .one()
+        )
