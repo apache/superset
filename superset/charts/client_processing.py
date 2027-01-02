@@ -603,7 +603,9 @@ def _date_cell(series: pd.Series, aggfunc: str) -> Any:
     """Reduce the dates of one cell, which is a single one unless labels collide."""
     if len(series) == 1:
         return series.iloc[0]
-    return _summarize_dates(aggfunc, series.to_frame(), axis=0).iloc[0]
+    picked = _summarize_dates(aggfunc, series.to_frame(), axis=0).iloc[0]
+    # ``pivot_table`` drops a row whose cells are all missing, so mark a blank one
+    return "SUPERSET_PANDAS_NAN" if pd.isna(picked) else picked
 
 
 def _date_text(value: Any) -> Any:

@@ -8786,6 +8786,43 @@ def test_pivot_date_metric_first_beside_numbers() -> None:
     assert total_row[("MAX(ordered_at)", "Web")] == pd.Timestamp("2026-03-01 08:30")
 
 
+@pytest.mark.parametrize("totals", [True, False])
+@pytest.mark.parametrize(
+    "metric,aggregate_function",
+    [
+        (_simple_metric("MAX", "ordered_at"), "Sum"),
+        (_simple_metric("MAX", "ordered_at"), "Average"),
+        # A saved metric: only the database knows how to total it
+        ("MAX(ordered_at)", "Metric"),
+    ],
+)
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.XLSX, ChartDataResultFormat.CSV]
+)
+def test_pivot_date_metric_keeps_a_row_of_merged_labels(
+    result_format: ChartDataResultFormat,
+    metric: Any,
+    aggregate_function: str,
+    totals: bool,
+) -> None:
+    """A file reads empty text and NULL back as one label: its row stays, blank."""
+    df = pd.concat([_orders_df(), _orders_df().iloc[:2]], ignore_index=True)
+    df["region"] = ["East", "East", "", "", None, None]
+    form_data = _orders_form_data(
+        metric,
+        aggregateFunction=aggregate_function,
+        rowTotals=totals,
+        colTotals=totals,
+    )
+
+    output = _export_orders(df, form_data, result_format)
+
+    cells = output[["MAX(ordered_at) Shop", "MAX(ordered_at) Web"]]
+    assert cells.loc["East"].notna().all()
+    assert len(output) == (3 if totals else 2)
+    assert cells.iloc[1].isna().all()
+
+
 def test_pivot_date_metric_totals_come_from_the_database() -> None:
     """A saved date metric is totalled by the database, like any other."""
     dates = pd.to_datetime([f"2026-01-{day:02}" for day in range(1, 7)])
