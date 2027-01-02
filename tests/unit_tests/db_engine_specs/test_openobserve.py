@@ -123,16 +123,16 @@ def test_time_grain_expressions(time_grain: str | None, expected: str) -> None:
 @pytest.mark.parametrize(
     "pdf,time_grain,expected",
     [
-        ("epoch_us", None, "to_timestamp_micros(ts)"),
-        ("epoch_us", "PT1H", "date_trunc('hour', to_timestamp_micros(ts))"),
+        ("epoch_us", None, "to_timestamp_micros(ts::BIGINT)"),
+        ("epoch_us", "PT1H", "date_trunc('hour', to_timestamp_micros(ts::BIGINT))"),
         (
             "epoch_us",
             "PT5M",
-            "date_bin(INTERVAL '5 minutes', to_timestamp_micros(ts), "
+            "date_bin(INTERVAL '5 minutes', to_timestamp_micros(ts::BIGINT), "
             "TIMESTAMP '1970-01-01 00:00:00')",
         ),
-        ("epoch_ms", "P1D", "date_trunc('day', to_timestamp_millis(ts))"),
-        ("epoch_s", "P1D", "date_trunc('day', to_timestamp_seconds(ts))"),
+        ("epoch_ms", "P1D", "date_trunc('day', to_timestamp_millis(ts::BIGINT))"),
+        ("epoch_s", "P1D", "date_trunc('day', to_timestamp_seconds(ts::BIGINT))"),
     ],
 )
 def test_epoch_columns_are_converted_before_truncating(
