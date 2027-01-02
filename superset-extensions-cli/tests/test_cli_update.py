@@ -171,3 +171,29 @@ def test_update_rejects_invalid_version(
     # Verify extension.json was not modified
     ext = read_json(isolated_filesystem / "extension.json")
     assert ext["version"] == "1.0.0"
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("broken", ["backend/pyproject.toml", "frontend/package.json"])
+def test_update_checks_metadata_before_writing(
+    cli_runner, isolated_filesystem, extension_with_versions, broken
+):
+    extension_with_versions(
+        isolated_filesystem, frontend_version="1.0.0", backend_version="1.0.0"
+    )
+    (isolated_filesystem / broken).write_text("[")
+    files = [
+        isolated_filesystem / path
+        for path in (
+            "extension.json",
+            "frontend/package.json",
+            "backend/pyproject.toml",
+        )
+    ]
+    original = [path.read_bytes() for path in files]
+
+    result = cli_runner.invoke(app, ["update", "--version", "2.0.0"])
+
+    assert result.exit_code != 0
+    assert broken in result.output
+    assert [path.read_bytes() for path in files] == original
