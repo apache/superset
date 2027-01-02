@@ -37,10 +37,26 @@ interface ParcoordChart {
   shadows(): ParcoordChart;
   reorderable(): ParcoordChart;
   brushMode(mode: string): ParcoordChart;
+  brushExtents(): Record<string, number[]>;
+  brushExtents(extents: Record<string, number[]>): void;
+  yscale: Record<
+    string,
+    {
+      domain?: () => unknown[];
+      invert?: (y: number) => number | Date;
+      rangeExtent?: () => [number, number];
+    }
+  >;
   highlight(d: Record<string, unknown>[]): void;
   unhighlight(): void;
   on(event: string, callback: Function): void;
 }
+interface ChartInstanceState {
+  chart: ParcoordChart;
+  data: Record<string, unknown>[];
+  cols: string[];
+}
+const chartInstances = new WeakMap<HTMLElement, ChartInstanceState>();
 
 interface ParallelCoordinatesProps {
   data: Record<string, unknown>[];
@@ -110,6 +126,15 @@ function ParallelCoordinates(
     return isDarkMode ? brightenForDarkMode(baseColor) : baseColor;
   };
 
+  const previousState = chartInstances.get(element);
+  const sameDimensions =
+    previousState?.cols.length === cols.length &&
+    previousState.cols.every((col, index) => col === cols[index]);
+
+  const previousExtents =
+    previousState?.data === data && sameDimensions
+      ? previousState.chart.brushExtents()
+      : {};
   const container = d3
     .select(element)
     .classed('superset-legacy-chart-parallel-coordinates', true);
@@ -135,6 +160,7 @@ function ParallelCoordinates(
     .shadows()
     .reorderable()
     .brushMode('1D-axes');
+  chartInstances.set(element, { chart, data, cols: [...cols] });
 
   if (showDatatable) {
     // create data table, row hover highlighting
@@ -154,7 +180,8 @@ function ParallelCoordinates(
       });
     // update data table on brush event
     chart.on('brush', (d: Record<string, unknown>[]) => {
-      d3.select('.grid')
+      container
+        .select('.grid')
         .datum(d)
         .call(grid)
         .selectAll('.row')
@@ -165,6 +192,46 @@ function ParallelCoordinates(
           mouseout: chart.unhighlight,
         });
     });
+  }
+
+  if (Object.keys(previousExtents).length > 0) {
+    const validExtents = Object.fromEntries(
+      Object.entries(previousExtents)
+        .filter(([dimension]) => cols.includes(dimension))
+        .map(([dimension, extent]): [string, number[]] => {
+          const newAxis = chart.yscale?.[dimension];
+          if (!newAxis || newAxis.invert) {
+            return [dimension, extent];
+          }
+          const oldAxis = previousState?.chart.yscale?.[dimension];
+          if (
+            typeof oldAxis?.rangeExtent !== 'function' ||
+            typeof newAxis.rangeExtent !== 'function'
+          ) {
+            return [dimension, extent];
+          }
+          const [oldTop, oldBottom] = oldAxis.rangeExtent();
+          const [top, bottom] = newAxis.rangeExtent();
+          const oldSpan = oldBottom - oldTop;
+          if (oldSpan === 0) {
+            return [dimension, extent];
+          }
+          const ratio = (bottom - top) / oldSpan;
+          const scaled = extent.map(y => (y - oldTop) * ratio);
+          const flipped = oldAxis.domain?.()[0] !== newAxis.domain?.()[0];
+
+          return [
+            dimension,
+            flipped
+              ? scaled.map(y => bottom - y).reverse()
+              : scaled.map(y => top + y),
+          ];
+        }),
+    );
+
+    if (Object.keys(validExtents).length > 0) {
+      chart.brushExtents(validExtents);
+    }
   }
 }
 
