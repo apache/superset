@@ -225,6 +225,9 @@ This setting only applies to requests detected as native filter option queries. 
 over the per-chart/dataset/database timeouts, but not over an explicit per-request
 `custom_cache_timeout` override (e.g. "Force refresh").
 
+Skipping the cache needs the `can force refresh on Superset` permission, see
+[Force refresh permission](/admin-docs/security/#force-refresh-permission).
+
 ## Async Query Result Cache TTL
 
 When [Global Async Queries](/admin-docs/configuration/configuring-superset#feature-flags) is

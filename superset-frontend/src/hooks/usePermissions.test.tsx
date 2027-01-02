@@ -139,3 +139,15 @@ test('canDownload false when GRANULAR_EXPORT_CONTROLS enabled but no can_export_
   });
   expect(result.current.canDownload).toBe(false);
 });
+
+test('returns canForceRefresh based on can_force_refresh', () => {
+  isFeatureEnabled.mockReturnValue(false);
+  const withPerm = renderHook(() => usePermissions(), {
+    wrapper: createWrapper({ Viewer: [['can_force_refresh', 'Superset']] }),
+  });
+  expect(withPerm.result.current.canForceRefresh).toBe(true);
+  const withoutPerm = renderHook(() => usePermissions(), {
+    wrapper: createWrapper(rolesWithAllPerms),
+  });
+  expect(withoutPerm.result.current.canForceRefresh).toBe(false);
+});

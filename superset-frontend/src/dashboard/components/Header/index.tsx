@@ -46,6 +46,7 @@ import {
 } from '@superset-ui/core/components';
 import { findPermission } from 'src/utils/findPermission';
 import { useIsMobile } from 'src/hooks/useIsMobile';
+import { usePermissions } from 'src/hooks/usePermissions';
 import { safeStringify } from 'src/utils/safeStringify';
 import Subject from 'src/types/Subject';
 import { DashboardLayout, RootState } from 'src/dashboard/types';
@@ -247,6 +248,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
   const isMobile = useIsMobile();
+  const { canForceRefresh } = usePermissions();
   const [didNotifyMaxUndoHistoryToast, setDidNotifyMaxUndoHistoryToast] =
     useState(false);
   const [emphasizeUndo, setEmphasizeUndo] = useState(false);
@@ -727,7 +729,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   const titlePanelAdditionalItems = useMemo(
     () => [
       // The kebab menu's "Refresh dashboard" item covers this on mobile
-      !editMode && !isMobile && (
+      !editMode && !isMobile && canForceRefresh && (
         <RefreshButton key="refresh-button" onRefresh={forceRefresh} />
       ),
       !editMode && (
@@ -773,6 +775,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       userCanSaveAs,
       handlePauseToggle,
       forceRefresh,
+      canForceRefresh,
     ],
   );
 

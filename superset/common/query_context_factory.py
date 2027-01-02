@@ -122,6 +122,16 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         custom_cache_timeout: int | None = None,
         preserve_null_row_limit: bool = False,
     ) -> QueryContext:
+        # Skipping the cache, or choosing how long a result stays in it, makes the
+        # source run the query again, so both need a permission. Without it they
+        # are ignored rather than refused: a dashboard with auto refresh sends
+        # ``force`` on every tick and should keep showing its charts.
+        if (
+            force or custom_cache_timeout is not None
+        ) and not security_manager.can_force_refresh():
+            force = False
+            custom_cache_timeout = None
+
         datasource_model_instance = None
         if datasource:
             datasource_model_instance = self._convert_to_model(datasource)

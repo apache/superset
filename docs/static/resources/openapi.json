@@ -2138,7 +2138,7 @@
             "type": "string"
           },
           "custom_cache_timeout": {
-            "description": "Override the default cache timeout",
+            "description": "Override the default cache timeout. Ignored without the `can force refresh on Superset` permission.",
             "nullable": true,
             "type": "integer"
           },
@@ -2146,7 +2146,7 @@
             "$ref": "#/components/schemas/ChartDataDatasource"
           },
           "force": {
-            "description": "Should the queries be forced to load from the source. Default: `false`",
+            "description": "Should the queries be forced to load from the source. Ignored without the `can force refresh on Superset` permission. Default: `false`",
             "nullable": true,
             "type": "boolean"
           },
@@ -22355,7 +22355,7 @@
             }
           },
           {
-            "description": "Should the queries be forced to load from the source",
+            "description": "Should the queries be forced to load from the source. Ignored without the `can force refresh on Superset` permission.",
             "in": "query",
             "name": "force",
             "schema": {

@@ -1780,7 +1780,10 @@ class ChartDataQueryContextSchema(Schema):
     datasource = fields.Nested(ChartDataDatasourceSchema, required=True)
     queries = fields.List(fields.Nested(ChartDataQueryObjectSchema), required=True)
     custom_cache_timeout = fields.Integer(
-        metadata={"description": "Override the default cache timeout"},
+        metadata={
+            "description": "Override the default cache timeout. Ignored without the "
+            "`can force refresh on Superset` permission."
+        },
         required=False,
         allow_none=True,
     )
@@ -1788,6 +1791,7 @@ class ChartDataQueryContextSchema(Schema):
     force = fields.Boolean(
         metadata={
             "description": "Should the queries be forced to load from the source. "
+            "Ignored without the `can force refresh on Superset` permission. "
             "Default: `false`"
         },
         allow_none=True,

@@ -18,7 +18,7 @@
  */
 
 import { isValidElement } from 'react';
-import { render, screen } from '@superset-ui/core/spec';
+import { render, screen, userEvent } from '@superset-ui/core/spec';
 import { CachedLabel } from '.';
 import type { CacheLabelProps } from './types';
 
@@ -38,4 +38,19 @@ test('CachedLabel renders', () => {
 
   const label = screen.getByText(/cached/i);
   expect(label).toBeVisible();
+});
+
+test('CachedLabel offers a refresh only when it has a click handler', async () => {
+  const { rerender } = render(setup(defaultProps));
+  expect(screen.getByRole('button')).toBeInTheDocument();
+  await userEvent.hover(screen.getByText('Cached'));
+  expect(await screen.findByTestId('tooltip-content')).toHaveTextContent(
+    'Click to force-refresh',
+  );
+
+  rerender(setup({ cachedTimestamp: '2017-01-01' }));
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  expect(screen.getByTestId('tooltip-content')).not.toHaveTextContent(
+    'Click to force-refresh',
+  );
 });

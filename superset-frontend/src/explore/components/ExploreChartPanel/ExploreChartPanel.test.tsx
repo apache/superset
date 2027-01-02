@@ -162,7 +162,12 @@ test('should render cached button and call expected actions', async () => {
       updateQueryFormData,
     },
   });
-  render(<ChartContainer {...props} />, { useRedux: true });
+  render(<ChartContainer {...props} />, {
+    useRedux: true,
+    initialState: {
+      user: { roles: { Viewer: [['can_force_refresh', 'Superset']] } },
+    },
+  });
 
   const cached = await screen.findByText('Cached');
   expect(cached).toBeInTheDocument();
@@ -171,6 +176,18 @@ test('should render cached button and call expected actions', async () => {
   expect(setForceQuery).toHaveBeenCalledTimes(1);
   expect(postChartFormData).toHaveBeenCalledTimes(1);
   expect(updateQueryFormData).toHaveBeenCalledTimes(1);
+});
+
+test('the cached label does not refresh without the permission', async () => {
+  const postChartFormData = jest.fn();
+  const props = createProps({ actions: { postChartFormData } });
+  render(<ChartContainer {...props} />, {
+    useRedux: true,
+    initialState: { user: { roles: { Viewer: [['can_read', 'Chart']] } } },
+  });
+
+  await userEvent.click(await screen.findByText('Cached'));
+  expect(postChartFormData).not.toHaveBeenCalled();
 });
 
 test('should hide cached button', async () => {

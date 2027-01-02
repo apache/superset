@@ -250,7 +250,9 @@ class ChartDataRestApi(ChartRestApi):
               type: string
           - in: query
             name: force
-            description: Should the queries be forced to load from the source
+            description: >-
+              Should the queries be forced to load from the source. Ignored without
+              the `can force refresh on Superset` permission.
             schema:
                 type: boolean
           - in: query
@@ -724,8 +726,9 @@ class ChartDataRestApi(ChartRestApi):
         Execute command as an async query.
         """
         # First, look for the chart query results in the cache,
-        # but only if we're not forcing a refresh.
-        if not form_data.get("force"):
+        # but only if we're not forcing a refresh. The query context drops
+        # ``force`` for a user who may not force one.
+        if not (form_data.get("force") and command.query_context.force):
             try:
                 result = command.execute(force_cached=True)
                 if result is not None:

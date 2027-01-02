@@ -43,6 +43,7 @@ import { logging } from '@apache-superset/core/utils';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import useEventCallback from 'src/hooks/useEventCallback';
+import { usePermissions } from 'src/hooks/usePermissions';
 import { ExploreStandaloneMode } from 'src/explore/constants';
 import { Loading } from '@superset-ui/core/components';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
@@ -329,6 +330,7 @@ const ExploreChartPanel = ({
     setSplitSizes(sizes);
   }, []);
 
+  const { canForceRefresh } = usePermissions();
   const refreshCachedQuery = useCallback(() => {
     if (isQueryAllowed && !isQueryAllowed()) {
       return;
@@ -584,7 +586,9 @@ const ExploreChartPanel = ({
               <ChartPills
                 chartUpdateStartTime={chart.chartUpdateStartTime}
                 chartUpdateEndTime={chart.chartUpdateEndTime ?? 0}
-                refreshCachedQuery={refreshCachedQuery}
+                refreshCachedQuery={
+                  canForceRefresh ? refreshCachedQuery : undefined
+                }
                 rowLimit={formData?.row_limit ?? 0}
                 {...(chart.queriesResponse && {
                   queriesResponse: chart.queriesResponse,
@@ -629,6 +633,7 @@ const ExploreChartPanel = ({
       chart.chartUpdateStartTime,
       chart.chartUpdateEndTime,
       refreshCachedQuery,
+      canForceRefresh,
       formData?.row_limit,
       formData?.matrixify_mode_rows,
       formData?.matrixify_mode_columns,

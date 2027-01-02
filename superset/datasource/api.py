@@ -563,7 +563,10 @@ class DatasourceRestApi(BaseSupersetApi):
         #   isolation so different inputs never collide.
         # - ``semantic_result_version`` — opt-in producer guarantee, omitted
         #   for SDK-default providers to preserve their legacy key bytes.
-        force: bool = parse_boolean_string(request.args.get("force"))
+        force: bool = (
+            parse_boolean_string(request.args.get("force"))
+            and security_manager.can_force_refresh()
+        )
         try:
             time_window = column_values_window(datasource)
         except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:

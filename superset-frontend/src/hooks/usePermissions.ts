@@ -79,6 +79,9 @@ export const usePermissions = () => {
   const canViewTable = useSelector((state: RootState) =>
     findPermission('can_view_chart_as_table', 'Dashboard', state.user?.roles),
   );
+  const canForceRefresh = useSelector((state: RootState) =>
+    findPermission('can_force_refresh', 'Superset', state.user?.roles),
+  );
 
   return {
     canExplore,
@@ -97,5 +100,6 @@ export const usePermissions = () => {
     canGetDrillInfo,
     canViewQuery,
     canViewTable,
+    canForceRefresh,
   };
 };

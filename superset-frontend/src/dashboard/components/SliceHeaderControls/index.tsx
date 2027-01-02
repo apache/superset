@@ -274,6 +274,7 @@ const SliceHeaderControls = (
     canGetDrillInfo,
     canViewQuery,
     canViewTable,
+    canForceRefresh,
     canExportImage: canExportImageGranular,
   } = usePermissions();
   // Data exports (CSV, Excel) follow `supersetCanDownload`. With
@@ -611,25 +612,31 @@ const SliceHeaderControls = (
   const contributedItems = useViews(ViewLocations.dashboard.chartActions);
 
   const newMenuItems: MenuItem[] = [
-    {
-      key: MenuKeys.ForceRefresh,
-      label: (
-        <Tooltip
-          title={queriedLabel ? `${t('Last queried at')}: ${queriedLabel}` : ''}
-          overlayStyle={{ maxWidth: 'none' }}
-        >
-          <div>
-            {t('Force refresh')}
-            <RefreshTooltip data-test="dashboard-slice-refresh-tooltip">
-              {refreshTooltip}
-            </RefreshTooltip>
-          </div>
-        </Tooltip>
-      ),
-      disabled: props.chartStatus === 'loading',
-      style: { height: 'auto', lineHeight: 'initial' },
-      'data-test': 'refresh-chart-menu-item', // Typescript hack to get around MenuItem type
-    } as any,
+    ...(canForceRefresh
+      ? [
+          {
+            key: MenuKeys.ForceRefresh,
+            label: (
+              <Tooltip
+                title={
+                  queriedLabel ? `${t('Last queried at')}: ${queriedLabel}` : ''
+                }
+                overlayStyle={{ maxWidth: 'none' }}
+              >
+                <div>
+                  {t('Force refresh')}
+                  <RefreshTooltip data-test="dashboard-slice-refresh-tooltip">
+                    {refreshTooltip}
+                  </RefreshTooltip>
+                </div>
+              </Tooltip>
+            ),
+            disabled: props.chartStatus === 'loading',
+            style: { height: 'auto', lineHeight: 'initial' },
+            'data-test': 'refresh-chart-menu-item', // Typescript hack to get around MenuItem type
+          } as any,
+        ]
+      : []),
     {
       key: MenuKeys.Fullscreen,
       label: fullscreenLabel,

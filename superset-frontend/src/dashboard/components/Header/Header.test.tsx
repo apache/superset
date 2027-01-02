@@ -100,7 +100,12 @@ const initialState = {
     isActive: true,
     lastName: 'admin',
     permissions: {},
-    roles: { Admin: [['menu_access', 'Manage']] },
+    roles: {
+      Admin: [
+        ['menu_access', 'Manage'],
+        ['can_force_refresh', 'Superset'],
+      ],
+    },
     userId: 1,
     username: 'admin',
   },
@@ -793,9 +798,23 @@ test('should refresh the charts', async () => {
       1: { latestQueryFormData: { metric: 'value' } },
     },
   });
+  expect(screen.getByTestId('refresh-button')).toBeInTheDocument();
   await openActionsDropdown();
   await userEvent.click(screen.getByText('Refresh dashboard'));
   expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
+test('does not offer a refresh without the permission', async () => {
+  setup({
+    user: {
+      ...initialState.user,
+      roles: { Viewer: [['menu_access', 'Manage']] },
+    },
+  });
+  expect(screen.queryByTestId('refresh-button')).not.toBeInTheDocument();
+  await openActionsDropdown();
+  expect(screen.getByText('Set auto-refresh')).toBeInTheDocument();
+  expect(screen.queryByText('Refresh dashboard')).not.toBeInTheDocument();
 });
 
 test('"Refresh dashboard" and "Set auto-refresh" are disabled while charts are loading', async () => {
@@ -1430,7 +1449,12 @@ const headerActionsMenuVisibilityCases = [
     stateOverrides: {
       user: {
         ...initialState.user,
-        roles: { Admin: [['can_write', 'Canvas']] },
+        roles: {
+          Admin: [
+            ['can_write', 'Canvas'],
+            ['can_force_refresh', 'Superset'],
+          ],
+        },
       },
     },
     visible: ['Refresh dashboard'],
