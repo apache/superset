@@ -22,6 +22,7 @@ import {
   epochTimeXYearsAgo,
   fDuration,
   extendedDayjs,
+  isDST,
   now,
 } from './dates';
 
@@ -83,4 +84,26 @@ test('epoch helpers return the current time and past timestamps', () => {
   } finally {
     jest.useRealTimers();
   }
+});
+
+describe('isDST', () => {
+  const jan = extendedDayjs.tz('2026-01-15', 'UTC');
+  const jul = extendedDayjs.tz('2026-07-15', 'UTC');
+
+  test('handles northern hemisphere zones', () => {
+    expect(isDST(jan, 'America/New_York')).toBe(false);
+    expect(isDST(jul, 'America/New_York')).toBe(true);
+  });
+
+  test('handles southern hemisphere zones', () => {
+    expect(isDST(jan, 'Australia/Sydney')).toBe(true);
+    expect(isDST(jul, 'Australia/Sydney')).toBe(false);
+    expect(isDST(jan, 'Australia/Lord_Howe')).toBe(true);
+    expect(isDST(jul, 'Australia/Lord_Howe')).toBe(false);
+  });
+
+  test('returns false for zones without DST', () => {
+    expect(isDST(jan, 'Asia/Kolkata')).toBe(false);
+    expect(isDST(jul, 'Asia/Kolkata')).toBe(false);
+  });
 });

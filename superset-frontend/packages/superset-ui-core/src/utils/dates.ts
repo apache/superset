@@ -126,7 +126,14 @@ export const epochTimeXYearsAgo = function (y: number): number {
 };
 
 export const isDST = function (date: Dayjs, timezoneName: string): boolean {
-  const standardOffset = dayjs.tz('2021-01-01', timezoneName).utcOffset();
-  const currentOffset = date.tz(timezoneName).utcOffset();
-  return currentOffset !== standardOffset;
+  const dateInZone = date.tz(timezoneName);
+  const year = dateInZone.year();
+  // Standard time is the smaller of the January/July offsets. January is
+  // not always standard time: southern-hemisphere zones are on daylight
+  // saving time then, so a fixed January reference inverts the result.
+  const standardOffset = Math.min(
+    dayjs.tz(`${year}-01-01`, timezoneName).utcOffset(),
+    dayjs.tz(`${year}-07-01`, timezoneName).utcOffset(),
+  );
+  return dateInZone.utcOffset() > standardOffset;
 };
