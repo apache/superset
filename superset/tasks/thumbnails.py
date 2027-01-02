@@ -34,6 +34,10 @@ from superset.utils.screenshots import (
 from superset.utils.urls import get_url_path
 from superset.utils.webdriver import WindowSize
 
+THUMBNAIL_QUEUE_UNAVAILABLE_MESSAGE = (
+    "The thumbnail task queue is temporarily unavailable. Please retry shortly."
+)
+
 logger = logging.getLogger(__name__)
 
 

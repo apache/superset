@@ -56,6 +56,7 @@ from flask_appbuilder.const import (
 )
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import gettext, ngettext
+from kombu.exceptions import OperationalError as KombuOperationalError
 from marshmallow import ValidationError
 from sqlalchemy.exc import DBAPIError
 from werkzeug.wrappers import Response as WerkzeugResponse
@@ -222,6 +223,7 @@ from superset.tasks.guest import get_current_guest_subscriber_key
 from superset.tasks.thumbnails import (
     cache_dashboard_screenshot,
     cache_dashboard_thumbnail,
+    THUMBNAIL_QUEUE_UNAVAILABLE_MESSAGE,
 )
 from superset.tasks.utils import get_current_user
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
@@ -3376,6 +3378,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: The task queue is temporarily unreachable
         """
         dashboard = cast(Dashboard, self.datamodel.get(pk, self._base_filters))
         if not dashboard:
@@ -3413,12 +3417,20 @@ class DashboardRestApi(
                 "Triggering thumbnail compute (dashboard id: %s) ASYNC",
                 str(dashboard.id),
             )
-            cache_dashboard_thumbnail.delay(
-                current_user=current_user,
-                dashboard_id=dashboard.id,
-                force=False,
-                cache_key=cache_key,
-            )
+            try:
+                cache_dashboard_thumbnail.delay(
+                    current_user=current_user,
+                    dashboard_id=dashboard.id,
+                    force=False,
+                    cache_key=cache_key,
+                )
+            except KombuOperationalError as ex:
+                logger.warning(
+                    "Could not enqueue thumbnail task (dashboard id: %s): %s",
+                    str(dashboard.id),
+                    str(ex),
+                )
+                return self.response(503, message=THUMBNAIL_QUEUE_UNAVAILABLE_MESSAGE)
             return self.response(
                 202,
                 cache_key=cache_key,

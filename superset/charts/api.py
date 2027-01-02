@@ -45,6 +45,7 @@ from flask_appbuilder.hooks import before_request
 from flask_appbuilder.models.filters import Filters
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
+from kombu.exceptions import OperationalError as KombuOperationalError
 from marshmallow import Schema, ValidationError
 from sqlalchemy import asc, case, desc
 from sqlalchemy.orm import Query
@@ -142,7 +143,10 @@ from superset.subjects.filters import (
     FilterRelatedSubjects,
     subject_type_filter,
 )
-from superset.tasks.thumbnails import cache_chart_thumbnail
+from superset.tasks.thumbnails import (
+    cache_chart_thumbnail,
+    THUMBNAIL_QUEUE_UNAVAILABLE_MESSAGE,
+)
 from superset.tasks.utils import get_current_user
 from superset.thumbnails.digest import prefetch_chart_digest_rls
 from superset.utils import json
@@ -1451,13 +1455,21 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # Leave force-less retries untouched: the worker must still see the
             # expired state and retain its last-good image if rendering fails.
             # Pre-writing fresh COMPUTING would make the worker skip the render.
-            cache_chart_thumbnail.delay(
-                current_user=get_current_user(),
-                chart_id=chart.id,
-                window_size=window_size,
-                thumb_size=thumb_size,
-                force=force,
-            )
+            try:
+                cache_chart_thumbnail.delay(
+                    current_user=get_current_user(),
+                    chart_id=chart.id,
+                    window_size=window_size,
+                    thumb_size=thumb_size,
+                    force=force,
+                )
+            except KombuOperationalError as ex:
+                logger.warning(
+                    "Could not enqueue screenshot task (chart id: %s): %s",
+                    str(chart.id),
+                    str(ex),
+                )
+                return self.response(503, message=THUMBNAIL_QUEUE_UNAVAILABLE_MESSAGE)
             return build_response(202)
         return build_response(200)
 
@@ -1622,11 +1634,19 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             )
             # Preserve a last-good image through retries. The worker rechecks the
             # expired state and discards retained bytes if their scope differs.
-            cache_chart_thumbnail.delay(
-                current_user=current_user,
-                chart_id=chart.id,
-                force=False,
-            )
+            try:
+                cache_chart_thumbnail.delay(
+                    current_user=current_user,
+                    chart_id=chart.id,
+                    force=False,
+                )
+            except KombuOperationalError as ex:
+                logger.warning(
+                    "Could not enqueue thumbnail task (chart id: %s): %s",
+                    str(chart.id),
+                    str(ex),
+                )
+                return self.response(503, message=THUMBNAIL_QUEUE_UNAVAILABLE_MESSAGE)
             return self.response(
                 202,
                 task_updated_at=cache_payload.get_timestamp(),
