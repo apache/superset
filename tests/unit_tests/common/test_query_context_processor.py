@@ -3712,6 +3712,48 @@ def test_ensure_totals_available_includes_decimal_metrics():
     assert "label" not in totals
 
 
+def test_ensure_totals_available_converts_text_metrics():
+    """A text MAX metric in the totals frame is summed, not left out."""
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    mock_datasource.uid = "test_datasource"
+    mock_datasource.database.db_engine_spec.engine = "postgresql"
+    mock_datasource.cache_timeout = None
+    mock_datasource.changed_on = None
+
+    main_query = QueryObject(
+        datasource=mock_datasource,
+        columns=["name"],
+        metrics=["max_zip"],
+        post_processing=[
+            {"operation": "contribution", "options": {"columns": ["max_zip"]}}
+        ],
+    )
+    totals_query = QueryObject(
+        datasource=mock_datasource, columns=[], metrics=["max_zip"], post_processing=[]
+    )
+
+    mock_query_context = MagicMock()
+    mock_query_context.queries = [main_query, totals_query]
+    mock_query_context.cache_values = {}
+    _wire_contribution_totals(mock_query_context)
+
+    mock_query_result = MagicMock()
+    mock_query_result.df = pd.DataFrame({"max_zip": ["77001"]})
+
+    processor = QueryContextProcessor(mock_query_context)
+    processor._qc_datasource = mock_datasource
+
+    with patch.object(
+        mock_query_context, "get_query_result", return_value=mock_query_result
+    ):
+        processor.ensure_totals_available()
+
+    totals = main_query.post_processing[0]["options"]["contribution_totals"]
+    assert totals == {"max_zip": 77001}
+
+
 def test_contribution_uses_decimal_totals_rather_than_zero():
     """End to end: the totals a Decimal metric produces yield real percentages."""
     from decimal import Decimal

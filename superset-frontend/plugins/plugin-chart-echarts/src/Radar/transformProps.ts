@@ -112,6 +112,16 @@ export function formatLabel({
   }
 }
 
+// Text MIN/MAX metrics arrive as numeric strings; convert them so they plot,
+// and leave null/undefined and non-numeric values untouched.
+const toNumericValue = (value: unknown): unknown => {
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : value;
+  }
+  return value;
+};
+
 export default function transformProps(
   chartProps: EchartsRadarChartProps,
 ): RadarChartTransformedProps {
@@ -266,7 +276,9 @@ export default function transformProps(
 
     // generate transformedData
     transformedData.push({
-      value: metricLabels.map(metricLabel => datum[metricLabel]),
+      value: metricLabels.map(metricLabel =>
+        toNumericValue(datum[metricLabel]),
+      ),
       name: joinedName,
       itemStyle: {
         color: colorFn(joinedName, sliceId),

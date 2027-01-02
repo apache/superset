@@ -5497,6 +5497,108 @@ def test_normalize_df_without_get_column_is_a_noop() -> None:
     assert result["ts"].tolist() == [1577836800, 1609459200]
 
 
+def _metric_datasource(columns: dict[str, GenericDataType]) -> MagicMock:
+    by_name = {
+        name: MagicMock(type_generic=type_generic, is_dttm=False, datetime_format=None)
+        for name, type_generic in columns.items()
+    }
+    datasource = _normalize_df_datasource(next(iter(by_name.values())))
+    datasource.enforce_numerical_metrics = True
+    datasource.columns = list(by_name.values())
+    datasource.get_column = by_name.get
+    return datasource
+
+
+def _simple_metric(aggregate: str, column_name: str) -> AdhocMetric:
+    return {
+        "expressionType": "SIMPLE",
+        "aggregate": aggregate,
+        "column": {"column_name": column_name},
+    }
+
+
+@pytest.mark.parametrize("aggregate", ["MIN", "MAX"])
+@pytest.mark.parametrize("dtype", [object, "str"])
+def test_normalize_df_keeps_min_max_of_string_column_as_text(
+    aggregate: str, dtype: Any
+) -> None:
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+
+    datasource = _metric_datasource({"zip": GenericDataType.STRING})
+    query_object = QueryObject(
+        datasource=datasource,
+        columns=["store"],
+        metrics=[_simple_metric(aggregate, "zip")],
+    )
+    label = f"{aggregate}(zip)"
+    df = pd.DataFrame(
+        {
+            "store": ["Boston", "Houston"],
+            label: pd.Series(["02108", "77001"], dtype=dtype),
+        }
+    )
+
+    result = datasource.normalize_df(df, query_object)
+
+    assert result[label].tolist() == ["02108", "77001"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"post_processing": [{"operation": "pivot"}]}, {"time_offsets": ["1 week ago"]}],
+)
+def test_normalize_df_converts_min_max_of_string_column_when_post_processed(
+    extra: dict[str, Any],
+) -> None:
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+
+    datasource = _metric_datasource({"zip": GenericDataType.STRING})
+    query_object = QueryObject(
+        datasource=datasource,
+        columns=["store"],
+        metrics=[_simple_metric("MAX", "zip")],
+        **extra,
+    )
+    df = pd.DataFrame(
+        {"store": ["Boston", "Houston"], "MAX(zip)": pd.Series(["2108", "77001"])}
+    )
+
+    result = datasource.normalize_df(df, query_object)
+
+    assert result["MAX(zip)"].tolist() == [2108, 77001]
+
+
+def test_normalize_df_converts_numeric_metrics_returned_as_text() -> None:
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+
+    datasource = _metric_datasource(
+        {"zip": GenericDataType.STRING, "qty": GenericDataType.NUMERIC}
+    )
+    query_object = QueryObject(
+        datasource=datasource,
+        columns=["store"],
+        metrics=[_simple_metric("SUM", "zip"), _simple_metric("MAX", "qty")],
+    )
+    df = pd.DataFrame(
+        {
+            "store": ["Boston", "Houston"],
+            "SUM(zip)": pd.Series(["2108", "77001"], dtype=object),
+            "MAX(qty)": pd.Series(["10", "20"], dtype=object),
+        }
+    )
+
+    result = datasource.normalize_df(df, query_object)
+
+    assert result["SUM(zip)"].tolist() == [2108, 77001]
+    assert result["MAX(qty)"].tolist() == [10, 20]
+
+
 def test_normalize_df_normalizes_base_axis_temporal_columns() -> None:
     """The aggregated path: a base-axis temporal column is normalized, and the
     raw-column pass does not re-add it (it is already collected)."""
@@ -8514,6 +8616,83 @@ def _date_range_comparison_frame(
         result = table.processing_time_offsets(main_df.copy(), query_object)
 
     return main_df, result["df"]
+
+
+def test_time_comparison_converts_text_max_metric_to_numbers(
+    database: Database,
+) -> None:
+    """
+    The shifted frame of a time comparison carries its text MIN/MAX metric as
+    numbers, because the comparison query's own copy has no time offsets and
+    keeps that metric as text.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="zip", type="TEXT"),
+        ],
+    )
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "ts",
+                "sqlExpression": "ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            }
+        ],
+        metrics=[
+            {
+                "expressionType": "SIMPLE",
+                "aggregate": "MAX",
+                "column": {"column_name": "zip"},
+            }
+        ],
+        row_limit=1000,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-15",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {"ts": pd.date_range("2026-06-12", periods=3, freq="D"), "MAX(zip)": [1, 2, 3]}
+    )
+    shifted_df = pd.DataFrame(
+        {
+            "ts": pd.date_range("2026-06-05", periods=3, freq="D"),
+            "MAX(zip)": pd.Series(["02108", "77001", "10001"], dtype=object),
+        }
+    )
+
+    with patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=shifted_df,
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        ),
+    ):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    assert result["df"]["MAX(zip)__1 week ago"].tolist() == [2108, 77001, 10001]
 
 
 @with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)

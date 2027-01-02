@@ -793,6 +793,32 @@ def test_inject_contribution_totals_includes_decimal_metrics(
     assert "label" not in totals
 
 
+def test_inject_contribution_totals_converts_text_max_metric(
+    mocker: MockerFixture,
+) -> None:
+    """A text MAX/MIN metric in the cached totals frame is summed as numbers."""
+    from superset.tasks.async_queries import _inject_contribution_totals
+
+    cache = mocker.MagicMock()
+    cache.is_loaded = True
+    cache.df = pd.DataFrame({"text_max": ["40"], "label": ["total"]})
+    mocker.patch(
+        "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+        return_value=cache,
+    )
+
+    query_obj = mocker.MagicMock()
+    query_obj.post_processing = [
+        {"operation": "contribution", "options": {"columns": ["text_max"]}}
+    ]
+
+    _inject_contribution_totals(query_obj, "totals-cache-key")
+
+    totals = query_obj.post_processing[0]["options"]["contribution_totals"]
+    assert totals == {"text_max": 40}
+    assert "label" not in totals
+
+
 @pytest.mark.usefixtures("skip_async_query_event")
 @pytest.mark.parametrize("enabled", [False, True])
 def test_execute_semantic_query_refuses_disabled_worker(

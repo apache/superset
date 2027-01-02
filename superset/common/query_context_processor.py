@@ -45,6 +45,7 @@ from superset.common.query_actions import (
     get_query_results_with_timing,
     validate_raw_row_support,
 )
+from superset.common.utils.dataframe_utils import df_columns_to_num
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
     get_dataset_now,
@@ -1780,6 +1781,9 @@ class QueryContextProcessor:
                 )
             df = result.df
 
+        # Text MIN/MAX metrics come back as strings; the totals query has no
+        # post-processing, so convert them or they drop out of the sums.
+        df_columns_to_num(df, list(df.columns))
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
 
         for idx in queries_needing_totals:

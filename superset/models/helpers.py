@@ -3568,7 +3568,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         # Convert metrics to numerical values if enforced
         if getattr(self, "enforce_numerical_metrics", True):
-            dataframe_utils.df_metrics_to_num(df, query_object)
+            dataframe_utils.df_metrics_to_num(
+                df, query_object, getattr(self, "get_column", None)
+            )
 
         # Nullable integer dimensions beyond JS_MAX_INTEGER are set aside and put
         # back below: ``infer_objects`` would round them to float64.
@@ -4125,6 +4127,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     result.sql_shifted_temporal_labels,
                     **normalization_options,
                 )
+                # The clone carries no time offsets or post-processing, so its
+                # text MIN/MAX metrics were kept as text; the comparison needs
+                # them numeric, like the main frame's.
+                if getattr(self, "enforce_numerical_metrics", True):
+                    dataframe_utils.df_metrics_to_num(offset_metrics_df, query_object)
 
                 # 2. rename extra query columns
                 offset_metrics_df = offset_metrics_df.rename(columns=metrics_mapping)

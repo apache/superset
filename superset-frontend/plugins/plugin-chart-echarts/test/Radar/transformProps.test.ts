@@ -528,3 +528,21 @@ test('renders a NULL dimension as <NULL> in the legend, labels and tooltip', () 
   expect(tooltip.textContent).toContain('12');
   expect(tooltip.textContent).toContain('22');
 });
+
+test('plots numeric-string metric values from text MIN/MAX', () => {
+  const props = new ChartProps({
+    formData: {
+      ...formData,
+      columnConfig: {},
+      metrics: ['MAX(zip)', 'SUM(b)'],
+    },
+    width: 800,
+    height: 600,
+    queriesData: [{ data: [{ 'MAX(zip)': '50', 'SUM(b)': 100 }] }],
+    theme: supersetTheme,
+  });
+  const result = transformProps(props as EchartsRadarChartProps);
+  const series = result.echartOptions.series as RadarSeriesOption[];
+
+  expect((series[0].data as RadarSeriesData[])[0].value).toEqual([0.5, 1]);
+});

@@ -333,6 +333,36 @@ def test_apply_client_processing_temporal_pivot_totals(
     assert pd.to_numeric(output.iloc[:, -1]).tolist() == [3.0, 3.0, 6.0]
 
 
+def test_apply_client_processing_pivot_averages_text_numeric_metric() -> None:
+    """A metric that reached the pivot as numeric text (a text MIN/MAX) is
+    converted so the Average aggregation does not fail on strings."""
+    source = pd.DataFrame(
+        {
+            "region": ["east", "east", "west"],
+            "month": ["jan", "feb", "jan"],
+            "zip": ["10", "20", "30"],
+        }
+    )
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": source.to_dict("records"),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["month"],
+        "metrics": ["zip"],
+        "aggregateFunction": "Average",
+    }
+    query = apply_client_processing(result, form_data)["queries"][0]
+    output = pd.DataFrame(query["data"])
+    assert output["zip jan"].tolist() == ["10", "30"]
+
+
 def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() -> None:
     """A metric/column label absent from the query result is a bad request,
     not an unhandled 500."""
