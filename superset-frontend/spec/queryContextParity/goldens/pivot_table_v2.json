@@ -1,0 +1,173 @@
+{
+  "viz_type": "pivot_table_v2",
+  "cases": [
+    {
+      "name": "additive",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [
+          "country"
+        ],
+        "groupbyColumns": [
+          "gender"
+        ],
+        "metrics": [
+          "count",
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 10000,
+        "order_desc": true,
+        "aggregateFunction": "Sum",
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country",
+            "gender"
+          ],
+          "metrics": [
+            "count",
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    },
+    {
+      "name": "non_additive_with_totals",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [
+          "country"
+        ],
+        "groupbyColumns": [
+          "gender"
+        ],
+        "metrics": [
+          {
+            "expressionType": "SQL",
+            "sqlExpression": "AVG(price)",
+            "label": "avg_price"
+          }
+        ],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "order_desc": true,
+        "rowTotals": true,
+        "colTotals": true,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country",
+            "gender"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SQL",
+              "sqlExpression": "AVG(price)",
+              "label": "avg_price"
+            }
+          ],
+          "orderby": [
+            [
+              {
+                "expressionType": "SQL",
+                "sqlExpression": "AVG(price)",
+                "label": "avg_price"
+              },
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "grouping_sets": [
+            [],
+            [
+              "gender"
+            ],
+            [
+              "country"
+            ],
+            [
+              "country",
+              "gender"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

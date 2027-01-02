@@ -1,0 +1,180 @@
+{
+  "viz_type": "big_number",
+  "cases": [
+    {
+      "name": "trendline",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "big_number",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1D",
+        "metric": "count",
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "time_range": "Last month"
+      },
+      "queries": [
+        {
+          "time_range": "Last month",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1D",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            "count"
+          ],
+          "annotation_layers": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rolling",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "big_number",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1W",
+        "metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "rolling_type": "sum",
+        "rolling_periods": 4,
+        "adhoc_filters": [],
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1W",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1W",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "annotation_layers": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "SUM(num)": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "rolling",
+              "options": {
+                "rolling_type": "sum",
+                "window": 4,
+                "min_periods": 0,
+                "columns": {
+                  "SUM(num)": "SUM(num)"
+                }
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

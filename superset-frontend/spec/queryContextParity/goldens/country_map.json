@@ -1,0 +1,60 @@
+{
+  "viz_type": "country_map",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "country_map",
+        "entity": "iso_code",
+        "metric": "count",
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "iso_code"
+          ],
+          "metrics": [
+            "count"
+          ],
+          "annotation_layers": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "viz_type": "ag-grid-table",
+  "cases": [
+    {
+      "name": "aggregate",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "ag-grid-table",
+        "query_mode": "aggregate",
+        "groupby": [
+          "country"
+        ],
+        "metrics": [
+          "count",
+          {
+            "expressionType": "SQL",
+            "sqlExpression": "AVG(price)",
+            "label": "avg_price"
+          }
+        ],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 1000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country"
+          ],
+          "metrics": [
+            "count",
+            {
+              "expressionType": "SQL",
+              "sqlExpression": "AVG(price)",
+              "label": "avg_price"
+            }
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 1000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [],
+          "time_offsets": []
+        }
+      ]
+    },
+    {
+      "name": "raw",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "ag-grid-table",
+        "query_mode": "raw",
+        "all_columns": [
+          "name",
+          "num"
+        ],
+        "adhoc_filters": [],
+        "row_limit": 200,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "name",
+            "num"
+          ],
+          "orderby": [],
+          "annotation_layers": [],
+          "row_limit": 200,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [],
+          "time_offsets": []
+        }
+      ]
+    }
+  ]
+}

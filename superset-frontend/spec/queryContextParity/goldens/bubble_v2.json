@@ -1,0 +1,148 @@
+{
+  "viz_type": "bubble_v2",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "bubble_v2",
+        "entity": "country",
+        "series": "region",
+        "x": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "y": "count",
+        "size": {
+          "expressionType": "SQL",
+          "sqlExpression": "AVG(price)",
+          "label": "avg_price"
+        },
+        "adhoc_filters": [],
+        "row_limit": 100,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country",
+            "region"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            },
+            "count",
+            {
+              "expressionType": "SQL",
+              "sqlExpression": "AVG(price)",
+              "label": "avg_price"
+            }
+          ],
+          "annotation_layers": [],
+          "row_limit": 100,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    },
+    {
+      "name": "ordered",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "bubble_v2",
+        "entity": "country",
+        "x": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "y": "count",
+        "size": "count",
+        "orderby": [
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "order_desc": true,
+        "adhoc_filters": [],
+        "row_limit": 100,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            },
+            "count"
+          ],
+          "orderby": [
+            [
+              {
+                "expressionType": "SIMPLE",
+                "column": {
+                  "column_name": "num"
+                },
+                "aggregate": "SUM",
+                "label": "SUM(num)"
+              },
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 100,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}

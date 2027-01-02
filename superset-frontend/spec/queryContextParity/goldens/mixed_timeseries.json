@@ -1,0 +1,195 @@
+{
+  "viz_type": "mixed_timeseries",
+  "cases": [
+    {
+      "name": "two_queries",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "mixed_timeseries",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1W",
+        "metrics": [
+          "count"
+        ],
+        "groupby": [
+          "country"
+        ],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "metrics_b": [
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "groupby_b": [],
+        "adhoc_filters_b": [],
+        "row_limit": 10000,
+        "row_limit_b": 5000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "time_grain_sqla": "P1W",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1W",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            },
+            "country"
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [
+            "country"
+          ],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [
+                  "country"
+                ],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        },
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1W",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1W",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              {
+                "expressionType": "SIMPLE",
+                "column": {
+                  "column_name": "num"
+                },
+                "aggregate": "SUM",
+                "label": "SUM(num)"
+              },
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 5000,
+          "series_columns": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "SUM(num)": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

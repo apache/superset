@@ -1,0 +1,72 @@
+{
+  "viz_type": "world_map",
+  "cases": [
+    {
+      "name": "with_secondary_metric",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "world_map",
+        "entity": "country_code",
+        "metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "secondary_metric": "count",
+        "sort_by_metric": true,
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country_code"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            },
+            "count"
+          ],
+          "orderby": [
+            [
+              {
+                "expressionType": "SIMPLE",
+                "column": {
+                  "column_name": "num"
+                },
+                "aggregate": "SUM",
+                "label": "SUM(num)"
+              },
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}

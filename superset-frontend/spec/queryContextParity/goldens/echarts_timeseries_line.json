@@ -1,0 +1,706 @@
+{
+  "viz_type": "echarts_timeseries_line",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1D",
+        "metrics": [
+          "count"
+        ],
+        "groupby": [],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1D",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "temporal_range_filter",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1D",
+        "metrics": [
+          "count"
+        ],
+        "groupby": [],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "ds",
+            "operator": "TEMPORAL_RANGE",
+            "comparator": "Last quarter"
+          }
+        ],
+        "row_limit": 10000
+      },
+      "queries": [
+        {
+          "filters": [
+            {
+              "col": "ds",
+              "op": "TEMPORAL_RANGE",
+              "val": "Last quarter"
+            }
+          ],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1D",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "groupby_series_limit",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1D",
+        "metrics": [
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "groupby": [
+          "country"
+        ],
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          }
+        ],
+        "row_limit": 10000,
+        "time_range": "Last year",
+        "limit": 5,
+        "timeseries_limit_metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "order_desc": true
+      },
+      "queries": [
+        {
+          "time_range": "Last year",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1D",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            },
+            "country"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              {
+                "expressionType": "SIMPLE",
+                "column": {
+                  "column_name": "num"
+                },
+                "aggregate": "SUM",
+                "label": "SUM(num)"
+              },
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [
+            "country"
+          ],
+          "series_limit": 5,
+          "series_limit_metric": {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          },
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [
+                  "country"
+                ],
+                "aggregates": {
+                  "SUM(num)": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rolling_and_time_compare",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1D",
+        "metrics": [
+          "count"
+        ],
+        "groupby": [],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter",
+        "rolling_type": "mean",
+        "rolling_periods": 7,
+        "min_periods": 1,
+        "time_compare": [
+          "1 year ago"
+        ],
+        "comparison_type": "values"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1D",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [
+            "1 year ago"
+          ],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "drop_missing_columns": true,
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  },
+                  "count__1 year ago": {
+                    "operator": "mean"
+                  }
+                }
+              }
+            },
+            {
+              "operation": "rolling",
+              "options": {
+                "rolling_type": "mean",
+                "window": 7,
+                "min_periods": 1,
+                "columns": {
+                  "count": "count",
+                  "count__1 year ago": "count__1 year ago"
+                }
+              }
+            },
+            {
+              "operation": "rename",
+              "options": {
+                "columns": {
+                  "count__1 year ago": "1 year ago"
+                },
+                "level": 0,
+                "inplace": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "contribution",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1D",
+        "metrics": [
+          "count",
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "groupby": [],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter",
+        "contributionMode": "row"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1D",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            "count",
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  },
+                  "SUM(num)": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "contribution",
+              "options": {
+                "orientation": "row",
+                "time_shifts": []
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "legacy_granularity_without_x_axis",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_line",
+        "time_grain_sqla": "P1D",
+        "metrics": [
+          "count"
+        ],
+        "groupby": [
+          "country"
+        ],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter",
+        "granularity_sqla": "ds"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "granularity": "ds",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "country"
+          ],
+          "metrics": [
+            "count"
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [
+            "country"
+          ],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "is_timeseries": true,
+          "time_offsets": [],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "__timestamp"
+                ],
+                "columns": [
+                  "country"
+                ],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tooltip_metrics",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1D",
+        "metrics": [
+          "count"
+        ],
+        "groupby": [],
+        "adhoc_filters": [],
+        "row_limit": 10000,
+        "time_range": "No filter",
+        "tooltip_metrics": [
+          {
+            "expressionType": "SQL",
+            "sqlExpression": "AVG(price)",
+            "label": "avg_price"
+          }
+        ]
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "time_grain_sqla": "P1D",
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            {
+              "timeGrain": "P1D",
+              "columnType": "BASE_AXIS",
+              "sqlExpression": "ds",
+              "label": "ds",
+              "expressionType": "SQL",
+              "isColumnReference": true
+            }
+          ],
+          "metrics": [
+            "count",
+            {
+              "expressionType": "SQL",
+              "sqlExpression": "AVG(price)",
+              "label": "avg_price"
+            }
+          ],
+          "orderby": [
+            [
+              "count",
+              false
+            ]
+          ],
+          "annotation_layers": [],
+          "row_limit": 10000,
+          "series_columns": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "time_offsets": [],
+          "time_compare_full_range": false,
+          "post_processing": [
+            {
+              "operation": "pivot",
+              "options": {
+                "index": [
+                  "ds"
+                ],
+                "columns": [],
+                "aggregates": {
+                  "count": {
+                    "operator": "mean"
+                  },
+                  "avg_price": {
+                    "operator": "mean"
+                  }
+                },
+                "drop_missing_columns": true
+              }
+            },
+            {
+              "operation": "flatten"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
