@@ -1308,7 +1308,7 @@ def test_select_star_finalizes_aggregate_function_columns() -> None:
                 "filter": [{"col": "k", "op": "IN", "val": [1, 2]}],
             },
             "SELECT finalizeAggregation(`rtt`) AS `rtt__`, "
-            "quantileTimingMerge(0.5)(rtt) AS `p50` \n"
+            "(quantileTimingMerge(0.5)(rtt)) AS `p50` \n"
             "FROM `default`.`t` \nWHERE `k` IN (1, 2) GROUP BY `rtt` "
             "ORDER BY `p50` DESC\n LIMIT 10",
         ),

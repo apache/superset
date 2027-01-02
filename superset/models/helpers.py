@@ -505,6 +505,179 @@ def grouped_literal_column(
     return Grouping(literal_column(expression, type_=type_))
 
 
+# A leading DISTINCT/ALL is a select-list modifier, not an operand:
+# ``(DISTINCT b)`` is invalid SQL, while ``DISTINCT (b)`` keeps the grouping
+# benefit for the projected expression. Block comments may precede the
+# modifier or sit between it and the projected expression, as in
+# ``DISTINCT /* units */ -a``; a leading line comment may precede it too.
+def _skip_space_and_block_comments(
+    expression: str, index: int, line_comments: bool = False
+) -> int | None:
+    """
+    Index of the next token after whitespace and block comments.
+
+    With ``line_comments``, line comments are skipped up to their newline
+    as well: ``--`` everywhere, ``#`` on MySQL and ``//`` on Snowflake.
+    Returns ``None`` for an unterminated comment. The scan is linear: a
+    regular expression repeating a comment group backtracks badly on an
+    expression with many leading comments and no projection modifier.
+    """
+    while True:
+        while index < len(expression) and expression[index].isspace():
+            index += 1
+        if (
+            line_comments
+            and index < len(expression)
+            and (expression.startswith(("--", "//"), index) or expression[index] == "#")
+        ):
+            end = expression.find("\n", index)
+            if end == -1:
+                return None
+            index = end + 1
+            continue
+        if not expression.startswith("/*", index):
+            return index
+        end = expression.find("*/", index + 2)
+        if end == -1:
+            return None
+        index = end + 2
+
+
+def _split_distinct_on(rest: str) -> tuple[str, str] | None:
+    """Split a leading ``ON (...)`` from a DISTINCT projection, if present."""
+    if rest[:2].upper() != "ON" or (
+        len(rest) > 2 and (rest[2].isalnum() or rest[2] == "_")
+    ):
+        return "", rest
+    opening = _skip_space_and_block_comments(rest, 2)
+    if opening is None or opening >= len(rest) or rest[opening] != "(":
+        return "", rest
+    depth = 0
+    for index in range(opening, len(rest)):
+        if rest[index] == "(":
+            depth += 1
+        elif rest[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return rest[: index + 1], rest[index + 1 :]
+    return None
+
+
+def _has_top_level_comma(expression: str) -> bool:
+    """Return True when ``expression`` is a list at parenthesis depth zero."""
+    depth = 0
+    for char in expression:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return True
+    return False
+
+
+def _split_projection_modifier(expression: str) -> tuple[str, str] | None:
+    """Split ``DISTINCT [ON (...)] <expr>`` into (modifier prefix, expr).
+
+    The prefix keeps any block comments around the modifier, so
+    ``DISTINCT /* units */ -a`` splits into ``DISTINCT /* units */`` and
+    ``-a``. A unary operator (``-``, ``+``, ``~`` or ``NOT``) may start the
+    projected expression. Returns ``None`` when the expression has no
+    projection modifier or what follows it cannot start a projected
+    expression (a binary operator, as in a column actually named
+    ``distinct`` in ``distinct * b``). A projection list (a top-level
+    comma), which grouping cannot wrap, returns an empty expression.
+    """
+    start = _skip_space_and_block_comments(expression, 0, line_comments=True)
+    if start is None:
+        return None
+    modifier = next(
+        (
+            candidate
+            for candidate in ("DISTINCT", "ALL")
+            if expression[start : start + len(candidate)].upper() == candidate
+            and not (
+                start + len(candidate) < len(expression)
+                and (
+                    expression[start + len(candidate)].isalnum()
+                    or expression[start + len(candidate)] == "_"
+                )
+            )
+        ),
+        None,
+    )
+    if modifier is None:
+        return None
+    operand_start = _skip_space_and_block_comments(expression, start + len(modifier))
+    if operand_start is None or operand_start >= len(expression):
+        return None
+    prefix = (
+        expression[:start]
+        + modifier
+        + expression[start + len(modifier) : operand_start]
+    ).rstrip()
+    rest = expression[operand_start:]
+    if modifier == "DISTINCT":
+        if (split_on := _split_distinct_on(rest)) is None:
+            return None
+        on_clause, rest = split_on
+        if on_clause:
+            operand_start = _skip_space_and_block_comments(rest, 0)
+            if operand_start is None or operand_start >= len(rest):
+                return None
+            prefix = f"{prefix} {on_clause}{rest[:operand_start]}".rstrip()
+            rest = rest[operand_start:]
+    if rest[0] in "*/%<>=!&|^,;" or (rest.startswith(".") and not rest[1:2].isdigit()):
+        return None
+    if _has_top_level_comma(rest):
+        return prefix, ""
+    return prefix, rest
+
+
+def grouped_metric_literal_column(expression: str) -> ColumnElement:
+    """
+    Embed a saved-metric expression wrapped in parentheses.
+
+    Like ``grouped_literal_column``, except a leading ``DISTINCT``/``ALL``
+    projection modifier stays outside the parentheses, since grouping it
+    would produce invalid SQL (``(DISTINCT b)``). A projection list that
+    cannot be grouped is embedded as written, as before.
+    """
+    if split := _split_projection_modifier(expression):
+        prefix, rest = split
+        if not rest or (rest.startswith("(") and rest.endswith(")")):
+            if any(marker in expression for marker in ("--", "#", "//")):
+                expression = f"{expression}\n"
+            return literal_column(expression)
+        if any(marker in rest for marker in ("--", "#", "//")):
+            rest = f"{rest}\n"
+        return literal_column(f"{prefix} ({rest})")
+    return grouped_literal_column(expression)
+
+
+def _metric_expression_key(col: ColumnElement) -> str:
+    """
+    Lookup key for matching an adhoc metric to a selected saved metric.
+
+    The key is the metric expression itself, independent of how it renders:
+    labels, the grouping parentheses added around saved metrics, and a
+    grouped projection modifier (``DISTINCT (b)``) are all unwrapped, so an
+    adhoc ``COUNT(*)`` still matches the saved metric rendered
+    ``(COUNT(*))``.
+    """
+    element: ColumnElement = col.element if isinstance(col, Label) else col
+    if isinstance(element, Grouping):
+        element = element.element
+    key = str(element).strip()
+    if (split := _split_projection_modifier(key)) and split[1]:
+        prefix, rest = split
+        rest = rest.strip()
+        if rest.startswith("(") and rest.endswith(")"):
+            rest = rest[1:-1].strip()
+        key = f"{prefix.strip()} {rest}"
+    return key
+
+
 def _normalize_mssql_virtual_dataset_sql(
     sql: str, parsed_script: SQLScript, engine: str
 ) -> str:
@@ -8030,7 +8203,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # metric instance if defined in the SELECT clause.
         # use the key of the ColumnClause for the expected label
         metrics_exprs_by_label = {m.key: m for m in metrics_exprs}
-        metrics_exprs_by_expr = {str(m): m for m in metrics_exprs}
+        metrics_exprs_by_expr = {_metric_expression_key(m): m for m in metrics_exprs}
         adhoc_columns_by_label: dict[str, AdhocColumn] = {}
         for selected in columns:
             if not utils.is_adhoc_column(selected):
@@ -8072,7 +8245,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         processed=True,
                     )
                     # use the existing instance, if possible
-                    col = metrics_exprs_by_expr.get(str(col), col)
+                    col = metrics_exprs_by_expr.get(_metric_expression_key(col), col)
                     need_groupby = True
             elif col in metrics_exprs_by_label:
                 col = metrics_exprs_by_label[col]

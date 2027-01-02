@@ -581,7 +581,7 @@ def test_snowflake_pivot_query_leaves_lowercase_columns_unquoted(
 
     assert (
         "SELECT DATE_TRUNC('MONTH', added_at) AS \"added_at\", "
-        'species AS "species", COUNT(*) AS "count"'
+        'species AS "species", (COUNT(*)) AS "count"'
     ) in sql
     assert "WHERE species IN ('setosa')" in sql
     assert "GROUP BY DATE_TRUNC('MONTH', added_at), species" in sql

@@ -74,7 +74,8 @@ def test_saved_count_metric_compilation(expression: str, expected: str) -> None:
     metric = SqlMetric(metric_name="result", expression=expression, table=dataset)
     statement = select(metric.get_sqla_col())
     assert (
-        database.compile_sqla_query(statement).strip() == f"SELECT {expected} AS result"
+        database.compile_sqla_query(statement).strip()
+        == f"SELECT ({expected}) AS result"
     )
 
 

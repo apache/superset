@@ -4511,6 +4511,256 @@ def test_calculated_column_with_trailing_comment_closes_paren_on_new_line(
     )
 
 
+def _commented_metric_table(database: Database) -> SqlaTable:
+    """A table whose ``total_a`` saved metric ends in a line comment."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+        metrics=[
+            SqlMetric(metric_name="total_a", expression="SUM(a) -- revenue"),
+            SqlMetric(metric_name="total_b", expression="COUNT(*)"),
+        ],
+    )
+
+
+def test_saved_metric_with_trailing_comment_keeps_following_metric(
+    database: Database,
+) -> None:
+    """
+    A saved metric ending in a line comment must not comment out its own
+    alias or the metrics selected after it. The expression is parenthesized
+    with the closing paren on the line after the comment, like a calculated
+    column, so every selected metric reaches the result.
+    """
+    table = _commented_metric_table(database)
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["total_a", "total_b"],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "-- revenue\n) AS total_a" in sql, (
+        f"Metric alias must not be swallowed by the trailing comment. SQL: {sql}"
+    )
+    assert "AS total_b" in sql.split("-- revenue", 1)[1].split("\n", 1)[1], (
+        f"Following metric must not be commented out. SQL: {sql}"
+    )
+
+
+def test_saved_metric_with_trailing_comment_keeps_having_filter(
+    database: Database,
+) -> None:
+    """
+    A metric filter on a saved metric ending in a line comment becomes a
+    HAVING comparison after the expression. Without parentheses the comment
+    swallows the comparison, so the filter silently returns every group.
+    """
+    table = _commented_metric_table(database)
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["total_b"],
+        filter=[{"col": "total_a", "op": ">", "val": 50}],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    having = sql.split("HAVING", 1)[1]
+    assert "-- revenue\n) > 50" in having, (
+        f"HAVING comparison must not be swallowed by the comment. SQL: {sql}"
+    )
+
+
+def test_saved_metric_distinct_modifier_stays_outside_parentheses(
+    database: Database,
+) -> None:
+    """
+    A saved metric that is a bare ``DISTINCT`` projection keeps working.
+
+    ``DISTINCT`` is a select-list modifier, not an operand, so parenthesizing
+    the whole expression (``(DISTINCT b) AS uniq``) is invalid SQL. The
+    modifier stays outside and only the projected expression is grouped.
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="uniq", expression="DISTINCT b")],
+    )
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["uniq"],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "SELECT DISTINCT (b) AS uniq" in sql, sql
+    assert "(DISTINCT" not in sql, sql
+
+
+@pytest.mark.parametrize(
+    "expression,expected_sql,expected_rows",
+    [
+        ("DISTINCT -a", "SELECT DISTINCT (-a) AS uniq", [(-1,), (None,)]),
+        (
+            "DISTINCT /* units */ a",
+            "SELECT DISTINCT /* units */ (a) AS uniq",
+            [(1,), (None,)],
+        ),
+        ("ALL -a", "SELECT ALL (-a) AS uniq", [(-1,), (-1,), (None,)]),
+        (
+            "DISTINCT /* units */ -a",
+            "SELECT DISTINCT /* units */ (-a) AS uniq",
+            [(-1,), (None,)],
+        ),
+        (
+            "/* units */ DISTINCT -a",
+            "/* units */ DISTINCT (-a) AS uniq",
+            [(-1,), (None,)],
+        ),
+        (
+            "DISTINCT .5 * a",
+            "SELECT DISTINCT (.5 * a) AS uniq",
+            [(0.5,), (None,)],
+        ),
+        (
+            "ALL .5 * a",
+            "SELECT ALL (.5 * a) AS uniq",
+            [(0.5,), (0.5,), (None,)],
+        ),
+        (
+            "-- units\nDISTINCT -a",
+            "-- units\nDISTINCT (-a) AS uniq",
+            [(-1,), (None,)],
+        ),
+        (
+            "DISTINCT (a) -- note (usd)",
+            "SELECT DISTINCT (a) -- note (usd)\n AS uniq",
+            [(1,), (None,)],
+        ),
+    ],
+)
+def test_saved_metric_projection_modifier_with_unary_or_comment_executes(
+    database: Database,
+    expression: str,
+    expected_sql: str,
+    expected_rows: list[tuple[float | int | None]],
+) -> None:
+    """
+    A projection modifier before a unary expression or a comment is kept
+    outside the grouping parentheses, and the generated query executes.
+
+    ``DISTINCT -a`` and ``DISTINCT /* units */ a`` are valid as written, but
+    grouping the whole expression (``(DISTINCT -a) AS uniq``) is not, so the
+    modifier must be recognised in these positions too. The duplicate row
+    makes ``DISTINCT`` and ``ALL`` return observably different results.
+    """
+    import sqlalchemy as sa
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    with database.get_sqla_engine() as engine:
+        with engine.begin() as connection:
+            connection.execute(sa.text("INSERT INTO t VALUES (1, 'Alice2')"))
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="uniq", expression=expression)],
+    )
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["uniq"],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert expected_sql in sql, sql
+    assert "(DISTINCT" not in sql, sql
+    assert "(ALL" not in sql, sql
+
+    with database.get_sqla_engine() as engine:
+        with engine.connect() as connection:
+            rows = [tuple(row) for row in connection.execute(sqla_query.sqla_query)]
+
+    assert sorted(rows, key=lambda row: (row[0] is None, row[0])) == sorted(
+        expected_rows, key=lambda row: (row[0] is None, row[0])
+    )
+
+
+def test_orderby_adhoc_metric_matches_saved_metric_by_expression(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Sorting by an adhoc SQL metric reuses the saved metric with that
+    expression, even when the adhoc label names a different saved metric.
+
+    The saved metrics render parenthesized, so the lookup key must be the
+    expression itself, not its rendered form; otherwise the sort falls back
+    to the adhoc label and orders by the wrong metric.
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+        metrics=[
+            SqlMetric(metric_name="total_a", expression="SUM(a)"),
+            SqlMetric(metric_name="total_b", expression="COUNT(*)"),
+        ],
+    )
+    mocker.patch.object(table.db_engine_spec, "allows_hidden_cc_in_orderby", True)
+
+    sqla_query = table.get_sqla_query(
+        columns=["b"],
+        metrics=["total_a", "total_b"],
+        orderby=[
+            (
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "COUNT(*)",
+                    "label": "total_a",
+                },
+                False,
+            )
+        ],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "ORDER BY total_b DESC" in sql, sql
+
+
 TEMPORAL_CALC_EXPR = "a + b"
 
 
@@ -4739,6 +4989,27 @@ def test_calculated_temporal_column_non_atomic_expression_is_grouped(
         )
 
     assert f"({expression})" in sql, sql
+
+
+@pytest.mark.parametrize(
+    "comment,dialect", [("# units", "mysql"), ("// units", "snowflake")]
+)
+def test_grouped_metric_literal_column_leading_line_comment(
+    comment: str, dialect: str
+) -> None:
+    """
+    A MySQL ``#`` (or Snowflake ``//``) comment ahead of the modifier is
+    skipped like a ``--`` comment, so ``DISTINCT`` stays outside the
+    grouping parentheses instead of generating ``(DISTINCT -a)``.
+    """
+    import sqlglot
+
+    from superset.models.helpers import grouped_metric_literal_column
+
+    sql = str(grouped_metric_literal_column(f"{comment}\nDISTINCT -a").compile())
+    assert sql == f"{comment}\nDISTINCT (-a)"
+    # The grouped form parses in its dialect; ``(DISTINCT -a)`` does not.
+    assert sqlglot.parse_one(f"SELECT {sql} AS uniq FROM t", dialect=dialect)  # noqa: S608
 
 
 @pytest.mark.parametrize("comment", ["-- shifted", "# shifted", "// shifted"])
