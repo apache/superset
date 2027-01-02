@@ -637,6 +637,20 @@ def test_dao_upsert_raises_not_implemented(mock_db: MagicMock, app: Flask) -> No
     assert not mock_db.mock_calls
 
 
+@patch("superset.daos.base.db")
+def test_dao_update_raises_not_implemented(mock_db: MagicMock, app: Flask) -> None:
+    """update() would write to the row it is handed outside set()'s scoping,
+    quota check, validation and locking, so it must raise like create() and
+    upsert(), leaving the row and the session untouched."""
+    entry = ExtensionStorage(extension_id="my-ext", key="key", value=b"old")
+
+    with app.app_context(), pytest.raises(NotImplementedError):
+        ExtensionStorageDAO.update(entry, {"value": b"new"})
+
+    assert entry.value == b"old"
+    assert not mock_db.mock_calls
+
+
 @patch("superset.extensions.storage.persistent_dao.db")
 def test_dao_delete_by_key_returns_true_when_entry_exists(
     mock_db: MagicMock, app: Flask
@@ -710,9 +724,10 @@ def test_dao_user_and_shared_scopes_issue_independent_queries(
 
 def test_dao_is_wired_to_the_extension_storage_model_and_filter() -> None:
     """ExtensionStorageDAO is a BaseDAO[ExtensionStorage] scoped by
-    ExtensionStorageFilter, so filter_by/find_all/query/create/update/delete
-    (inherited from BaseDAO) are automatically restricted to the calling
-    extension's own rows when used via superset_core.extensions.storage.dao.
+    ExtensionStorageFilter, so the lookups it inherits from BaseDAO
+    (find_all/find_one_or_none/filter_by/query) are automatically restricted
+    to the calling extension's own rows when used via
+    superset_core.extensions.storage.dao.
     """
     assert ExtensionStorageDAO.model_cls is ExtensionStorage
     assert ExtensionStorageDAO.base_filter is ExtensionStorageFilter

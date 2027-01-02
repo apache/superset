@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [49025](https://github.com/apache/superset/pull/49025): **Breaking for
+  extensions:** `ExtensionStorageDAO.update()`
+  (`superset_core.extensions.storage.dao`) raises `NotImplementedError`, as
+  `create()` and `upsert()` already do. Backend extension code that changed a
+  stored value by calling `update()` on a row should write it with
+  `ctx.storage.persistent.set()` instead (or
+  `ctx.storage.persistent.shared.set()` for a shared value). The inherited
+  lookups (`find_all`, `find_one_or_none`, `filter_by`, `query`) and `delete`
+  are unchanged.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
