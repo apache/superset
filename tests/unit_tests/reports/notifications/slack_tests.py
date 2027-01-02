@@ -2730,3 +2730,74 @@ def test_slack_mixin_does_not_mutate_embedded_data(mock_header_data) -> None:
     notification._get_body(content)
     assert isinstance(df.columns, pd.MultiIndex)
     assert isinstance(df.index, pd.MultiIndex)
+
+
+def test_slack_mixin_empty_dataframe_no_columns(mock_header_data) -> None:
+    """An empty DataFrame with no columns does not emit an empty code block."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack import SlackNotification
+
+    content = NotificationContent(
+        name="empty report",
+        header_data=mock_header_data,
+        embedded_data=pd.DataFrame(),
+    )
+    notification = SlackNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.SLACK,
+            recipient_config_json='{"target": "some_channel"}',
+        ),
+        content=content,
+    )
+    body = notification._get_body(content)
+    assert "```" not in body
+
+
+def test_slack_mixin_oversized_single_row_falls_back_to_empty_table(
+    mock_header_data,
+) -> None:
+    """A single-row table exceeding MAXIMUM_MESSAGE_SIZE omits the table."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack import SlackNotification
+    from superset.reports.notifications.slack_mixin import MAXIMUM_MESSAGE_SIZE
+
+    content = NotificationContent(
+        name="oversized single row",
+        header_data=mock_header_data,
+        embedded_data=pd.DataFrame([["x" * 5000]], columns=["col"]),
+    )
+    notification = SlackNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.SLACK,
+            recipient_config_json='{"target": "some_channel"}',
+        ),
+        content=content,
+    )
+    body = notification._get_body(content)
+    assert len(body) <= MAXIMUM_MESSAGE_SIZE
+    assert "```" not in body
+
+
+def test_slack_mixin_escapes_triple_backticks_in_cells(mock_header_data) -> None:
+    """Triple backticks inside cells are neutralized so they don't close the block."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack import SlackNotification
+
+    content = NotificationContent(
+        name="backtick report",
+        header_data=mock_header_data,
+        embedded_data=pd.DataFrame([["hello ```` world"]], columns=["col"]),
+    )
+    notification = SlackNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.SLACK,
+            recipient_config_json='{"target": "some_channel"}',
+        ),
+        content=content,
+    )
+    body = notification._get_body(content)
+    assert body.count("```") == 2
+    assert "`\u200b``" in body

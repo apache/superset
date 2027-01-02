@@ -16,16 +16,16 @@
 # under the License.
 
 # Translations template for Superset.
-# Copyright (C) 2026 Superset
+# Copyright (C) 2027 Superset
 # This file is distributed under the same license as the Superset project.
-# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2027.
 #
 #, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-31 11:32+0530\n"
+"POT-Creation-Date: 2027-01-02 15:02+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -501,6 +501,10 @@ msgstr ""
 
 #, python-format
 msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
+msgid "%s (local time)"
 msgstr ""
 
 #, python-format
@@ -4631,6 +4635,10 @@ msgid "Column \"%(column)s\" is not numeric or does not exists in the query resu
 msgstr ""
 
 #, python-format
+msgid "Column %(column)s has values with a fractional part, such as %(value)s, but the table stores it as %(type)s. They would be rounded, so nothing was uploaded."
+msgstr ""
+
+#, python-format
 msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
 msgstr ""
 
@@ -4669,6 +4677,10 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+#, python-format
+msgid "Column names must be unique, but these appear more than once: %(names)s"
 msgstr ""
 
 msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
@@ -6978,6 +6990,9 @@ msgid "Dttm"
 msgstr ""
 
 msgid "Duplicate"
+msgstr ""
+
+msgid "Duplicate canvas"
 msgstr ""
 
 #, python-format
@@ -12530,6 +12545,9 @@ msgid "Pause auto refresh if tab is inactive"
 msgstr ""
 
 msgid "Pause auto-refresh"
+msgstr ""
+
+msgid "Paused: unit no longer available"
 msgstr ""
 
 msgid "Pending"
@@ -18110,6 +18128,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue deleting: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue duplicating %s: %s"
 msgstr ""
 
 #, python-format

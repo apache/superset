@@ -37,7 +37,7 @@ from __future__ import annotations
 import functools
 import logging
 from dataclasses import dataclass
-from typing import Any, TYPE_CHECKING
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -55,10 +55,6 @@ from superset.versioning.etag import (
     StaleEntityError,
 )
 from superset.versioning.schemas import VersionListItemSchema
-
-if TYPE_CHECKING:
-    from superset.commands.exceptions import TimeRangeLimitsRestoreError
-    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 
 #: Serializer for version rows (list items and the ``_version`` block of a
 #: single-version snapshot — same shape). Dumping through marshmallow
@@ -531,17 +527,20 @@ def get_version_endpoint(
     return response
 
 
-def _time_range_limits_response(
-    api: Any,
-    ex: TimeRangeLimitsRestoreError | TimeRangeLimitsUnavailableError,
-) -> Response:
+def _validation_refusal_response(api: Any, ex: Exception) -> Response:
+    """Answer a restore refused by validation as the entity's own write does:
+    422 with the field-keyed messages, or the error's own status when the time
+    range limits can't be verified."""
     # pylint: disable=import-outside-toplevel
-    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.views.error_handling import json_error_response
 
-    if isinstance(ex, TimeRangeLimitsRestoreError):
+    if isinstance(ex, CommandInvalidError):
         return api.response_422(message=ex.normalized_messages())
-    return json_error_response([ex.error], status=ex.status)
+    if isinstance(ex, TimeRangeLimitsUnavailableError):
+        return json_error_response([ex.error], status=ex.status)
+    raise ex
 
 
 def stale_restore_message(model_cls: type[Model]) -> str:
@@ -641,6 +640,16 @@ def restore_version_endpoint(
         *((conflict_exc,) if isinstance(conflict_exc, type) else ()),
     )
 
+    # Refusals answered as the entity's own write answers them: restored
+    # time range limits, and the command's ``invalid_exc`` (validation the
+    # entity's update path also runs) when it has one.
+    invalid_exc = getattr(command_cls, "invalid_exc", None)
+    validation_errors: tuple[type[Exception], ...] = (
+        TimeRangeLimitsRestoreError,
+        TimeRangeLimitsUnavailableError,
+        *((invalid_exc,) if isinstance(invalid_exc, type) else ()),
+    )
+
     try:
         result = command_cls(
             entity_uuid,
@@ -687,11 +696,12 @@ def restore_version_endpoint(
         # as a snapshot member or in skipped_slice_ids. Return the retryable
         # 409 rather than a 422. The exception's message is user-facing.
         return api.response(409, message=str(ex))
-    except (TimeRangeLimitsRestoreError, TimeRangeLimitsUnavailableError) as ex:
-        # The restored time range limits break the global ones (422,
-        # field-keyed as the entity's own write answers) or can't be verified
-        # (503); the restore rolled back.
-        return _time_range_limits_response(api, ex)
+    except validation_errors as ex:
+        # The restored time range limits break the global ones, or the
+        # version fails validation the entity's update also runs (422,
+        # field-keyed as the entity's own write answers), or the limits can't
+        # be verified (503); the restore rolled back.
+        return _validation_refusal_response(api, ex)
     except command_cls.failed_exc as ex:
         logger.exception("Error restoring %s version", model_cls.__name__)
         return api.response_422(message=str(ex))

@@ -257,3 +257,30 @@ test('the configured metric row shows the metric, not a layer prop of the same n
 
   expect(container.textContent).toBe('name: Northwidth: 200');
 });
+
+test('tooltips show the value of a column, not a layer prop of the same name', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_path',
+    tooltip_contents: [
+      'width',
+      { item_type: 'column', column_name: 'timestamp' },
+    ],
+  } as QueryFormData;
+  const hoverData = {
+    object: {
+      width: 20,
+      timestamp: 1,
+      extraProps: { width: 9, timestamp: null },
+    },
+  };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('width: 9');
+  expect(createHandlebarsTooltipData(hoverData, formData)).toMatchObject({
+    width: 9,
+    timestamp: '',
+  });
+});

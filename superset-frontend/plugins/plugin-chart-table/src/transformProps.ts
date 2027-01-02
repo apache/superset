@@ -106,7 +106,9 @@ const calculateDifferences = (
   if (!originalValue && !comparisonValue) {
     percentDifferenceNum = 0;
   } else if (!originalValue || !comparisonValue) {
-    percentDifferenceNum = originalValue ? 1 : -1;
+    // A whole step in the direction of the change: going from 0 to a loss
+    // is a decrease, and from a loss to 0 an increase
+    percentDifferenceNum = valueDifference > 0 ? 1 : -1;
   } else {
     percentDifferenceNum =
       (originalValue - comparisonValue) / Math.abs(comparisonValue);

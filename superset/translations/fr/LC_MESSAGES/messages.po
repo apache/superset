@@ -15550,6 +15550,9 @@ msgstr "Suspendre l'actualisation automatique si l'onglet est inactif"
 msgid "Pause auto-refresh"
 msgstr "Suspendre l'actualisation automatique"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "En attente"
 
