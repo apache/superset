@@ -26,12 +26,13 @@ import {
   customTimeRangeDecode,
   computeCustomDateTime,
   fetchTimeRange,
+  parseTimeRangeDatasource,
 } from '@superset-ui/core';
 import {
   DatePicker,
   type RangePickerProps,
 } from '@superset-ui/core/components';
-import { useSelector } from 'react-redux';
+import { shallowEqual, useSelector } from 'react-redux';
 
 import ControlHeader from 'src/explore/components/ControlHeader';
 import { RootState } from 'src/views/store';
@@ -79,6 +80,10 @@ export default function TimeOffsetControls({
   const [savedStartDate, setSavedStartDate] = useState<string | null>(null);
   const [isDateSelected, setIsDateSelected] = useState<boolean>(true);
 
+  const datasource = useSelector(
+    (state: RootState) => parseTimeRangeDatasource(state.explore?.datasource),
+    shallowEqual,
+  );
   const currentTimeRangeFilters = useSelector<RootState, BinaryAdhocFilter[]>(
     state =>
       state.explore.form_data.adhoc_filters.filter(
@@ -150,6 +155,9 @@ export default function TimeOffsetControls({
       fetchTimeRange(
         currentTimeRangeFilters[0]?.comparator,
         currentTimeRangeFilters[0]?.subject,
+        undefined,
+        undefined,
+        ...(datasource ? [datasource] : []),
       ).then(res => {
         const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
         const [startDate, endDate] = dates ?? [];
@@ -160,7 +168,7 @@ export default function TimeOffsetControls({
       setCustomStartDateInFilter(undefined);
       setFormatedFilterDate(extendedDayjs(parseDttmToDate('')));
     }
-  }, [currentTimeRangeFilters, customTimeRange]);
+  }, [currentTimeRangeFilters, customTimeRange, datasource]);
 
   useEffect(() => {
     if (!savedStartDate && (previousCustomFilter || customStartDateInFilter)) {

@@ -50,7 +50,10 @@ export default function DndAdhocFilterOption({
   partitionColumn,
   index,
 }: DndAdhocFilterOptionProps) {
-  const { actualTimeRange, title } = useGetTimeRangeLabel(adhocFilter);
+  const { actualTimeRange, title } = useGetTimeRangeLabel(
+    adhocFilter,
+    datasource,
+  );
 
   // Note `partitionColumn` above is the unrelated Presto `latest_partition`
   // feature. This is the dataset's partition filter mapping, carried on the

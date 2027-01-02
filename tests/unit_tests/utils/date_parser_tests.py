@@ -16,8 +16,9 @@
 # under the License.
 import re
 from datetime import date, datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 import freezegun
 import pytest
@@ -27,10 +28,12 @@ from superset.commands.chart.exceptions import (
     TimeRangeAmbiguousError,
     TimeRangeParseFailError,
 )
+from superset.constants import InstantTimeComparison
 from superset.utils.date_parser import (
     DateArithmeticOutOfRangeError,
     DateRangeMigration,
     datetime_eval,
+    elapsed_shifts_in,
     get_past_or_future,
     get_since_until,
     is_constant_human_timedelta,
@@ -40,6 +43,7 @@ from superset.utils.date_parser import (
     parse_human_timedelta,
     parse_past_timedelta,
     reference_now,
+    shift_bounds,
     TimeDeltaAmbiguousError,
 )
 from tests.unit_tests.conftest import with_feature_flags
@@ -1606,3 +1610,201 @@ def test_datetime_eval_overflow_names_the_expression() -> None:
     with pytest.raises(DateArithmeticOutOfRangeError) as error:
         datetime_eval(expression)
     assert str(error.value) == f"Date arithmetic out of range: {expression}"
+
+
+def test_aware_offset_range_with_hour_shift_keeps_utc() -> None:
+    """
+    An explicit UTC offset plus a sub-day shift stays aware, matching the
+    elapsed hour rather than mixing naive and aware datetimes.
+    """
+    chicago = ZoneInfo("America/Chicago")
+    with reference_now(datetime(2026, 7, 1, 12, 0, tzinfo=chicago)):
+        assert get_since_until(
+            time_range="2026-07-01T12:00:00+00:00 : 2026-07-01T13:00:00+00:00",
+            time_shift="1 hour ago",
+        ) == (
+            datetime(2026, 7, 1, 11, 0, tzinfo=timezone.utc),
+            datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc),
+        )
+
+
+def test_naive_source_hour_shift_stays_naive_on_dataset_clock() -> None:
+    """A naive bound shifted by an hour stays naive on the dataset clock."""
+    chicago = ZoneInfo("America/Chicago")
+    with reference_now(datetime(2026, 7, 1, 12, 0, tzinfo=chicago)):
+        shifted = get_past_or_future("1 hour ago", datetime(2026, 7, 1, 12, 0))
+    assert shifted == datetime(2026, 7, 1, 11, 0)
+    assert shifted.tzinfo is None
+
+
+CHICAGO = ZoneInfo("America/Chicago")
+# 01:30 CST, the second 01:30 of the day the clocks go back.
+SECOND_0130 = datetime(2026, 11, 1, 1, 30, tzinfo=CHICAGO, fold=1)
+
+
+def utc_bounds(
+    time_range: str, now: datetime = SECOND_0130, **kwargs: Any
+) -> tuple[datetime, ...]:
+    """The bounds on a Chicago dataset, as the instants a query compares with."""
+    with reference_now(now):
+        bounds = get_since_until(time_range, **kwargs)
+    return tuple(
+        bound.replace(tzinfo=CHICAGO).astimezone(timezone.utc)
+        for bound in bounds
+        if bound is not None
+    )
+
+
+@pytest.mark.parametrize(
+    ("time_range", "minutes"),
+    [
+        ("DATEADD(DATETIME('now'), -45, minute) : now", 45),
+        ("DATEADD(DATETIME('now'), -60, minute) : now", 60),
+        ("DATEADD(DATETIME('now'), -90, minute) : now", 90),
+        ("Last hour", 60),
+        ("Last 2 hours", 120),
+        ("2 hours ago : now", 120),
+        ("45 minutes ago : now", 45),
+    ],
+)
+def test_a_sub_day_range_is_elapsed_time_in_the_repeated_hour(
+    time_range: str, minutes: int
+) -> None:
+    """
+    01:45 comes before the second 01:30, so the 45 minute range isn't reversed,
+    and the 60 minute one, 01:30 to 01:30 on the clock, isn't empty.
+    """
+    now = datetime(2026, 11, 1, 7, 30, tzinfo=timezone.utc)
+    assert utc_bounds(time_range) == (now - timedelta(minutes=minutes), now)
+
+
+def test_a_range_reversed_in_the_repeated_hour_is_rejected() -> None:
+    """The second 01:30 to 01:45 on the first pass runs backwards."""
+    with (
+        reference_now(SECOND_0130),
+        pytest.raises(ValueError, match="From date cannot be larger than to date"),
+    ):
+        get_since_until("now : DATEADD(DATETIME('now'), -45, minute)")
+
+
+def test_a_sub_day_time_shift_lands_on_the_right_pass() -> None:
+    """Two hours before 03:00 CST is the second 01:00, not the first."""
+    assert utc_bounds("2026-11-01T03:00 : 2026-11-01T04:00", time_shift="2 hours") == (
+        datetime(2026, 11, 1, 7, tzinfo=timezone.utc),
+        datetime(2026, 11, 1, 8, tzinfo=timezone.utc),
+    )
+
+
+def test_a_day_starts_on_the_first_pass_of_a_repeated_midnight() -> None:
+    """Havana's clocks go back from 01:00 to 00:00, so its midnight repeats."""
+    havana = ZoneInfo("America/Havana")
+    with reference_now(datetime(2026, 11, 1, 0, 30, tzinfo=havana, fold=1)):
+        for time_range in ("Current day", "today : DATETIME('tomorrow')"):
+            since, _until = get_since_until(time_range)
+            assert since is not None
+            assert (since, since.fold) == (datetime(2026, 11, 1), 0)
+
+
+def test_now_is_in_whole_seconds() -> None:
+    with reference_now(datetime(2026, 7, 1, 12, 0, 0, 999)):
+        assert parse_human_datetime("now") == datetime(2026, 7, 1, 12)
+
+
+@with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
+@pytest.mark.parametrize(
+    ("time_range", "expected"),
+    [
+        # An hour range is compared with the hour before it...
+        (
+            "DATEADD(DATETIME('now'), -60, minute) : now",
+            (
+                datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc),
+                datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc),
+            ),
+        ),
+        # ...and the 25 hour day with the calendar day before it.
+        (
+            "2026-11-01 : 2026-11-02",
+            (
+                datetime(2026, 10, 31, 5, tzinfo=timezone.utc),
+                datetime(2026, 11, 1, 5, tzinfo=timezone.utc),
+            ),
+        ),
+    ],
+)
+def test_the_inherited_period_across_a_dst_change(
+    time_range: str, expected: tuple[datetime, datetime]
+) -> None:
+    assert (
+        utc_bounds(
+            time_range,
+            instant_time_comparison_range=InstantTimeComparison.INHERITED,
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("phrase", "since", "until", "in_zone", "on_the_clock"),
+    [
+        # From 01:30 to the second 01:30, an hour later.
+        (
+            "1 day ago",
+            datetime(2026, 11, 1, 1, 30),
+            datetime(2026, 11, 1, 1, 30, fold=1),
+            (datetime(2026, 10, 31, 0, 30), datetime(2026, 10, 31, 1, 30)),
+            (datetime(2026, 10, 31, 1, 30), datetime(2026, 10, 31, 1, 30)),
+        ),
+        # 02:30 doesn't exist a week before, where the clocks skip to 03:00.
+        (
+            "1 week ago",
+            datetime(2026, 3, 15, 2, 30),
+            datetime(2026, 3, 15, 3, 30),
+            (datetime(2026, 3, 8, 1, 30), datetime(2026, 3, 8, 3, 30)),
+            (datetime(2026, 3, 8, 2, 30), datetime(2026, 3, 8, 3, 30)),
+        ),
+        # A calendar day is compared with a calendar day, whatever their lengths.
+        (
+            "1 week ago",
+            datetime(2026, 11, 1),
+            datetime(2026, 11, 2),
+            (datetime(2026, 10, 25), datetime(2026, 10, 26)),
+            (datetime(2026, 10, 25), datetime(2026, 10, 26)),
+        ),
+        (
+            "1 week ago",
+            None,
+            datetime(2026, 11, 8, 1, 30),
+            (None, datetime(2026, 11, 1, 1, 30)),
+            (None, datetime(2026, 11, 1, 1, 30)),
+        ),
+        # The first hour of the calendar has no time in UTC before it.
+        (
+            "2025 years ago",
+            datetime(2026, 1, 1),
+            datetime(2026, 1, 1, 1),
+            (datetime(1, 1, 1), datetime(1, 1, 1, 1)),
+            (datetime(1, 1, 1), datetime(1, 1, 1, 1)),
+        ),
+    ],
+)
+def test_a_range_under_a_day_keeps_its_length_in_a_zone(
+    phrase: str,
+    since: datetime | None,
+    until: datetime,
+    in_zone: tuple[datetime | None, datetime],
+    on_the_clock: tuple[datetime | None, datetime],
+) -> None:
+    zone = ZoneInfo("Asia/Kolkata" if in_zone[1].year == 1 else "America/Chicago")
+    with elapsed_shifts_in(zone):
+        assert shift_bounds(phrase, since, until) == in_zone
+    assert shift_bounds(phrase, since, until) == on_the_clock
+
+
+def test_a_shifted_range_keeps_its_microseconds() -> None:
+    assert utc_bounds(
+        "2026-11-01T01:00:00.25 : 2026-11-01T02:00:00.75", time_shift="1 day"
+    ) == (
+        datetime(2026, 10, 31, 5, 0, 0, 250000, tzinfo=timezone.utc),
+        datetime(2026, 10, 31, 7, 0, 0, 750000, tzinfo=timezone.utc),
+    )

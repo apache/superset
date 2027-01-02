@@ -60,6 +60,7 @@ from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_object import QueryObject, selection_version_error
 from superset.common.utils.time_range_utils import (
+    get_dataset_parser_now,
     get_since_until_from_query_object,
     get_since_until_from_time_range,
     get_time_range_from_filters,
@@ -992,6 +993,7 @@ def _get_adhoc_filters(
             time_shift=time_shift,
             view_dimensions=view_dimensions,
             range_dimensions=range_dimensions,
+            now=get_dataset_parser_now(query_object.datasource),
         )
         if converted:
             filters.update(converted)
@@ -1187,6 +1189,7 @@ def _convert_query_object_filter(
     time_shift: str | None = None,
     view_dimensions: tuple[Dimension, ...] = (),
     range_dimensions: dict[str, Dimension] | None = None,
+    now: datetime | None = None,
 ) -> set[FilterExpression] | None:
     """
     Convert a QueryObject filter dict to a semantic layer Filter.
@@ -1224,7 +1227,7 @@ def _convert_query_object_filter(
     )
 
     if is_range:
-        return _convert_temporal_range_filter(raw_value, dimension, time_shift)
+        return _convert_temporal_range_filter(raw_value, dimension, time_shift, now=now)
 
     operator: Operator | None = OPERATOR_MAP.get(operator_str)
     if not operator:
@@ -1263,6 +1266,7 @@ def _convert_temporal_range_filter(
     raw_value: QueryFilterValues | None,
     dimension: DimensionSelection,
     time_shift: str | None,
+    now: datetime | None = None,
 ) -> set[FilterExpression] | None:
     """Convert a TEMPORAL_RANGE value to bound filters; no range means none."""
     if not isinstance(raw_value, str) or raw_value == NO_TIME_RANGE:
@@ -1273,6 +1277,7 @@ def _convert_temporal_range_filter(
         get_since_until_from_time_range,
         time_range=raw_value,
         time_shift=time_shift,
+        now=now,
     )
     filters: set[FilterExpression] = set()
     if start is not None:

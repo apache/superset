@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any, TYPE_CHECKING
 
 from flask import current_app
@@ -48,7 +49,11 @@ from superset.charts.data.dashboard_filter_context import apply_dashboard_filter
 from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultFormat
 from superset.common.db_query_status import QueryStatus
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_dataset_parser_now,
+    get_since_until_from_time_range,
+)
+from superset.daos.datasource import DatasourceDAO
 from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import ExploreMixin
 from superset.utils.core import DatasourceType
@@ -96,21 +101,47 @@ def _is_range(value: Any) -> bool:
     return isinstance(value, str) and bool(value) and not is_no_time_range(value)
 
 
-def _bounds(query: dict[str, Any], time_ranges: list[Any]) -> list[list[str | None]]:
+def _export_datasource(form: dict[str, Any]) -> Any:
+    """The chart's datasource, or ``None`` when it cannot be loaded."""
+    spec = form.get("datasource")
+    if not isinstance(spec, dict) or spec.get("id") is None or not spec.get("type"):
+        return None
+    try:
+        return DatasourceDAO.get_datasource(spec["type"], spec["id"])
+    except Exception:  # pylint: disable=broad-except
+        return None
+
+
+def _fold_bound(datasource: Any, value: datetime | None) -> str | None:
+    """A fold bound as UTC ISO, matching the timestamps ``tree_rows`` compares."""
+    if value is None:
+        return None
+    adjust = getattr(datasource, "adjust_time_bounds", None)
+    if callable(adjust):
+        value, _ = adjust(value, None)
+    return value.isoformat() if value is not None else None
+
+
+def _bounds(
+    query: dict[str, Any],
+    time_ranges: list[Any],
+    datasource: Any = None,
+) -> list[list[str | None]]:
     """Resolve symbolic time ranges into ISO bounds for the fold."""
     present = [value for value in time_ranges if isinstance(value, str) and value]
     values = [value for value in present if _is_range(value)]
     if not present and _is_range(query.get("time_range")):
         values = [query["time_range"]]
     bounds: list[list[str | None]] = []
+    now = get_dataset_parser_now(datasource) if datasource is not None else None
     for value in values:
         since, until = get_since_until_from_time_range(
-            time_range=value, extras=query.get("extras")
+            time_range=value, extras=query.get("extras"), now=now
         )
         bounds.append(
             [
-                since.isoformat() if since else None,
-                until.isoformat() if until else None,
+                _fold_bound(datasource, since),
+                _fold_bound(datasource, until),
             ]
         )
     return bounds
@@ -137,13 +168,13 @@ def _move_child_filters_into_sql(
     ]
 
 
-def _fill_bounds(query: dict[str, Any]) -> None:
+def _fill_bounds(query: dict[str, Any], datasource: Any = None) -> None:
     """Keep child time columns only when the fold has active bounds."""
     for step in query.get("post_processing") or []:
         if step.get("operation") != TREE_ROWS:
             continue
         options = step.setdefault("options", {})
-        bounds = _bounds(query, options.pop("time_ranges", None) or [])
+        bounds = _bounds(query, options.pop("time_ranges", None) or [], datasource)
         if bounds:
             options["bounds"] = bounds
         else:
@@ -362,6 +393,6 @@ def apply_tree_export(
     ):
         _move_child_filters_into_sql(query, child_filters)
     else:
-        _fill_bounds(query)
+        _fill_bounds(query, _export_datasource(form))
 
     return prepared

@@ -365,6 +365,17 @@ class TimeRangeCheckRangeSchema(Schema):
     )
 
 
+class TimeRangeCheckDatasourceSchema(Schema):
+    id = fields.Raw(
+        required=True,
+        metadata={"description": "The dataset id or UUID."},
+    )
+    type = fields.String(
+        required=True,
+        metadata={"description": "The datasource type, e.g. table."},
+    )
+
+
 class TimeRangeCheckRequestSchema(Schema):
     class Meta:  # pylint: disable=too-few-public-methods
         unknown = EXCLUDE
@@ -386,6 +397,16 @@ class TimeRangeCheckRequestSchema(Schema):
     on_dashboard = fields.Boolean(
         load_default=False,
         metadata={"description": "Word the limit line for a dashboard."},
+    )
+    # No load_default: a null default beside the generated ``allOf`` reference
+    # makes the published OpenAPI spec invalid.
+    datasource = fields.Nested(
+        TimeRangeCheckDatasourceSchema,
+        allow_none=True,
+        metadata={
+            "description": "The dataset whose timezone clock resolves and judges "
+            "the ranges. Omitted, the server clock is used."
+        },
     )
 
 
@@ -479,6 +500,15 @@ class TimeRangeCheckRangeResultSchema(Schema):
     message = fields.String(metadata={"description": "On error: why."})
     since = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
     until = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
+    since_offset = fields.String(
+        metadata={
+            "description": "The UTC offset of since, e.g. -05:00. Only given when "
+            "the dataset's clock shows that time twice, as it goes back an hour."
+        }
+    )
+    until_offset = fields.String(
+        metadata={"description": "The UTC offset of until, given as since_offset is."}
+    )
     line = fields.String(
         metadata={
             "description": "The limits in one line, with the span that binds this "
@@ -576,6 +606,15 @@ class ChartRangeSourceSchema(Schema):
 class ChartRangeSchema(Schema):
     since = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
     until = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
+    since_offset = fields.String(
+        metadata={
+            "description": "The UTC offset of since, e.g. -05:00. Only given when "
+            "the dataset's clock shows that time twice, as it goes back an hour."
+        }
+    )
+    until_offset = fields.String(
+        metadata={"description": "The UTC offset of until, given as since_offset is."}
+    )
     time_offset = fields.String(
         allow_none=True, metadata={"description": "The time comparison, if any."}
     )

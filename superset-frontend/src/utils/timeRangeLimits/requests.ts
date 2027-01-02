@@ -21,6 +21,7 @@ import {
   SupersetClient,
   type Level,
   type ResolvedTimeRange,
+  type TimeRangeDatasource,
   type TimeRangeRequestOptions,
 } from '@superset-ui/core';
 import {
@@ -68,6 +69,8 @@ type CheckRangePayload =
       status: 'ok';
       since: string | null;
       until: string | null;
+      since_offset?: string;
+      until_offset?: string;
       line: string;
       failures: CheckFailurePayload[];
     }
@@ -105,7 +108,12 @@ function rangeCheck(
   return {
     timeRange,
     status: 'checked',
-    range: { since: answer.since, until: answer.until },
+    range: {
+      since: answer.since,
+      until: answer.until,
+      sinceOffset: answer.since_offset,
+      untilOffset: answer.until_offset,
+    },
     limits,
     line: answer.line,
     failures: answer.failures.map(asLimitFailure),
@@ -121,7 +129,10 @@ function rangeCheck(
 export async function checkTimeRanges(
   timeRanges: string[],
   levels: Level[],
-  { onDashboard = false }: { onDashboard?: boolean } = {},
+  {
+    onDashboard = false,
+    datasource,
+  }: { onDashboard?: boolean; datasource?: TimeRangeDatasource } = {},
 ): Promise<LimitCheck[]> {
   try {
     const { json } = await SupersetClient.post({
@@ -133,6 +144,7 @@ export async function checkTimeRanges(
           time_range: timeRange,
         })),
         on_dashboard: onDashboard,
+        ...(datasource ? { datasource } : {}),
       },
       ...(hasLimits(levels) ? LIMIT_REQUEST_OPTIONS : {}),
     });
@@ -168,7 +180,7 @@ export async function checkTimeRanges(
 export async function checkTimeRange(
   timeRange: string,
   levels: Level[],
-  options?: { onDashboard?: boolean },
+  options?: { onDashboard?: boolean; datasource?: TimeRangeDatasource },
 ): Promise<LimitCheck> {
   const [check] = await checkTimeRanges([timeRange], levels, options);
   return check;

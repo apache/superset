@@ -2951,6 +2951,43 @@ def test_get_time_filter(
         assert cache.applied_filters == applied_filters
 
 
+def test_get_time_filter_resolves_on_the_dataset_clock() -> None:
+    """Current day on a Kiritimati dataset is already Dec 23 at 12:00 UTC."""
+    columns = [
+        TableColumn(column_name="dttm", is_dttm=1, type="TIMESTAMP"),
+    ]
+    database = Database(database_name="my_database", sqlalchemy_uri="postgresql://mydb")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=columns,
+        main_dttm_col="dttm",
+        database=database,
+        extra='{"timezone": "Pacific/Kiritimati"}',
+    )
+    with (
+        freeze_time("2026-12-22T12:00:00Z"),
+        current_app.test_request_context(
+            json={
+                "queries": [
+                    {
+                        "filters": [
+                            {
+                                "col": "dttm",
+                                "op": "TEMPORAL_RANGE",
+                                "val": "Current day",
+                            }
+                        ]
+                    }
+                ]
+            },
+        ),
+    ):
+        cache = ExtraCache(database=database, table=table)
+        time_filter = cache.get_time_filter("dttm")
+    assert "2026-12-23" in (time_filter.from_expr or "")
+    assert "2026-12-24" in (time_filter.to_expr or "")
+
+
 def test_get_time_filter_deeply_nested_default_raises_template_error() -> None:
     """
     A deeply nested date expression in the ``default`` must surface as a

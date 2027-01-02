@@ -644,6 +644,45 @@ def test_save_checks_measure_from_the_dataset_clock(
     assert on_dashboard["charts"] == []
 
 
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    ("now", "minutes", "refused"),
+    [
+        ("2026-11-01 07:40:00", 90, True),
+        ("2026-11-01 07:30:00", 60, False),
+        ("2026-03-08 08:30:00", 60, False),
+    ],
+)
+def test_save_checks_measure_elapsed_hours_across_a_dst_change(
+    world: Any, mocker: MockerFixture, now: str, minutes: int, refused: bool
+) -> None:
+    """A save check refuses what the query check refuses when the clocks change."""
+    world[7].extra = json.dumps({"timezone": "America/Chicago"})
+    time_range = f'DATEADD(DATETIME("now"), -{minutes}, minute) : now'
+    chart = modern(83, time_range, 7, [tr(time_range)])
+    mocker.patch(
+        "superset.time_range_limits.save_check.dataset_charts", return_value=[chart]
+    )
+    limits = {
+        "schema_version": 1,
+        "max_span": {"quantity": 1, "time_grain": "PT1H"},
+        "max_look_back": None,
+        "max_look_forward": None,
+    }
+
+    with freeze_time(now):
+        on_dataset = dataset_save_check(
+            world[7],
+            load_stored_levels([world[7]]),
+            parse_time_range_limits(limits),
+            datetime.now(),
+        )
+        on_dashboard = check(make_dash([chart]), limits)
+
+    assert [item["id"] for item in on_dataset["charts"]] == ([83] if refused else [])
+    assert [item["id"] for item in on_dashboard["charts"]] == ([83] if refused else [])
+
+
 @pytest.mark.parametrize(
     "value, expected",
     [

@@ -30,9 +30,13 @@ export {
   SEPARATOR,
   fetchTimeRange,
   formatResolvedTimeRange,
+  isEmptyResolvedTimeRange,
+  parseTimeRangeDatasource,
 } from './fetchTimeRange';
 export type {
   ResolvedTimeRange,
+  TimeRangeDatasource,
+  TimeRangeOffsets,
   TimeRangeRequestOptions,
 } from './fetchTimeRange';
 export { customTimeRangeDecode } from './customTimeRangeDecode';

@@ -68,6 +68,7 @@ export type PopKPIProps = PopKPIStylesProps &
     prevNumber: string;
     subtitle?: string;
     subtitleFontSize: number;
+    datasource?: { id: number; type: string };
     valueDifference: string;
     percentDifferenceFormattedString: string;
     compType: string;

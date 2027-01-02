@@ -642,3 +642,153 @@ def test_a_hundred_ranges_are_allowed(
 
     assert response.status_code == 200
     assert len(response.json["result"]["ranges"]) == 100
+
+
+@freeze_time("2026-07-02T00:30:00Z")
+@with_feature_flags(**FLAG_ON)
+def test_check_uses_the_dataset_clock(
+    client: Any, allowed: list[tuple[str, str]], mocker: MockerFixture
+) -> None:
+    """
+    "Last week" on a Chicago dataset at 00:30 UTC on July 2 is June 24 to July 1,
+    Chicago's last week, which a 7-day look-back allows from Chicago's July 1.
+    """
+    datasource = mocker.Mock()
+    datasource.get_dataset_timezone.return_value = "America/Chicago"
+    mocker.patch(
+        "superset.time_range_limits.api.load_optional_datasource",
+        return_value=datasource,
+    )
+    response = post(
+        client,
+        {
+            "levels": [
+                {
+                    "source": "global",
+                    "policy": payload(back=rule(7, "P1D"), forward=rule(0, "P1D")),
+                }
+            ],
+            "ranges": [{"key": "r", "time_range": "Last week"}],
+            "datasource": {"id": 1, "type": "table"},
+        },
+    )
+    assert response.status_code == 200
+    result = response.json["result"]
+    assert result["timezone"] == "America/Chicago"
+    assert result["ranges"][0]["since"] == "2026-06-24T00:00:00"
+    assert result["ranges"][0]["until"] == "2026-07-01T00:00:00"
+    assert result["ranges"][0]["failures"] == []
+
+
+@freeze_time("2026-07-02T00:30:00Z")
+@with_feature_flags(**FLAG_ON)
+def test_check_judges_an_offset_range_on_the_dataset_clock(
+    client: Any, allowed: list[tuple[str, str]], mocker: MockerFixture
+) -> None:
+    """An explicit UTC offset is read as the dataset's local time before judging."""
+    datasource = mocker.Mock()
+    datasource.get_dataset_timezone.return_value = "America/Chicago"
+    mocker.patch(
+        "superset.time_range_limits.api.load_optional_datasource",
+        return_value=datasource,
+    )
+    response = post(
+        client,
+        {
+            "levels": [
+                {
+                    "source": "global",
+                    "policy": payload(back=rule(0, "P1D"), forward=rule(0, "P1D")),
+                }
+            ],
+            "ranges": [
+                {
+                    "key": "r",
+                    "time_range": "2026-07-01T23:00:00Z : 2026-07-02T05:00:00Z",
+                }
+            ],
+            "datasource": {"id": 1, "type": "table"},
+        },
+    )
+    assert response.status_code == 200
+    answer = response.json["result"]["ranges"][0]
+    # 23:00Z is 18:00 in Chicago on July 1, still Chicago's current day.
+    assert answer["since"] == "2026-07-01T18:00:00"
+    assert answer["until"] == "2026-07-02T00:00:00"
+
+
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    ("now", "minutes", "expected", "reasons"),
+    [
+        (
+            "2026-11-01T07:30:00Z",
+            60,
+            {
+                "since": "2026-11-01T01:30:00",
+                "until": "2026-11-01T01:30:00",
+                "since_offset": "-05:00",
+                "until_offset": "-06:00",
+            },
+            [],
+        ),
+        (
+            "2026-11-01T07:40:00Z",
+            90,
+            {
+                "since": "2026-11-01T01:10:00",
+                "until": "2026-11-01T01:40:00",
+                "since_offset": "-05:00",
+                "until_offset": "-06:00",
+            },
+            ["MAX_SPAN_EXCEEDED"],
+        ),
+        (
+            "2026-03-08T08:30:00Z",
+            60,
+            {
+                "since": "2026-03-08T01:30:00",
+                "until": "2026-03-08T03:30:00",
+                "since_offset": None,
+                "until_offset": None,
+            },
+            [],
+        ),
+    ],
+)
+def test_check_measures_a_sub_day_range_across_a_dst_change(
+    client: Any,
+    allowed: list[tuple[str, str]],
+    mocker: MockerFixture,
+    now: str,
+    minutes: int,
+    expected: dict[str, str | None],
+    reasons: list[str],
+) -> None:
+    """
+    The range is as long as it says when the clocks change, and bounds that the
+    clock shows twice are told apart by their UTC offsets.
+    """
+    datasource = mocker.Mock()
+    datasource.get_dataset_timezone.return_value = "America/Chicago"
+    mocker.patch(
+        "superset.time_range_limits.api.load_optional_datasource",
+        return_value=datasource,
+    )
+    time_range = f"DATEADD(DATETIME('now'), -{minutes}, minute) : now"
+    with freeze_time(now):
+        response = post(
+            client,
+            {
+                "levels": [
+                    {"source": "global", "policy": payload(span=rule(1, "PT1H"))}
+                ],
+                "ranges": [{"key": "r", "time_range": time_range}],
+                "datasource": {"id": 1, "type": "table"},
+            },
+        )
+
+    assert response.status_code == 200
+    answer = response.json["result"]["ranges"][0]
+    assert {key: answer.get(key) for key in expected} == expected
+    assert [failure["reason"] for failure in answer["failures"]] == reasons

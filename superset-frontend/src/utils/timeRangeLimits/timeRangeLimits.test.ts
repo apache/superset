@@ -823,6 +823,25 @@ test('checkTimeRange: with no limit the call is the plain request', async () => 
   });
 });
 
+test('checkTimeRange sends the dataset so the check uses its clock', async () => {
+  await withClient(async () => {
+    const post = jest.spyOn(SupersetClient, 'post');
+    mockTimeRangeCheck({
+      limits: { status: 'none' },
+      ranges: { 'Last week': LAST_WEEK },
+    });
+
+    await checkTimeRange('Last week', [{ source: 'global', policy: null }], {
+      datasource: { id: 7, type: 'table' },
+    });
+
+    expect(post.mock.calls[0][0].jsonPayload).toMatchObject({
+      datasource: { id: 7, type: 'table' },
+    });
+    post.mockRestore();
+  });
+});
+
 test.each([
   [50, [50]],
   [51, [50, 1]],

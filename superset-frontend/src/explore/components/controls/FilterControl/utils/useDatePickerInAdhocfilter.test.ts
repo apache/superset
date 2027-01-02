@@ -131,3 +131,12 @@ test('without limits the picker gets no prop', async () => {
   expect(pickerProps(result.current)).not.toHaveProperty('timeRangeLimits');
   unmount();
 });
+
+test('the picker gets the dataset so the preview uses its clock', async () => {
+  const { result, unmount } = renderPicker();
+  expect(pickerProps(result.current).datasource).toEqual({
+    id: TestDataset.id,
+    type: TestDataset.type,
+  });
+  unmount();
+});

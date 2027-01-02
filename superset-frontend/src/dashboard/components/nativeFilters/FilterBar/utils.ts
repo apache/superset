@@ -432,6 +432,19 @@ export const scopeDatasetIds = (
     ? new Set(chartIds.map(chartId => datasetIds[chartId] ?? null))
     : null;
 
+/** The one table dataset in a Time Range filter's scope, if there is exactly one. */
+export const singleScopeDatasource = (
+  datasetIds: Record<number, number | null>,
+  chartIds: number[] | undefined,
+): { id: number; type: 'table' } | undefined => {
+  const scoped = scopeDatasetIds(datasetIds, chartIds);
+  if (!scoped || scoped.size !== 1) {
+    return undefined;
+  }
+  const [id] = [...scoped];
+  return typeof id === 'number' ? { id, type: 'table' } : undefined;
+};
+
 /**
  * The limits a Time Range filter's picker checks against: the global policy,
  * the datasets of the charts in its scope that set a policy, the dashboard

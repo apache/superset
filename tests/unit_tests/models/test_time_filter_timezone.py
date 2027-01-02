@@ -747,8 +747,6 @@ def test_relative_range_on_a_date_column_uses_dataset_day(
     assert result.df["ct"].tolist() == [2]
 
 
-# Sub-day arithmetic runs on naive wall time, so it is off by the DST change.
-@pytest.mark.xfail(strict=True, reason="sub-day ranges across a DST change")
 @pytest.mark.parametrize(
     ("utc_now", "since", "until"),
     [
@@ -817,6 +815,171 @@ def test_relative_comparison_resolves_in_dataset_timezone(
 
     assert result.df["ct"].tolist() == [2]
     assert result.df["ct__1 day ago"].tolist() == [1]
+
+
+def _count_query(table: SqlaTable, time_range: str, **kwargs: Any) -> QueryObject:
+    return QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=["val"],
+        filters=[{"col": "day", "op": "TEMPORAL_RANGE", "val": time_range}],
+        is_timeseries=False,
+        row_limit=100,
+        **kwargs,
+    )
+
+
+OFFSET_RANGE = "2026-07-01T12:00:00+00:00 : 2026-07-01T13:00:00+00:00"
+
+
+def test_an_offset_range_with_a_sub_day_shift_keeps_its_instants(
+    mocker: MockerFixture, request: pytest.FixtureRequest
+) -> None:
+    """
+    A range written with a UTC offset, moved an hour back, on a dataset with a
+    timezone: the bounds stay aware all the way, and 12:00Z to 13:00Z becomes
+    11:00Z to 12:00Z, as a query time shift and as a time comparison.
+    """
+    table = _sqlite_dataset(
+        mocker,
+        request,
+        "TIMESTAMP",
+        ["2026-07-01 11:30:00", "2026-07-01 12:15:00", "2026-07-01 12:45:00"],
+        "America/Chicago",
+    )
+
+    shifted = table.get_query_result(
+        _count_query(table, OFFSET_RANGE, time_shift="1 hour ago")
+    )
+    assert "day >= '2026-07-01 11:00:00'" in shifted.query, shifted.query
+    assert "day < '2026-07-01 12:00:00'" in shifted.query, shifted.query
+    assert shifted.df["ct"].tolist() == [1]
+
+    compared = table.get_query_result(
+        _count_query(table, OFFSET_RANGE, time_offsets=["1 hour ago"])
+    )
+    assert compared.df["ct"].tolist() == [2]
+    assert compared.df["ct__1 hour ago"].tolist() == [1]
+
+
+@pytest.mark.parametrize(
+    ("time_range", "rows", "current", "previous"),
+    [
+        # The day of 25 hours. 05:30Z is 00:30 on it, not part of the day before.
+        (
+            "2026-11-01 : 2026-11-02",
+            ["2026-10-31 12:00:00", "2026-11-01 05:30:00", "2026-11-02 05:30:00"],
+            2,
+            1,
+        ),
+        # The day of 23 hours. 05:30Z is 23:30 on the day before.
+        (
+            "2026-03-08 : 2026-03-09",
+            ["2026-03-07 12:00:00", "2026-03-08 05:30:00", "2026-03-08 12:00:00"],
+            1,
+            2,
+        ),
+        (
+            "2026-10-28 : 2026-11-04",
+            ["2026-10-22 12:00:00", "2026-10-28 05:30:00", "2026-11-04 05:30:00"],
+            2,
+            1,
+        ),
+    ],
+)
+def test_the_previous_period_of_a_dst_change_is_in_calendar_days(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+    time_range: str,
+    rows: list[str],
+    current: int,
+    previous: int,
+) -> None:
+    """An "inherit" comparison neither repeats nor skips the hour that changes."""
+    table = _sqlite_dataset(mocker, request, "TIMESTAMP", rows, "America/Chicago")
+
+    result = table.get_query_result(
+        _count_query(table, time_range, time_offsets=["inherit"])
+    )
+
+    assert result.df["ct"].tolist() == [current]
+    assert result.df["ct__inherit"].tolist() == [previous]
+
+
+@freeze_time("2026-11-01T07:30:00Z")
+def test_the_hour_before_the_repeated_hour_is_its_previous_period(
+    mocker: MockerFixture, request: pytest.FixtureRequest
+) -> None:
+    """
+    From the second 01:30, the last hour started at the first 01:30 (06:30Z), and
+    the hour before that at 00:30 (05:30Z). Both ends of the comparison are in the
+    text of its filter, where the two passes of 01:30 would read the same.
+    """
+    table = _sqlite_dataset(
+        mocker,
+        request,
+        "TIMESTAMP",
+        ["2026-11-01 05:45:00", "2026-11-01 06:45:00", "2026-11-01 07:15:00"],
+        "America/Chicago",
+    )
+
+    result = table.get_query_result(
+        _count_query(
+            table,
+            'DATEADD(DATETIME("now"), -60, minute) : now',
+            time_offsets=["inherit", "30 minutes ago"],
+        )
+    )
+
+    assert result.df["ct"].tolist() == [2]
+    assert result.df["ct__inherit"].tolist() == [1]
+    # 06:00Z to 07:00Z, which ends on the second 01:00.
+    assert result.df["ct__30 minutes ago"].tolist() == [1]
+
+
+@pytest.mark.parametrize(
+    ("now", "rows"),
+    [
+        # Back: the second 01:30. Both ends of the hour read 01:30, which is one
+        # time the day before, where the hour is 00:30 (05:30Z) to 01:30.
+        (
+            "2026-11-01T07:30:00Z",
+            ["2026-11-01 07:15:00", "2026-10-31 05:15:00", "2026-10-31 05:45:00"]
+            + ["2026-10-31 06:15:00", "2026-10-31 06:45:00"],
+        ),
+        # Forward: 03:30. The hour started at 01:30, two hours before 03:30 (09:30Z)
+        # on the clock of the day before.
+        (
+            "2026-03-08T08:30:00Z",
+            ["2026-03-08 08:15:00", "2026-03-07 07:45:00", "2026-03-07 08:15:00"]
+            + ["2026-03-07 08:45:00", "2026-03-07 09:15:00", "2026-03-07 09:45:00"],
+        ),
+    ],
+)
+def test_the_last_hour_of_a_dst_change_is_compared_with_an_hour(
+    mocker: MockerFixture, request: pytest.FixtureRequest, now: str, rows: list[str]
+) -> None:
+    """The hour up to the same time the day before, as a comparison and a shift."""
+    table = _sqlite_dataset(mocker, request, "TIMESTAMP", rows, "America/Chicago")
+    last_hour = 'DATEADD(DATETIME("now"), -60, minute) : now'
+
+    with freeze_time(now):
+        compared = table.get_query_result(
+            _count_query(table, last_hour, time_offsets=["1 day ago"])
+        )
+        shifted = table.get_query_result(
+            _count_query(table, last_hour, time_shift="1 day ago")
+        )
+
+    assert compared.df["ct"].tolist() == [1]
+    assert compared.df["ct__1 day ago"].tolist() == [2]
+    assert shifted.df["ct"].tolist() == [2]
+
+
+@pytest.mark.parametrize("extra", ["[]", '"text"', "42", "{", None])
+def test_unreadable_extra_has_no_timezone(extra: str | None) -> None:
+    table, _time_col = _table(extra)
+    assert table.get_dataset_timezone() is None
 
 
 @pytest.mark.parametrize(

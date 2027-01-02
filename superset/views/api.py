@@ -19,7 +19,7 @@ from __future__ import annotations
 import inspect
 from typing import Any, TYPE_CHECKING
 
-from flask import current_app, request
+from flask import request
 from flask_appbuilder import expose
 from flask_appbuilder.api import rison as parse_rison
 from flask_appbuilder.security.decorators import has_access_api
@@ -31,13 +31,20 @@ from superset.commands.chart.exceptions import (
     TimeRangeAmbiguousError,
     TimeRangeParseFailError,
 )
+from superset.common.utils.time_range_utils import (
+    get_dataset_parser_now,
+    get_dataset_zone,
+    get_since_until_from_time_range,
+    load_optional_datasource,
+)
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
+from superset.daos.exceptions import DatasourceNotFound
 from superset.exceptions import QueryObjectValidationError
 from superset.legacy import update_time_range
 from superset.superset_typing import FlaskResponse
 from superset.utils import json
-from superset.utils.date_parser import get_since_until
+from superset.utils.dates import repeated_bound_offsets
 from superset.utils.error_sanitization import redact_sensitive_query_fields
 from superset.views.base import api, BaseSupersetView
 from superset.views.error_handling import handle_api_exception
@@ -127,19 +134,36 @@ class Api(BaseSupersetView):
     @parse_rison(get_time_range_schema)
     @expose("/v1/time_range/", methods=("GET",))
     def time_range(self, **kwargs: Any) -> FlaskResponse:
-        """Get actually time range from human-readable string or datetime expression."""
+        """
+        Get actually time range from human-readable string or datetime expression.
+
+        Optional query params ``datasource_id`` and ``datasource_type`` resolve
+        relative ranges on that dataset's timezone clock. A bound in the hour
+        that clock repeats when it goes back also gets its UTC offset, in
+        ``since_offset`` or ``until_offset``.
+        """
         time_ranges = kwargs["rison"]
+        try:
+            datasource = load_optional_datasource(
+                request.args.get("datasource_id"),
+                request.args.get("datasource_type"),
+            )
+        except QueryObjectValidationError as error:
+            return self.json_response({"message": error.message}, 400)
+        except DatasourceNotFound:
+            return self.json_response({"message": "Not found"}, 404)
         try:
             if isinstance(time_ranges, str):
                 time_ranges = [{"timeRange": time_ranges}]
 
+            now = get_dataset_parser_now(datasource) if datasource is not None else None
+            zone = get_dataset_zone(datasource) if datasource is not None else None
             rv = []
             for time_range in time_ranges:
-                since, until = get_since_until(
-                    relative_start=current_app.config["DEFAULT_RELATIVE_START_TIME"],
-                    relative_end=current_app.config["DEFAULT_RELATIVE_END_TIME"],
+                since, until = get_since_until_from_time_range(
                     time_range=time_range["timeRange"],
                     time_shift=time_range.get("shift"),
+                    now=now,
                 )
                 rv.append(
                     {
@@ -147,6 +171,7 @@ class Api(BaseSupersetView):
                         "until": until.isoformat() if until else "",
                         "timeRange": time_range["timeRange"],
                         "shift": time_range.get("shift"),
+                        **repeated_bound_offsets(since, until, zone),
                     }
                 )
             return self.json_response({"result": rv})

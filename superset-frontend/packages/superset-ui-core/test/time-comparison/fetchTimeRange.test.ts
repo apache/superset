@@ -18,7 +18,12 @@
  */
 
 import fetchMock from 'fetch-mock';
-import { fetchTimeRange, formatResolvedTimeRange } from '@superset-ui/core';
+import {
+  fetchTimeRange,
+  formatResolvedTimeRange,
+  isEmptyResolvedTimeRange,
+  parseTimeRangeDatasource,
+} from '@superset-ui/core';
 import {
   buildTimeRangeString,
   formatTimeRange,
@@ -108,6 +113,36 @@ test('returns a formatted time range from response', async () => {
   });
 
   const timeRange = await fetchTimeRange('Last day', 'temporal_col');
+  expect(timeRange).toEqual({
+    value: '2021-04-13 ≤ temporal_col < 2021-04-14',
+    isEmpty: false,
+  });
+});
+
+test('fetchTimeRange sends the dataset so the range uses its clock', async () => {
+  fetchMock.get(
+    'glob:*/api/v1/time_range/?q=%27Last+day%27&datasource_id=7&datasource_type=table',
+    {
+      result: [
+        {
+          since: '2021-04-13T00:00:00',
+          until: '2021-04-14T00:00:00',
+          timeRange: 'Last day',
+        },
+      ],
+    },
+  );
+
+  const timeRange = await fetchTimeRange(
+    'Last day',
+    'temporal_col',
+    undefined,
+    undefined,
+    {
+      id: 7,
+      type: 'table',
+    },
+  );
   expect(timeRange).toEqual({
     value: '2021-04-13 ≤ temporal_col < 2021-04-14',
     isEmpty: false,
@@ -353,4 +388,98 @@ test('formatResolvedTimeRange applies an optional date format', () => {
       '%d-%m-%Y',
     ),
   ).toBe('01-01-2025 ≤ col < ∞');
+});
+
+test.each([
+  ['a dataset key', '7__table', { id: 7, type: 'table' }],
+  [
+    'an object',
+    { id: 7, type: 'table', columns: [] },
+    { id: 7, type: 'table' },
+  ],
+  [
+    'an object with a text id',
+    { id: '7', type: 'query' },
+    { id: 7, type: 'query' },
+  ],
+  ['a key without an id', 'x__table', undefined],
+  ['a key without a type', '7__', undefined],
+  ['text that is not a key', 'table', undefined],
+  ['an object without an id', { type: 'table' }, undefined],
+  ['an object with an unusable id', { id: 'x', type: 'table' }, undefined],
+  ['an object with an empty type', { id: 7, type: '' }, undefined],
+  ['null', null, undefined],
+  ['nothing', undefined, undefined],
+])('parseTimeRangeDatasource reads %s', (_case, value, expected) => {
+  expect(parseTimeRangeDatasource(value)).toEqual(expected);
+});
+
+const REPEATED_HOUR = {
+  since: '2026-11-01T01:30:00',
+  until: '2026-11-01T01:30:00',
+  since_offset: '-05:00',
+  until_offset: '-06:00',
+  timeRange: 'DATEADD(DATETIME("now"), -1, hour) : now',
+};
+
+test('both passes of a repeated hour are told apart and are not an empty range', async () => {
+  fetchMock.get('glob:*/api/v1/time_range/*', { result: [REPEATED_HOUR] });
+
+  expect(await fetchTimeRange('Last hour')).toEqual({
+    value:
+      '2026-11-01T01:30:00 (UTC-05:00) ≤ col < 2026-11-01T01:30:00 (UTC-06:00)',
+    isEmpty: false,
+  });
+  expect(await fetchTimeRange('Last hour', 'col', undefined, '%H:%M')).toEqual({
+    value: '01:30 (UTC-05:00) ≤ col < 01:30 (UTC-06:00)',
+    isEmpty: false,
+  });
+});
+
+test('a range that starts and ends on the same pass of a repeated hour is empty', async () => {
+  fetchMock.get('glob:*/api/v1/time_range/*', {
+    result: [{ ...REPEATED_HOUR, since_offset: '-06:00' }],
+  });
+
+  expect(await fetchTimeRange('now : now')).toMatchObject({ isEmpty: true });
+});
+
+test('a comparison shows the pass of a repeated hour on both of its ranges', async () => {
+  fetchMock.get('glob:*/api/v1/time_range/*', {
+    result: [
+      REPEATED_HOUR,
+      {
+        since: '2026-11-01T00:30:00',
+        until: '2026-11-01T01:30:00',
+        until_offset: '-05:00',
+        timeRange: REPEATED_HOUR.timeRange,
+        shift: '1 hour ago',
+      },
+    ],
+  });
+
+  expect(await fetchTimeRange('Last hour', 'col', ['1 hour ago'])).toEqual({
+    value: [
+      'col: 2026-11-01T01:30:00 (UTC-05:00) to 2026-11-01T01:30:00 (UTC-06:00) vs\n' +
+        '  2026-11-01T00:30:00 to 2026-11-01T01:30:00 (UTC-05:00)',
+    ],
+    isEmpty: false,
+  });
+});
+
+test('a resolved range uses its offsets for its text and to tell if it is empty', () => {
+  const range = {
+    since: '2026-11-01T01:30:00',
+    until: '2026-11-01T01:30:00',
+    sinceOffset: '-05:00',
+    untilOffset: '-06:00',
+  };
+  expect(formatResolvedTimeRange(range)).toBe(
+    '2026-11-01T01:30:00 (UTC-05:00) ≤ col < 2026-11-01T01:30:00 (UTC-06:00)',
+  );
+  expect(isEmptyResolvedTimeRange(range)).toBe(false);
+  expect(isEmptyResolvedTimeRange({ ...range, sinceOffset: '-06:00' })).toBe(
+    true,
+  );
+  expect(isEmptyResolvedTimeRange({ since: null, until: null })).toBe(false);
 });

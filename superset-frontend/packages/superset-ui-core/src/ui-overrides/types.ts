@@ -234,6 +234,7 @@ export interface DateFilterControlProps {
   isOverflowingFilterBar?: boolean;
   displayFormat?: string;
   timeRangeLimits?: TimeRangeLimits;
+  datasource?: { id: number; type: string };
 }
 
 export interface ExploreChartHeaderProps {

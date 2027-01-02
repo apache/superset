@@ -32,6 +32,8 @@ from marshmallow import ValidationError
 
 from superset.common.utils.time_range_utils import (
     get_dataset_now,
+    get_dataset_parser_now,
+    get_dataset_zone,
     get_since_until_from_time_range,
 )
 from superset.constants import NO_TIME_RANGE
@@ -77,6 +79,8 @@ from superset.utils import json
 from superset.utils.core import DatasourceType
 
 if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
     from superset.connectors.sqla.models import SqlaTable
     from superset.explorables.base import Explorable
     from superset.models.dashboard import Dashboard
@@ -211,13 +215,36 @@ def _failure_fields(failure: DateRangeFailure) -> dict[str, Any]:
 
 
 def _resolve(
-    value: str, now: datetime | None = None
+    value: str,
+    now: datetime | None = None,
+    zone: ZoneInfo | None = None,
 ) -> tuple[datetime | None, datetime | None] | None:
     try:
         since, until = get_since_until_from_time_range(time_range=value, now=now)
-        return naive_bound(since), naive_bound(until)
+        return naive_bound(since, zone), naive_bound(until, zone)
     except (ValueError, OverflowError, ValidationError):
         return None
+
+
+def _single_scoped_dataset(
+    dashboard: Dashboard, native_filter: dict[str, Any]
+) -> SqlaTable | None:
+    """The one table dataset in the filter's scope, or ``None`` when mixed."""
+    scoped = _scope_dataset_ids(dashboard, native_filter)
+    if len(scoped) != 1:
+        return None
+    from superset.connectors.sqla.models import SqlaTable as Table
+
+    dataset_id = next(iter(scoped))
+    for chart in dashboard.slices:
+        datasource = chart.datasource
+        if (
+            chart.datasource_id == dataset_id
+            and chart.datasource_type == DatasourceType.TABLE
+            and isinstance(datasource, Table)
+        ):
+            return datasource
+    return None
 
 
 def _chart_ranges(chart: Slice, dashboard: Dashboard | None) -> list[DateRange] | None:
@@ -268,7 +295,11 @@ def _check_chart(
         dashboard_time_filter(dashboard, chart) if dashboard is not None else None
     )
     covered = (
-        _resolve(time_filter.value, get_dataset_now(chart.resolved_datasource))
+        _resolve(
+            time_filter.value,
+            get_dataset_parser_now(chart.resolved_datasource),
+            get_dataset_zone(chart.resolved_datasource),
+        )
         if time_filter is not None
         else None
     )
@@ -344,8 +375,12 @@ def _filter_limits(
     levels: StoredLevels,
     dashboard_limits: TimeRangeLimits | None,
     now: datetime,
+    zone: ZoneInfo | None = None,
 ) -> ResolvedTimeRangeLimits | None:
-    """The limits a Time Range filter's default is judged against."""
+    """
+    The limits a Time Range filter's default is judged against, in ``zone`` when
+    ``now`` is read on the clock of the one dataset in its scope.
+    """
     scoped = _scope_dataset_ids(dashboard, native_filter)
     return resolve_time_range_limits(
         [
@@ -358,6 +393,7 @@ def _filter_limits(
             ("dashboard", dashboard_limits),
         ],
         now,
+        zone,
     )
 
 
@@ -369,7 +405,12 @@ def _check_filters(
     result: dict[str, list[dict[str, Any]]],
 ) -> None:
     for native_filter in _time_range_filters(dashboard):
-        limits = _filter_limits(dashboard, native_filter, levels, dashboard_limits, now)
+        dataset = _single_scoped_dataset(dashboard, native_filter)
+        clock = get_dataset_now(dataset) or now
+        zone = get_dataset_zone(dataset)
+        limits = _filter_limits(
+            dashboard, native_filter, levels, dashboard_limits, clock, zone
+        )
         if limits is None:
             continue
         entry = {"id": native_filter.get("id"), "name": native_filter.get("name")}
@@ -387,7 +428,8 @@ def _check_filters(
                 }
             )
             continue
-        if (resolved := _resolve(value)) is None:
+        parser_now = get_dataset_parser_now(dataset)
+        if (resolved := _resolve(value, parser_now, zone)) is None:
             continue
         try:
             failure = date_range_failure(*resolved, limits, dashboard_id=dashboard.id)
@@ -428,11 +470,21 @@ def filter_default_errors(
     dashboard_limits = stored_dashboard_limits(dashboard)
     errors: dict[str, list[str]] = {}
     for native_filter in time_filters:
-        limits = _filter_limits(dashboard, native_filter, levels, dashboard_limits, now)
+        dataset = _single_scoped_dataset(dashboard, native_filter)
+        clock = get_dataset_now(dataset) or now
+        zone = get_dataset_zone(dataset)
+        limits = _filter_limits(
+            dashboard, native_filter, levels, dashboard_limits, clock, zone
+        )
         if limits is None:
             continue
         value = time_filter_value("filter_time", native_filter.get("defaultDataMask"))
-        if (resolved := (None, None) if value is None else _resolve(value)) is None:
+        parser_now = get_dataset_parser_now(dataset)
+        if (
+            resolved := (
+                (None, None) if value is None else _resolve(value, parser_now, zone)
+            )
+        ) is None:
             continue
         try:
             failure = date_range_failure(*resolved, limits, filter_preview=True)
@@ -681,6 +733,7 @@ def dashboard_save_check(
                 ("dashboard", proposed),
             ],
             get_dataset_now(datasource) or now,
+            get_dataset_zone(datasource),
         )
         if limits is not None:
             _check_chart(chart, limits, result, dashboard)
@@ -729,6 +782,7 @@ def dataset_save_check(
     limits = resolve_time_range_limits(
         [("global", levels.global_limits), ("dataset", proposed)],
         get_dataset_now(dataset) or now,
+        get_dataset_zone(dataset),
     )
     if limits is None:
         return {**result, "truncated": False}

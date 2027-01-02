@@ -47,7 +47,8 @@ from superset.common.query_actions import (
 )
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
-    get_dataset_now,
+    get_dataset_parser_now,
+    get_dataset_zone,
     get_since_until_from_time_range,
     get_time_range_from_filters,
 )
@@ -131,6 +132,7 @@ from superset.utils.core import (
     is_adhoc_column,
     is_adhoc_metric,
 )
+from superset.utils.dates import format_time_bound
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
@@ -511,7 +513,7 @@ def _apply_time_range(
             time_range,
             query_object.time_shift,
             query_object.extras,
-            now=get_dataset_now(query_object.datasource),
+            now=get_dataset_parser_now(query_object.datasource),
         )
 
 
@@ -531,7 +533,7 @@ def _apply_interval_overlap(
     since, until = get_since_until_from_time_range(
         query_object.time_range,
         extras=query_object.extras,
-        now=get_dataset_now(query_object.datasource),
+        now=get_dataset_parser_now(query_object.datasource),
     )
     query_object.filter = [
         flt
@@ -539,12 +541,13 @@ def _apply_interval_overlap(
         if flt.get("op") != FilterOperator.TEMPORAL_RANGE
         or flt.get("col") not in (start_column, end_column)
     ]
+    zone = get_dataset_zone(query_object.datasource)
     if until:
         query_object.filter.append(
             {
                 "col": start_column,
                 "op": FilterOperator.TEMPORAL_RANGE,
-                "val": f" : {until}",
+                "val": f" : {format_time_bound(until, zone)}",
             }
         )
     if since:
@@ -552,7 +555,7 @@ def _apply_interval_overlap(
             {
                 "col": end_column,
                 "op": FilterOperator.TEMPORAL_RANGE,
-                "val": f"{since} : ",
+                "val": f"{format_time_bound(since, zone)} : ",
             }
         )
     query_object.from_dttm = query_object.to_dttm = None

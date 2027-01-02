@@ -31,6 +31,7 @@ from __future__ import annotations
 import difflib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, TYPE_CHECKING
 
 from superset.charts.data.form_data import set_query_context_form_data
@@ -295,7 +296,10 @@ def validate_query_names(
 
 
 def _time_range_filters(
-    time_column: str, time_range: str, rewrite_one_sided: bool
+    time_column: str,
+    time_range: str,
+    rewrite_one_sided: bool,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Express *time_range* as query filters.
 
@@ -321,7 +325,7 @@ def _time_range_filters(
     if not rewrite_one_sided:
         return temporal_range
 
-    since, until = get_since_until_from_time_range(time_range=time_range)
+    since, until = get_since_until_from_time_range(time_range=time_range, now=now)
     if since and until:
         return temporal_range
 
@@ -351,6 +355,7 @@ def build_query_dict(
     order_desc: bool = True,
     rewrite_one_sided_time_range: bool = False,
     semantic_selection_version: str | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Assemble a QueryObject-shaped dict from a name-based request.
 
@@ -362,7 +367,9 @@ def build_query_dict(
     query_filters: list[dict[str, Any]] = list(filters or [])
     if time_range and time_column:
         query_filters.extend(
-            _time_range_filters(time_column, time_range, rewrite_one_sided_time_range)
+            _time_range_filters(
+                time_column, time_range, rewrite_one_sided_time_range, now
+            )
         )
 
     query_columns: list[Column] = list(dimensions or [])

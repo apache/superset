@@ -113,7 +113,12 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   const levelsKey = JSON.stringify(limitsOn ? limits.levels : null);
   const limitsRef = useRef({ limitsOn, levelsKey, limits });
   limitsRef.current = { limitsOn, levelsKey, limits };
-  const lastCheck = useRef<{ levelsKey: string; check: LimitCheck }>();
+  const lastCheck = useRef<{
+    levelsKey: string;
+    datasourceId?: number;
+    datasourceType?: string;
+    check: LimitCheck;
+  }>();
   const checkRequest = useRef(0);
 
   // With limits on, the value is checked first and set together with its
@@ -139,18 +144,28 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
       }
       const request = checkRequest.current;
       const value = isSet ? timeRange : NO_TIME_RANGE;
+      const datasource = props.formData?.timeRangeDatasource;
       const cached = lastCheck.current;
       const check =
         cached?.levelsKey === current.levelsKey &&
-        cached.check.timeRange === value
+        cached.check.timeRange === value &&
+        cached.datasourceId === datasource?.id &&
+        cached.datasourceType === datasource?.type
           ? Promise.resolve(cached.check)
-          : checkTimeRange(value, current.limits.levels);
+          : checkTimeRange(value, current.limits.levels, {
+              datasource,
+            });
       check.then(result => {
         if (request !== checkRequest.current) {
           return;
         }
         if (result.status === 'checked') {
-          lastCheck.current = { levelsKey: current.levelsKey, check: result };
+          lastCheck.current = {
+            levelsKey: current.levelsKey,
+            datasourceId: datasource?.id,
+            datasourceType: datasource?.type,
+            check: result,
+          };
         }
         const validateMessage = limitCheckMessage(result);
         setDataMask(
@@ -168,12 +183,25 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
         );
       });
     },
-    [setDataMask],
+    [
+      setDataMask,
+      props.formData?.timeRangeDatasource?.id,
+      props.formData?.timeRangeDatasource?.type,
+    ],
   );
 
   useEffect(() => {
     handleTimeRangeChange(filterState.value);
-  }, [filterState.value, levelsKey, filterState.limitInvalid]);
+    // The callback is recreated whenever FilterBar rebuilds setDataMask, so
+    // the datasource identity is listed here instead of the callback itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    filterState.value,
+    levelsKey,
+    filterState.limitInvalid,
+    props.formData?.timeRangeDatasource?.id,
+    props.formData?.timeRangeDatasource?.type,
+  ]);
 
   const nativeFilterId = props.formData?.nativeFilterId;
   const setDraftInvalid = useContext(TimeRangeDraftContext);
@@ -235,6 +263,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
         displayFormat={props.formData?.displayFormat}
         timeRangeLimits={pickerLimits}
         customTimePresets={customTimePresets}
+        datasource={props.formData?.timeRangeDatasource}
       />
     </ControlContainer>
   );

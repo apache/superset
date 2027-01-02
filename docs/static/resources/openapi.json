@@ -3716,6 +3716,10 @@
             "nullable": true,
             "type": "string"
           },
+          "since_offset": {
+            "description": "The UTC offset of since, e.g. -05:00. Only given when the dataset's clock shows that time twice, as it goes back an hour.",
+            "type": "string"
+          },
           "source": {
             "description": "Where the range comes from; null when unknown.",
             "items": {
@@ -3732,6 +3736,10 @@
           "until": {
             "description": "Naive ISO.",
             "nullable": true,
+            "type": "string"
+          },
+          "until_offset": {
+            "description": "The UTC offset of until, given as since_offset is.",
             "type": "string"
           }
         },
@@ -15907,6 +15915,22 @@
         },
         "type": "object"
       },
+      "TimeRangeCheckDatasource": {
+        "properties": {
+          "id": {
+            "description": "The dataset id or UUID."
+          },
+          "type": {
+            "description": "The datasource type, e.g. table.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ],
+        "type": "object"
+      },
       "TimeRangeCheckFailure": {
         "properties": {
           "bound": {
@@ -16088,6 +16112,10 @@
             "nullable": true,
             "type": "string"
           },
+          "since_offset": {
+            "description": "The UTC offset of since, e.g. -05:00. Only given when the dataset's clock shows that time twice, as it goes back an hour.",
+            "type": "string"
+          },
           "status": {
             "description": "ok or error.",
             "type": "string"
@@ -16096,12 +16124,25 @@
             "description": "Naive ISO.",
             "nullable": true,
             "type": "string"
+          },
+          "until_offset": {
+            "description": "The UTC offset of until, given as since_offset is.",
+            "type": "string"
           }
         },
         "type": "object"
       },
       "TimeRangeCheckRequestSchema": {
         "properties": {
+          "datasource": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckDatasource"
+              }
+            ],
+            "description": "The dataset whose timezone clock resolves and judges the ranges. Omitted, the server clock is used.",
+            "nullable": true
+          },
           "levels": {
             "description": "The policy levels to check against, in level order (global, dataset, dashboard).",
             "items": {
