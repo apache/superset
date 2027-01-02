@@ -10005,8 +10005,9 @@ def test_get_query_result_resample_fill_time_range_empty_custom_fill_value(
 
 
 @pytest.mark.parametrize(
-    "post_processing,pivot_cols",
+    "post_processing,pivot_cols,time_offsets",
     [
+        ([], [], []),
         (
             [
                 {
@@ -10020,6 +10021,31 @@ def test_get_query_result_resample_fill_time_range_empty_custom_fill_value(
                 }
             ],
             [],
+            [],
+        ),
+        (
+            [
+                {
+                    "operation": "pivot",
+                    "options": {
+                        "index": ["__timestamp"],
+                        "columns": [],
+                        "aggregates": {"total": {"operator": "mean"}},
+                    },
+                },
+                {
+                    "operation": "resample",
+                    "options": {
+                        "rule": "1D",
+                        "method": "asfreq",
+                        "fill_value": 0,
+                        "fill_time_range": True,
+                    },
+                },
+                {"operation": "flatten"},
+            ],
+            [],
+            ["1 week ago"],
         ),
         (
             [
@@ -10033,6 +10059,7 @@ def test_get_query_result_resample_fill_time_range_empty_custom_fill_value(
                     },
                 }
             ],
+            [],
             [],
         ),
         (
@@ -10051,6 +10078,54 @@ def test_get_query_result_resample_fill_time_range_empty_custom_fill_value(
                     },
                 },
             ],
+            [],
+            [],
+        ),
+        (
+            [
+                {
+                    "operation": "custom_empty_op",
+                    "options": ["bad"],
+                },
+                {
+                    "operation": "resample",
+                    "options": {
+                        "rule": "1D",
+                        "method": "asfreq",
+                        "fill_value": 0,
+                        "fill_time_range": True,
+                    },
+                },
+            ],
+            [],
+            [],
+        ),
+        (
+            [
+                {
+                    "operation": "pivot",
+                    "options": {
+                        "index": ["__timestamp"],
+                        "columns": [],
+                        "aggregates": {"total": {"operator": "mean"}},
+                    },
+                },
+                {
+                    "operation": "resample",
+                    "options": {
+                        "rule": "1D",
+                        "method": "asfreq",
+                        "fill_value": 0,
+                        "fill_time_range": True,
+                    },
+                },
+                {
+                    "operation": "custom_empty_op",
+                    "options": {},
+                },
+                {"operation": "flatten"},
+            ],
+            [],
             [],
         ),
         (
@@ -10074,6 +10149,7 @@ def test_get_query_result_resample_fill_time_range_empty_custom_fill_value(
                 },
             ],
             ["city"],
+            [],
         ),
     ],
 )
@@ -10082,6 +10158,7 @@ def test_get_query_result_empty_skips_non_fill_or_unsupported_pipelines(
     database: Database,
     post_processing: list[dict[str, Any] | None],
     pivot_cols: list[str],
+    time_offsets: list[str],
 ) -> None:
     """Ordinary empty queries and custom/unsupported ops keep empty behavior."""
     from superset.common.db_query_status import QueryStatus
@@ -10103,6 +10180,7 @@ def test_get_query_result_empty_skips_non_fill_or_unsupported_pipelines(
         from_dttm=datetime(2024, 1, 1),
         to_dttm=datetime(2024, 1, 5),
         metrics=["total"],
+        time_offsets=time_offsets,
         post_processing=post_processing,
     )
 
@@ -10115,6 +10193,139 @@ def test_get_query_result_empty_skips_non_fill_or_unsupported_pipelines(
     assert result.status == QueryStatus.SUCCESS
     assert result.df.empty
     assert not custom_called
+
+
+def test_get_query_result_empty_skips_schemaless_df_and_malformed_step(
+    database: Database,
+) -> None:
+    """Schema-less empty DataFrames and non-dict post-processing steps stay empty."""
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.helpers import QueryResult
+    from superset.utils.core import DTTM_ALIAS
+
+    table = SqlaTable(table_name="t", database=database)
+    resample_spec = {
+        "operation": "resample",
+        "options": {
+            "rule": "1D",
+            "method": "asfreq",
+            "fill_value": 0,
+            "fill_time_range": True,
+        },
+    }
+
+    # 1. Successful query returning a completely schema-less empty DataFrame
+    schemaless_qo = QueryObject(
+        datasource=table,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 5),
+        metrics=["total"],
+        post_processing=[resample_spec],
+    )
+    with patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=pd.DataFrame(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            status=QueryStatus.SUCCESS,
+        ),
+    ):
+        schemaless_result = table.get_query_result(schemaless_qo)
+    assert schemaless_result.status == QueryStatus.SUCCESS
+    assert schemaless_result.df.empty
+
+    # 2. Malformed non-dict entry in post_processing on an empty DatetimeIndex frame
+    malformed_qo = QueryObject(
+        datasource=table,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 5),
+        metrics=["total"],
+        post_processing=[resample_spec],
+    )
+    malformed_qo.post_processing = ["not-a-dict", resample_spec]  # type: ignore[list-item]
+    dt_empty = pd.DataFrame(
+        {"total": pd.Series([], dtype="float64")},
+        index=pd.DatetimeIndex([], name=DTTM_ALIAS),
+    )
+    with patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=dt_empty,
+            query="SELECT 1",
+            duration=timedelta(0),
+            status=QueryStatus.SUCCESS,
+        ),
+    ):
+        malformed_result = table.get_query_result(malformed_qo)
+    assert malformed_result.status == QueryStatus.SUCCESS
+    assert malformed_result.df.empty
+
+
+def test_get_query_result_resample_fill_time_range_empty_with_supported_followup(
+    database: Database,
+) -> None:
+    """Supported timeseries follow-ups run on filled empty resample output."""
+    import pandas as pd
+
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+    from superset.utils.core import DTTM_ALIAS
+
+    table = _make_resample_sqlite_table(database)
+    query_object = QueryObject(
+        datasource=table,
+        granularity="ds",
+        is_timeseries=True,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 5),
+        metrics=["total"],
+        post_processing=[
+            {
+                "operation": "pivot",
+                "options": {
+                    "index": [DTTM_ALIAS],
+                    "columns": [],
+                    "aggregates": {"total": {"operator": "mean"}},
+                },
+            },
+            {
+                "operation": "resample",
+                "options": {
+                    "rule": "1D",
+                    "method": "asfreq",
+                    "fill_value": 0,
+                    "fill_time_range": True,
+                },
+            },
+            {
+                "operation": "rolling",
+                "options": {
+                    "rolling_type": "mean",
+                    "window": 2,
+                    "min_periods": 1,
+                    "columns": {"total": "total"},
+                },
+            },
+            {"operation": "flatten"},
+        ],
+    )
+
+    result = table.get_query_result(query_object)
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.df[DTTM_ALIAS].tolist() == list(
+        pd.date_range("2024-01-01", "2024-01-04", freq="1D")
+    )
+    assert result.df["total"].tolist() == [0.0, 0.0, 0.0, 0.0]
 
 
 def test_get_query_result_failed_empty_query_does_not_fill_resample(
