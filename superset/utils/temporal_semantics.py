@@ -281,15 +281,22 @@ def series_to_local(
 
     With ``keep_offset`` they stay instants, in ``zone``.
 
-    pandas can move ``9999-12-31``, which often stands for "no end", to the year
-    10000, which Python cannot read. Such a value is kept as it is stored.
+    A time within a day of the edge of the calendar is converted on its own, because
+    pandas fails on it or moves it to a year that Python cannot read. ``9999-12-31``
+    often stands for "no end". See :func:`utc_to_local`.
     """
     aware = series.dt.tz_localize("UTC") if series.dt.tz is None else series
-    if keep_offset:
-        return aware.dt.tz_convert(zone)
-    local = aware.dt.tz_convert(zone).dt.tz_localize(None)
-    readable = local.isna() | local.dt.year.between(MINYEAR, MAXYEAR)
-    return local.where(readable, aware.dt.tz_localize(None))
+    utc = aware.dt.tz_convert("UTC").dt.tz_localize(None)
+    edges = (utc < datetime(MINYEAR, 1, 2)) | (utc >= datetime(MAXYEAR, 12, 31))
+    local = aware.mask(edges).dt.tz_convert(zone)
+    if not keep_offset:
+        local = local.dt.tz_localize(None)
+    # By value, because "no end" can be in most of the rows.
+    for value in aware[edges].unique():
+        wall = utc_to_local(value, zone)
+        rows = (aware == value).to_numpy()
+        local[rows] = wall.replace(tzinfo=zone) if keep_offset else wall
+    return local
 
 
 def utc_to_local(value: datetime, zone: ZoneInfo) -> datetime:

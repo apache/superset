@@ -241,6 +241,7 @@ def test_explicit_utc_is_a_choice_and_not_an_unset_zone() -> None:
     ("zone", "edge"),
     [
         ("Asia/Kolkata", datetime(9999, 12, 31, 23, 59, 59)),
+        ("Europe/Berlin", datetime(9999, 12, 31, 23, 59, 59)),
         ("America/New_York", datetime(1, 1, 1)),
     ],
 )
@@ -257,5 +258,8 @@ def test_a_date_at_the_edge_of_the_calendar_is_kept(zone: str, edge: datetime) -
         )
         assert shown.iloc[:2].tolist() == expected
         assert pd.isna(shown.iloc[2])
+        instants = series_to_local(series, ZoneInfo(zone), keep_offset=True)
+        assert str(instants.dt.tz) == zone
+        assert [v.replace(tzinfo=None) for v in instants.iloc[:2]] == expected
     for wrap in (lambda v: v, pd.Timestamp):
         assert [utc_to_local(wrap(v), ZoneInfo(zone)) for v in values[:2]] == expected
