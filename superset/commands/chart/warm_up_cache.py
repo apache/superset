@@ -48,6 +48,21 @@ from superset.utils.core import error_msg_from_exception
 from superset.utils.error_sanitization import sanitize_superset_errors
 from superset.views.utils import get_dashboard_extra_filters_and_overrides
 
+#: Charts whose request accepts both hours when clocks go back, which is part of the
+#: cache key. Keep in sync with ``SEPARATES_REPEATED_HOURS`` in ``chartAction.ts``.
+SEPARATES_REPEATED_HOURS = frozenset(
+    {
+        "echarts_area",
+        "echarts_timeseries",
+        "echarts_timeseries_bar",
+        "echarts_timeseries_line",
+        "echarts_timeseries_scatter",
+        "echarts_timeseries_smooth",
+        "echarts_timeseries_step",
+        "mixed_timeseries",
+    }
+)
+
 
 class ChartWarmUpCacheCommand(BaseCommand):
     def __init__(
@@ -108,6 +123,7 @@ class ChartWarmUpCacheCommand(BaseCommand):
         query_context = chart.get_query_context(
             dashboard_overrides={**dashboard_overrides, **time_extras},
             dashboard_filters=dashboard_filters,
+            separate_repeated_hours=chart.viz_type in SEPARATES_REPEATED_HOURS,
         )
 
         if not query_context:

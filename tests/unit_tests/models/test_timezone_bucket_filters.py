@@ -463,6 +463,18 @@ def test_a_picked_value_names_utc_for_a_zone_aware_column(value: Any) -> None:
 
 
 @query_test
+@pytest.mark.parametrize("uri", ["cockroachdb://u:p@h/db", "clickhousedb://u:p@h/db"])
+def test_a_picked_value_keeps_its_fraction_on_other_engines(uri: str) -> None:
+    """Their literals have whole seconds, which would not match the row."""
+    picked: Any = {"col": "ts", "op": "==", "val": "2026-03-08 01:30:00.123456"}
+    table = _table(uri=uri)
+    query = QueryObject(
+        datasource=table, metrics=[COUNT], filters=[picked], is_timeseries=False
+    )
+    assert "06:30:00.123456" in table.get_query_str(query.to_dict())
+
+
+@query_test
 @pytest.mark.parametrize("as_label", [str, _epoch_ms])
 def test_a_local_time_that_happens_twice_selects_both_instants(as_label: Any) -> None:
     label = as_label(datetime(2026, 11, 1, 1, 30))

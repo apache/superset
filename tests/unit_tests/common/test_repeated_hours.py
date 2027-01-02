@@ -17,6 +17,8 @@
 """When clocks go back, an hour repeats: its two passes are two buckets, or refused."""
 
 import io
+import re
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -27,6 +29,10 @@ from pytest_mock import MockerFixture
 from superset.commands.chart.data.streaming_export_command import (
     StreamingCSVExportCommand,
 )
+from superset.commands.chart.warm_up_cache import (
+    ChartWarmUpCacheCommand,
+    SEPARATES_REPEATED_HOURS,
+)
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.query_context_factory import QueryContextFactory
 from superset.common.query_serialization import load_serialized_query, serialize_query
@@ -35,6 +41,7 @@ from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
+from superset.models.slice import Slice
 from superset.utils import json
 from superset.utils.temporal_semantics import FEATURE_FLAG
 from tests.unit_tests.common.test_samples_timezone import _table
@@ -216,10 +223,11 @@ def test_a_date_that_stands_for_no_end_does_not_break_the_others(
         text = payload["data"]
         text = text.decode("utf-8-sig") if isinstance(text, bytes) else text
         shown = [line.split(",")[0] for line in text.splitlines()[1:]]
+    is_file = result_format == ChartDataResultFormat.CSV
     assert shown == [
         "2026-10-25 02:00:00+02:00",
         "2026-10-25 02:00:00+01:00",
-        "9999-12-31 23:00:00+01:00",
+        "9999-12-31 23:00:00" if is_file else "9999-12-31 23:00:00+01:00",
     ]
 
 
@@ -311,3 +319,41 @@ def test_an_asynchronous_query_is_rebuilt_the_same() -> None:
     ):
         rebuilt = load_serialized_query(serialize_query(context, 0))
     assert rebuilt.queries[0].cache_key() == context.queries[0].cache_key()
+
+
+@pytest.mark.parametrize(
+    ("viz_type", "separates"), [("echarts_timeseries_line", True), ("pie", False)]
+)
+def test_the_warm_up_caches_what_the_chart_asks_for(
+    viz_type: str, separates: bool
+) -> None:
+    table = _table(NEW_YORK)
+    shown = _context(table, separate_repeated_hours=separates)
+    saved = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": shown.cache_values["queries"],
+        "form_data": {"viz_type": viz_type},
+    }
+    chart = Slice(id=1, viz_type=viz_type, query_context=json.dumps(saved))
+    path = "superset.commands.chart.warm_up_cache"
+    with (
+        mock.patch.object(QueryContextFactory, "_convert_to_model", return_value=table),
+        mock.patch(f"{path}.scoped_query_context_form_data"),
+        mock.patch(f"{path}.ChartDataCommand") as command,
+    ):
+        command.return_value.run.return_value = {"queries": []}
+        ChartWarmUpCacheCommand(chart, None, None)._warm_up_non_legacy_cache(chart)
+    warmed = command.call_args.args[0]
+    assert warmed.queries[0].cache_key() == shown.queries[0].cache_key()
+
+
+def test_the_warm_up_knows_the_charts_that_show_both_hours() -> None:
+    frontend = Path(__file__).parents[3] / "superset-frontend"
+    actions = (frontend / "src/components/Chart/chartAction.ts").read_text()
+    names = re.search(r"SEPARATES_REPEATED_HOURS = new Set.*?\[(.*?)\]", actions, re.S)
+    enum = frontend / "packages/superset-ui-core/src/chart/types/VizType.ts"
+    viz_types = dict(re.findall(r"(\w+) = '(\w+)'", enum.read_text()))
+    assert names
+    assert SEPARATES_REPEATED_HOURS == {
+        viz_types[name] for name in re.findall(r"VizType\.(\w+)", names[1])
+    }

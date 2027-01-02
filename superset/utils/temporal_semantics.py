@@ -283,7 +283,8 @@ def series_to_local(
 
     A time within a day of the edge of the calendar is converted on its own, because
     pandas fails on it or moves it to a year that Python cannot read. ``9999-12-31``
-    often stands for "no end". See :func:`utc_to_local`.
+    often stands for "no end". See :func:`utc_to_local`. A column has one zone, so a
+    kept time has that zone too, and :func:`instant_with_offset` leaves its offset out.
     """
     aware = series.dt.tz_localize("UTC") if series.dt.tz is None else series
     utc = aware.dt.tz_convert("UTC").dt.tz_localize(None)
@@ -317,15 +318,23 @@ def utc_to_local(value: datetime, zone: ZoneInfo) -> datetime:
 
 
 def instant_with_offset(value: datetime, zone: ZoneInfo) -> str:
-    """An instant as text on the clock of ``zone``, with its offset. Naive is UTC."""
+    """
+    An instant as text on the clock of ``zone``, with its offset. Naive is UTC.
+
+    A time within that offset of the edge of the calendar is written without it. It
+    can be one that :func:`series_to_local` kept in UTC, because it has no local time.
+    """
+    wall = utc_to_local(value, zone)
     aware = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     try:
         local = aware.astimezone(zone)
+        if MINYEAR <= local.year <= MAXYEAR:
+            beyond = wall + (local.utcoffset() or timedelta(0))
+            if MINYEAR <= beyond.year <= MAXYEAR:
+                return local.isoformat(sep=" ")
     except (OverflowError, pd.errors.OutOfBoundsDatetime):
-        local = None
-    if local is None or not MINYEAR <= local.year <= MAXYEAR:
-        return str(value.replace(tzinfo=None))
-    return local.isoformat(sep=" ")
+        pass
+    return str(wall)
 
 
 def local_with_offset(value: datetime, zone: ZoneInfo, is_bucket: bool = False) -> str:

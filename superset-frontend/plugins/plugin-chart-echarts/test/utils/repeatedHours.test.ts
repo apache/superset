@@ -63,6 +63,22 @@ test('names the hour that is shown twice in the title of the axis', () => {
   expect(title([])).toBe('America/New_York');
 });
 
+test.each([
+  // Clocks go back by half an hour, from 02:00 to 01:30.
+  ['Australia/Lord_Howe', ['04-04T14:45', '04-04T15:15'], '01:30'],
+  // Rows do not have to start with the repeated hour.
+  ['America/New_York', ['11-01T05:45', '11-01T06:45'], '01:00'],
+])('names the start of the repeated time in %s', (timezone, times, start) => {
+  const query = {
+    column_timezones: { ts: timezone },
+    instant_columns: ['ts'],
+    data: times.map(time => ({ ts: at(time) })),
+  };
+  expect(getRepeatedHourAxis([query], 'ts')!.zoneTitle).toContain(
+    `${timezone}, ${start} twice: `,
+  );
+});
+
 test('reads the values of a category axis', () => {
   const axis = getRepeatedHourAxis([instants], 'ts')!;
   const place = String(at('11-01T02:00'));

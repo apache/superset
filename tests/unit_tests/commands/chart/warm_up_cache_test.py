@@ -70,7 +70,9 @@ def test_warmup_passes_dashboard_filters_to_query_context(
             chart, 42, json.dumps([predicate, ordinary]) if explicit_filters else None
         )._warm_up_non_legacy_cache(chart)
     mock_get_query_context.assert_called_once_with(
-        dashboard_overrides={}, dashboard_filters=[predicate, ordinary]
+        dashboard_overrides={},
+        dashboard_filters=[predicate, ordinary],
+        separate_repeated_hours=False,
     )
     # Nothing is added after the factory has built the queries.
     assert query.filter == [saved]
@@ -112,6 +114,7 @@ def test_passes_dashboard_filters_to_non_legacy_chart(
         mock_get_query_context.assert_called_once_with(
             dashboard_overrides={},
             dashboard_filters=[legacy_filter, native_filter],
+            separate_repeated_hours=True,
         )
         mock_get_dashboard_filters.assert_called_once_with(123, 42)
         assert mock_qc.force is True, "force should be set to True"
@@ -158,6 +161,7 @@ def test_passes_dashboard_overrides_to_query_context(
         mock_get_query_context.assert_called_once_with(
             dashboard_overrides=dashboard_overrides,
             dashboard_filters=[native_filter],
+            separate_repeated_hours=True,
         )
         assert result["viz_error"] is None
 
@@ -189,7 +193,9 @@ def test_no_filters_applied_without_dashboard_id(mock_chart_data_command):
 
         assert mock_query.filter == [{"col": "existing", "op": "==", "val": "filter"}]
         mock_get_query_context.assert_called_once_with(
-            dashboard_overrides={}, dashboard_filters=[]
+            dashboard_overrides={},
+            dashboard_filters=[],
+            separate_repeated_hours=False,
         )
 
 
@@ -226,6 +232,7 @@ def test_extra_filters_parameter_takes_precedence(
         mock_get_query_context.assert_called_once_with(
             dashboard_overrides={},
             dashboard_filters=[{"col": "state", "op": "==", "val": "CA"}],
+            separate_repeated_hours=False,
         )
 
 
@@ -261,7 +268,9 @@ def test_handles_empty_dashboard_filters(
 
         assert mock_query.filter == []
         mock_get_query_context.assert_called_once_with(
-            dashboard_overrides={}, dashboard_filters=[]
+            dashboard_overrides={},
+            dashboard_filters=[],
+            separate_repeated_hours=True,
         )
         assert mock_get_dashboard_filters.called, (
             "Should still call get_dashboard_extra_filters_and_overrides"
@@ -426,7 +435,9 @@ def _query_context(
 
 
 def _build_query_context(
-    dashboard_overrides: dict[str, Any], dashboard_filters: list[dict[str, Any]]
+    dashboard_overrides: dict[str, Any],
+    dashboard_filters: list[dict[str, Any]],
+    separate_repeated_hours: bool = False,
 ) -> SimpleNamespace:
     """Stand in for ``Slice.get_query_context``: the filters and time range
     the warm-up hands over end up on the query, over the chart's saved range."""

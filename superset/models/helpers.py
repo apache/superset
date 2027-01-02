@@ -7008,12 +7008,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
     def literal_db_extra(self) -> Optional[dict[str, Any]]:
         """
-        ``db_extra`` for a bound literal, flagged when a zone is in effect.
+        ``db_extra`` for a bound literal, flagged when SQL groups by the zone.
 
         PostgreSQL reads a plain literal in the session time zone, so a zoned query
-        asks for one that names UTC. Without a zone the SQL does not change.
+        asks for one that names UTC. Other engines keep their SQL, because their
+        literals can drop the fraction of a second.
         """
-        if self.temporal_semantics.zone is None:
+        semantics = self.temporal_semantics
+        if semantics.zone is None or not semantics.sql_bucketing:
             return self.db_extra
         return {**(self.db_extra or {}), UTC_LITERAL_KEY: True}
 
