@@ -86,7 +86,10 @@ def test_dialect_supports_installed_sqlalchemy(mocker: MockerFixture) -> None:
         assert connect_args["catalog"] == "main"
         assert connect_args["schema"] == "default"
         assert connect_args["use_inline_params"] is False
-        assert str(text("SELECT :value").compile(engine)) == "SELECT :value"
+        compiled = text("SELECT :value").bindparams(value=17).compile(engine)
+        # The dialect can quote the SQL marker without changing the driver's key.
+        assert str(compiled) in {"SELECT :value", "SELECT :`value`"}
+        assert compiled.params == {"value": 17}
     finally:
         engine.dispose()
     socket.assert_not_called()

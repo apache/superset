@@ -90,6 +90,7 @@ python_functions = ["test_*"]
 addopts = [
     "--strict-markers",
     "--strict-config",
+    "-p", "no:randomly",
     "--verbose",
     "--cov=superset_extensions_cli",
     "--cov-report=term-missing",

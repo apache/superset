@@ -18,6 +18,7 @@
 import functools
 import importlib
 import os
+import time
 import unittest.mock
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
@@ -45,6 +46,18 @@ from tests.fixtures import (
     time_range_query_paths as range_queries,
     time_range_save_check as range_charts,
 )
+
+
+@pytest.fixture(scope="module")
+def utc_timezone() -> Iterator[None]:
+    """Make frozen wall-clock values independent of the host timezone."""
+    try:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setenv("TZ", "UTC")
+            time.tzset()
+            yield
+    finally:
+        time.tzset()
 
 
 @pytest.fixture

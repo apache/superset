@@ -804,6 +804,7 @@ psutil==7.2.2
     # via
     #   apache-superset
     #   pandas-gbq
+    #   pytest-xdist
 psycopg2-binary==2.9.13
     # via apache-superset
 py-key-value-aio==0.5.0
@@ -922,6 +923,7 @@ pytest==7.4.4
     #   pytest-asyncio
     #   pytest-cov
     #   pytest-mock
+    #   pytest-randomly
     #   pytest-xdist
 pytest-asyncio==0.23.8
     # via apache-superset
@@ -933,6 +935,8 @@ pytest-mock==3.10.0
     # via
     #   apache-superset
     #   apache-superset-extensions-cli
+pytest-randomly==4.1.0
+    # via apache-superset
 pytest-xdist==3.8.0
     # via apache-superset
 python-backoff==3.1.0

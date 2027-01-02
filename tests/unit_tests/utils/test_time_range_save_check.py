@@ -59,6 +59,8 @@ from tests.fixtures.time_range_save_check import (
 )
 from tests.unit_tests.conftest import with_feature_flags
 
+pytestmark = pytest.mark.usefixtures("utc_timezone")
+
 SPAN_90 = "Range can't be longer than 90 days. This one is 365 days."
 UNBOUNDED_DASHBOARD = (
     "This chart requires a bounded time range. Ask a dashboard editor to add or "

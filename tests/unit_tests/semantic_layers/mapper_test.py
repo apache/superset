@@ -5820,6 +5820,7 @@ def test_replaced_relative_range_uses_factory_identity(
         }
 
 
+@pytest.mark.usefixtures("utc_timezone")
 @pytest.mark.parametrize("ordering", list(permutations(range(4))))
 def test_temporal_range_named_bounds_remain_raw_at_selected_grain(
     mocker: MockerFixture, ordering: tuple[int, ...]

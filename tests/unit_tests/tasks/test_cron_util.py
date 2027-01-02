@@ -29,6 +29,12 @@ from freezegun.api import FakeDatetime
 from superset.tasks.cron_util import cron_schedule_window, get_cron_description
 
 
+@pytest.fixture
+def english_cron_locale(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render English cron descriptions regardless of the host locale."""
+    monkeypatch.setattr("locale.getlocale", lambda: ("en_US", "UTF-8"))
+
+
 @pytest.mark.parametrize(
     "current_dttm, cron, expected",
     [
@@ -377,6 +383,7 @@ def test_cron_schedule_window_invalid_cron_date(
         ("@annually", "At 12:00 AM, on day 1 of the month, only in January"),
     ],
 )
+@pytest.mark.usefixtures("english_cron_locale")
 def test_get_cron_description(cron: str, expected: str) -> None:
     """
     Test that the humanized cron matches the days the schedule actually fires on.
@@ -385,6 +392,7 @@ def test_get_cron_description(cron: str, expected: str) -> None:
     assert get_cron_description(cron) == expected
 
 
+@pytest.mark.usefixtures("english_cron_locale")
 def test_get_cron_description_matches_fire_times() -> None:
     """
     A restricted day-of-month and day-of-week are OR'ed, never AND'ed.

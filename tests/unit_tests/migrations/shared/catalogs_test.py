@@ -570,7 +570,7 @@ def test_upgrade_catalog_perms_simplified_migration(
     ]
 
     with current_app.test_request_context():
-        current_app.config["CATALOGS_SIMPLIFIED_MIGRATION"] = True
+        mocker.patch.dict(current_app.config, CATALOGS_SIMPLIFIED_MIGRATION=True)
         upgrade_catalog_perms()
         session.commit()
 
