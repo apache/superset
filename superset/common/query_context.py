@@ -191,6 +191,10 @@ class QueryContext:
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
         return self._processor.query_cache_key(query_obj, **kwargs)
 
+    def is_result_cached(self, query_obj: QueryObject) -> bool:
+        """Whether reading ``query_obj`` now would be served from the cache."""
+        return self._processor.is_result_cached(query_obj)
+
     def prepare_contribution_totals(self) -> tuple[list[int], int | None]:
         """Identify contribution queries and normalize the totals query.
 

@@ -3628,6 +3628,7 @@ class TestSavedChartExtraFormDataFilters:
         | None = None,
         request_overrides: dict[str, Any] | None = None,
         queries: list[dict[str, Any]] | None = None,
+        result_cached: bool | Exception = False,
     ) -> tuple[Any, Any]:
         from unittest.mock import patch
 
@@ -3654,7 +3655,18 @@ class TestSavedChartExtraFormDataFilters:
                 )
                 for query in data.get("queries", [])
             ]
-            return SimpleNamespace(queries=queries, form_data=data.get("form_data", {}))
+
+            def is_result_cached(query: Any) -> bool:
+                captured.setdefault("cache_peeks", []).append(query.row_limit)
+                if isinstance(result_cached, Exception):
+                    raise result_cached
+                return result_cached
+
+            return SimpleNamespace(
+                queries=queries,
+                form_data=data.get("form_data", {}),
+                is_result_cached=is_result_cached,
+            )
 
         class _Command:
             def __init__(self, query_context: Any) -> None:
@@ -3716,6 +3728,7 @@ class TestSavedChartExtraFormDataFilters:
                 )
 
         self.executed_row_limits = captured.get("executed_row_limits")
+        self.cache_peeks = captured.get("cache_peeks")
         return captured["loaded_query_context_json"], tool_result
 
     @pytest.mark.asyncio
@@ -3773,6 +3786,76 @@ class TestSavedChartExtraFormDataFilters:
         assert data["truncated"] is False
         assert data["limit_reached"] is False
         assert data["total_rows"] == 3
+
+    @pytest.mark.asyncio
+    async def test_cached_result_is_read_without_a_probe_row(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A cached result is read at its own limit, so no fresh query is issued."""
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+            result_cached=True,
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.cache_peeks == [3]
+        assert self.executed_row_limits == [3]
+        assert data["row_count"] == 3
+        assert data["row_limit"] == 3
+        # A full cached page cannot prove completeness without a probe row.
+        assert data["truncated"] is None
+        assert data["limit_reached"] is True
+
+    @pytest.mark.asyncio
+    async def test_cached_short_result_is_complete_without_a_probe_row(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """Fewer rows than the limit prove completeness with no probe."""
+        rows = [{"country": c} for c in ("A", "B")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+            result_cached=True,
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.executed_row_limits == [3]
+        assert data["truncated"] is False
+        assert data["limit_reached"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "result_cached", [False, RuntimeError("cache backend down")]
+    )
+    async def test_uncached_or_unreadable_cache_is_still_probed(
+        self, mcp_server: Any, mock_auth: Any, result_cached: bool | Exception
+    ) -> None:
+        """A miss, or a cache peek that fails, keeps the probe row."""
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+            result_cached=result_cached,
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.cache_peeks == [3]
+        assert self.executed_row_limits == [4]
+        assert data["truncated"] is False
 
     @pytest.mark.asyncio
     async def test_probe_row_proves_the_result_was_cut(

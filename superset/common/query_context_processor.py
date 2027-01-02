@@ -731,6 +731,50 @@ class QueryContextProcessor:
         slice_ = getattr(self._query_context, "slice_", None)
         return chart_tags(getattr(slice_, "id", None))
 
+    @staticmethod
+    def _predates_filter_reporting(
+        query_obj: QueryObject | None,
+        cache_key: str | None,
+        cache: QueryCacheManager,
+    ) -> bool:
+        """Whether a loaded entry was written before filters were reported.
+
+        Entries without any filter reporting predate applied/rejected metadata.
+        Rejected-only results are complete too (e.g. incompatible dashboard
+        filters).
+        """
+        return bool(
+            query_obj
+            and cache_key
+            and cache.is_loaded
+            and not cache.applied_filter_columns
+            and not cache.rejected_filter_columns
+            and query_obj.filter
+            and len(query_obj.filter) > 0
+        )
+
+    def is_result_cached(self, query_obj: QueryObject) -> bool:
+        """Whether reading this query now would be served from the result cache.
+
+        Read-only: the query is never executed. Returns False whenever a read
+        would go to the datasource (forced refresh, caching disabled, no key,
+        missing or unusable entry).
+        """
+        if not query_obj:
+            return False
+        query_obj.validate()
+        cache_key = self.query_cache_key(query_obj)
+        if (
+            not cache_key
+            or self.get_cache_timeout() == CACHE_DISABLED_TIMEOUT
+            or self._resolve_forced_query(query_obj, cache_key)
+        ):
+            return False
+        cache = QueryCacheManager.get(key=cache_key, region=CacheRegion.DATA)
+        return cache.is_loaded and not self._predates_filter_reporting(
+            query_obj, cache_key, cache
+        )
+
     def _get_df_payload_result(
         self,
         query_obj: QueryObject,
@@ -783,17 +827,7 @@ class QueryContextProcessor:
             tags=tags,
         )
 
-        # Entries without any filter reporting predate applied/rejected metadata.
-        # Rejected-only results are complete too (e.g. incompatible dashboard filters).
-        if (
-            query_obj
-            and cache_key
-            and cache.is_loaded
-            and not cache.applied_filter_columns
-            and not cache.rejected_filter_columns
-            and query_obj.filter
-            and len(query_obj.filter) > 0
-        ):
+        if self._predates_filter_reporting(query_obj, cache_key, cache):
             cache.is_loaded = False
 
         cache_resolution_ns = max(0, time.perf_counter_ns() - cache_resolution_start_ns)

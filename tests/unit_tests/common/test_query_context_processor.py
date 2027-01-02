@@ -159,6 +159,86 @@ def processor(mock_query_context):
     return processor
 
 
+def _peek_query(filters: list[Any] | None = None) -> MagicMock:
+    query = MagicMock()
+    query.filter = filters or []
+    return query
+
+
+def _cached_entry(**overrides: Any) -> MagicMock:
+    entry = MagicMock()
+    entry.is_loaded = True
+    entry.applied_filter_columns = [{"column": "a"}]
+    entry.rejected_filter_columns = []
+    for name, value in overrides.items():
+        setattr(entry, name, value)
+    return entry
+
+
+def test_is_result_cached_true_for_a_loaded_entry_without_executing(processor):
+    """The peek reads the cache and never runs the query."""
+    query = _peek_query()
+    with (
+        patch.object(processor, "query_cache_key", return_value="key"),
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+        patch.object(processor, "_execute_query_object", create=True) as execute,
+        patch(
+            "superset.common.query_context_processor.QueryCacheManager.get",
+            return_value=_cached_entry(),
+        ) as get,
+    ):
+        assert processor.is_result_cached(query) is True
+    query.validate.assert_called_once()
+    assert get.call_args.kwargs["key"] == "key"
+    execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("key", "timeout", "forced", "entry"),
+    [
+        (None, 300, False, _cached_entry()),
+        ("key", 300, False, _cached_entry(is_loaded=False)),
+        ("key", -1, False, _cached_entry()),
+        ("key", 300, True, _cached_entry()),
+    ],
+    ids=["no-key", "miss", "cache-disabled", "forced-refresh"],
+)
+def test_is_result_cached_false_when_a_read_would_reach_the_datasource(
+    processor, key, timeout, forced, entry
+):
+    with (
+        patch.object(processor, "query_cache_key", return_value=key),
+        patch.object(processor, "get_cache_timeout", return_value=timeout),
+        patch.object(processor, "_resolve_forced_query", return_value=forced),
+        patch(
+            "superset.common.query_context_processor.QueryCacheManager.get",
+            return_value=entry,
+        ),
+    ):
+        assert processor.is_result_cached(_peek_query()) is False
+
+
+def test_is_result_cached_ignores_entries_that_predate_filter_reporting(processor):
+    """The same entries a real read reloads are not counted as cached."""
+    stale = _cached_entry(applied_filter_columns=[], rejected_filter_columns=[])
+    with (
+        patch.object(processor, "query_cache_key", return_value="key"),
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+        patch(
+            "superset.common.query_context_processor.QueryCacheManager.get",
+            return_value=stale,
+        ),
+    ):
+        assert (
+            processor.is_result_cached(
+                _peek_query([{"col": "a", "op": "==", "val": 1}])
+            )
+            is False
+        )
+
+
 def test_query_cache_key_binds_annotation_data_to_requesting_user(processor):
     """The cache key for annotated queries must differ per requesting user."""
     query_obj = MagicMock()

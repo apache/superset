@@ -761,13 +761,29 @@ _PROBE_SAFE_OPERATIONS = frozenset(
 )
 
 
+def _result_already_cached(query_context: Any, query: Any) -> bool:
+    """Whether the query's own, unprobed result is in the result cache.
+
+    A probe changes the row limit and with it the cache key (and the SQL the
+    warehouse sees), so probing a cached result would turn a free read into a
+    fresh provider query. Any failure to find out counts as not cached: the
+    normal execution path then raises the same error itself.
+    """
+    try:
+        return query_context.is_result_cached(query) is True
+    except Exception:  # noqa: BLE001  pylint: disable=broad-except
+        return False
+
+
 def _install_row_probes(query_context: Any) -> dict[int, _RowProbe]:
     """Ask each eligible query for one row past its limit; return the probes.
 
     A query is eligible when its post-processing cannot be changed by a
     trailing extra row: no time comparison, no window totals, no row count
     query, and only probe-safe operations. The server row cap can leave no
-    room for a probe row; such a query is left unprobed.
+    room for a probe row; such a query is left unprobed. So is a query whose
+    result is already cached, which reads for free at its own limit; a full
+    page from it is reported as unknown (``truncated: null``).
     """
     probes: dict[int, _RowProbe] = {}
     for index, query in enumerate(getattr(query_context, "queries", None) or []):
@@ -789,6 +805,8 @@ def _install_row_probes(query_context: Any) -> dict[int, _RowProbe]:
             continue
         probe_limit, row_limit = probe_limits(limit)
         if probe_limit <= row_limit:
+            continue
+        if _result_already_cached(query_context, query):
             continue
         query.row_limit = probe_limit
         probes[index] = _RowProbe(row_limit, probe_limit)
