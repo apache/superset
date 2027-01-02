@@ -359,7 +359,7 @@ development = [
     "parameterized",
     "pip",
     "polib",  # used by scripts/translations/ and their unit tests
-    "prek>=0.6.0,<1",
+    "prek>=0.6.2,<1",
     "progress>=1.6.1,<2",
     "psutil",
     # 5.3.5 (the previously resolved version) predates pyfakefs's own Python
