@@ -18,6 +18,9 @@
 import pytest
 from pytest_mock import MockerFixture
 
+from superset.commands.database.exceptions import (
+    DatabaseTestConnectionInvalidDatabaseNameError,
+)
 from superset.commands.database.test_connection import TestConnectionDatabaseCommand
 from superset.constants import PASSWORD_MASK
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -149,3 +152,42 @@ def test_command_with_oauth2(mocker: MockerFixture) -> None:
         level=ErrorLevel.WARNING,
         extra={"url": "url", "tab_id": "tab_id", "redirect_uri": "redirect_uri"},
     )
+
+
+def test_command_with_invalid_database_name(mocker: MockerFixture) -> None:
+    """
+    A driver rejecting a caller-supplied database/catalog name outright
+    (e.g. a leading-space name such as ``" my_database"``) is an expected,
+    caller-fixable input error. It must be raised as the dedicated
+    ``DatabaseTestConnectionInvalidDatabaseNameError`` -- a 4xx,
+    non-"unexpected" error -- rather than falling into the generic
+    ``DatabaseTestConnectionUnexpectedError`` bucket reserved for truly
+    unanticipated failures.
+    """
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = False
+    database.db_engine_spec.__name__ = "MySQLEngineSpec"
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message='Bad database name " my_database"',
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    with database.get_sqla_engine() as engine:
+        engine.dialect.do_ping.side_effect = Exception(
+            'Bad database name " my_database"'
+        )
+
+    DatabaseDAO = mocker.patch("superset.commands.database.test_connection.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.build_db_for_connection_test.return_value = database
+
+    properties = {
+        "sqlalchemy_uri": "mysql://u:p@host:3306/ my_database",
+        "engine": "mysql",
+        "driver": "mysql",
+    }
+    command = TestConnectionDatabaseCommand(properties)
+    with pytest.raises(DatabaseTestConnectionInvalidDatabaseNameError) as excinfo:
+        command.run()
+    assert excinfo.value.status == 400

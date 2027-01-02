@@ -229,6 +229,25 @@ class DatabaseTestConnectionUnexpectedError(SupersetErrorsException):
     message = _("Unexpected error occurred, please check your logs for details")
 
 
+class DatabaseTestConnectionInvalidDatabaseNameError(DatabaseTestConnectionFailedError):
+    """
+    The database/catalog name supplied by the caller is malformed (e.g. it
+    contains leading/trailing whitespace or other characters the target
+    engine's identifier rules reject). This is the same "expected, caller
+    fixable" class of problem as a bad hostname or bad credentials -- it is
+    not a Superset-side defect -- so it's a dedicated subclass of
+    ``DatabaseTestConnectionFailedError`` rather than the generic
+    ``DatabaseTestConnectionUnexpectedError`` bucket, which is reserved for
+    truly unanticipated failures and is deliberately kept noisy (logged at
+    WARNING with a full traceback).
+    """
+
+    message = _(
+        "The database name is invalid. Please remove any leading or "
+        "trailing whitespace and try again."
+    )
+
+
 class DatabaseTablesUnexpectedError(CommandException):
     status = 422
     message = _("Unexpected error occurred, please check your logs for details")
