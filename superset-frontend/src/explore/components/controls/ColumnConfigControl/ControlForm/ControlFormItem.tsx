@@ -16,9 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, FunctionComponentElement, ChangeEvent } from 'react';
+import { useRef, useState, FunctionComponentElement, ChangeEvent } from 'react';
 import { JsonValue } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import { useTheme } from '@apache-superset/core/theme';
+import { Button } from '@superset-ui/core/components';
+import { Icons } from '@superset-ui/core/components/Icons';
 import { ControlFormItemComponents } from './controls';
 import ControlHeader, { ControlHeaderProps } from '../../../ControlHeader';
 import { ControlFormItemDefaultSpec } from '../types';
@@ -28,6 +31,7 @@ export * from './controls';
 export type ControlFormItemProps = ControlFormItemDefaultSpec & {
   name: string;
   onChange?: (fieldValue: JsonValue) => void;
+  onReset?: () => void;
 };
 
 export type ControlFormItemNode =
@@ -47,16 +51,29 @@ export function ControlFormItem({
   width,
   validators,
   onChange,
+  onReset,
   value: initialValue,
   defaultValue,
   controlType,
+  resettable = false,
   ...props
 }: ControlFormItemProps) {
-  const { sizeUnit } = useTheme();
+  const { sizeUnit, fontSizeXS } = useTheme();
   const [hovered, setHovered] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [value, setValue] = useState(
     initialValue === undefined ? defaultValue : initialValue,
   );
+  const [prevInitialValue, setPrevInitialValue] = useState(initialValue);
+  const [prevDefaultValue, setPrevDefaultValue] = useState(defaultValue);
+  if (initialValue !== prevInitialValue || defaultValue !== prevDefaultValue) {
+    // The parent value or the fallback changed outside this item (e.g. the
+    // reset action removed the key): follow it instead of keeping the stale
+    // local state.
+    setPrevInitialValue(initialValue);
+    setPrevDefaultValue(defaultValue);
+    setValue(initialValue === undefined ? defaultValue : initialValue);
+  }
   const [validationErrors, setValidationErrors] =
     useState<ControlHeaderProps['validationErrors']>();
 
@@ -81,9 +98,25 @@ export function ControlFormItem({
   };
 
   const Control = ControlFormItemComponents[controlType];
+  // A resettable field shows the reset action only when this column carries
+  // an explicit value in its config; without one it already follows the
+  // chart-level option. The internal checkbox state falls back to
+  // `defaultValue` after a reset, so the marker must come from the config value.
+  const hasOverride =
+    resettable && controlType === 'Checkbox' && initialValue !== undefined;
+
+  const handleReset = () => {
+    // The reset button unmounts once the override is gone, so hand focus to
+    // the checkbox first instead of dropping it to the document.
+    containerRef.current
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+      ?.focus();
+    onReset?.();
+  };
 
   return (
     <div
+      ref={containerRef}
       css={{
         margin: 2 * sizeUnit,
         width,
@@ -94,15 +127,35 @@ export function ControlFormItem({
       onMouseLeave={() => setHovered(false)}
     >
       {controlType === 'Checkbox' ? (
-        <ControlFormItemComponents.Checkbox
-          value={value as boolean}
-          onChange={handleChange}
-          name={name}
-          label={label}
-          description={description}
-          validationErrors={validationErrors}
-          {...props}
-        />
+        <>
+          <ControlFormItemComponents.Checkbox
+            value={value as boolean}
+            onChange={handleChange}
+            name={name}
+            label={label}
+            description={description}
+            validationErrors={validationErrors}
+            {...props}
+          />
+          {hasOverride && onReset && (
+            <div
+              css={{
+                marginTop: sizeUnit,
+                paddingLeft: sizeUnit * 6,
+              }}
+            >
+              <Button
+                type="link"
+                size="small"
+                css={{ padding: 0, height: 'auto', fontSize: fontSizeXS }}
+                onClick={handleReset}
+              >
+                <Icons.RollbackOutlined iconSize="s" aria-hidden />{' '}
+                {t('Use the chart-level setting')}
+              </Button>
+            </div>
+          )}
+        </>
       ) : (
         <>
           {label && (

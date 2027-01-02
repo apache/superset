@@ -19,6 +19,7 @@
 import { useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { useTheme } from '@apache-superset/core/theme';
+import { JsonObject } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
   COLUMN_NAME_ALIASES,
@@ -49,6 +50,11 @@ export type ColumnConfigControlProps<T extends ColumnConfig> =
     };
     configFormLayout?: ColumnConfigFormLayout;
     excludedConfigKeys?: string[];
+    /**
+     * Resolved chart-level values that a column follows until it overrides
+     * them, keyed by column config field name.
+     */
+    inheritedValues?: JsonObject;
     appliedColumnNames?: string[];
     width?: number | string;
     height?: number | string;
@@ -98,6 +104,7 @@ export default function ColumnConfigControl<T extends ColumnConfig>({
   onChange,
   configFormLayout: fullConfigFormLayout = DEFAULT_CONFIG_FORM_LAYOUT,
   excludedConfigKeys,
+  inheritedValues,
   width,
   height,
   ...props
@@ -215,6 +222,7 @@ export default function ColumnConfigControl<T extends ColumnConfig>({
                   } as ColumnConfigFormLayout)
                 : configFormLayout
             }
+            inheritedValues={inheritedValues}
             width={width}
             height={height}
           />
