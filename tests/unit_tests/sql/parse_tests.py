@@ -3878,6 +3878,95 @@ def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
     assert SQLScript(sql, engine).has_mutation()
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # sqlglot reads the text after a `GO` separator as one string token, so
+        # the write that follows must still be found.
+        pytest.param("GO:\nDELETE FROM scratch_t\nWHERE 1 = 1", id="go_label_delete"),
+        pytest.param("GO:\nDROP TABLE scratch_t", id="go_label_drop"),
+        pytest.param("GO:\r\nDROP TABLE scratch_t;", id="go_label_drop_crlf"),
+        pytest.param("go:\ndelete from scratch_t", id="go_label_lowercase"),
+        pytest.param(
+            "-- note\nGO:\nDELETE FROM scratch_t", id="go_label_after_comment"
+        ),
+        pytest.param("GO 2\nDELETE FROM scratch_t", id="go_count_delete"),
+        pytest.param("GO 2\nDROP TABLE scratch_t", id="go_count_drop"),
+        pytest.param("GO\nDELETE FROM scratch_t", id="go_plain_delete"),
+        # `SELECT ... INTO` creates a table, also when nested in control flow
+        # after a statement that sqlglot keeps as opaque command text.
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 SELECT * INTO new_t FROM scratch_t",
+            id="select_into_in_if",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nWHILE 1 = 1 SELECT * INTO new_t FROM scratch_t",
+            id="select_into_in_while",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 0 SELECT 1 ELSE SELECT * INTO new_t FROM scratch_t",
+            id="select_into_in_else",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 SELECT a FROM scratch_t "
+            "UNION SELECT a INTO new_t FROM scratch_t",
+            id="select_into_in_union",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 BEGIN SELECT * INTO new_t FROM scratch_t END",
+            id="select_into_in_begin_block",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON;\nIF 1 = 1 SELECT * INTO new_t FROM scratch_t",
+            id="select_into_in_if_terminated_set",
+        ),
+    ],
+)
+def test_has_mutation_mssql_go_separator_and_nested_select_into(sql: str) -> None:
+    """
+    A write after a leading `GO` label or count, and a `SELECT ... INTO` nested in
+    control flow, are classified as mutating on SQL Server.
+    """
+    assert SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("GO:\nSELECT * FROM scratch_t", id="go_label_select"),
+        pytest.param("GO 2\nSELECT * FROM scratch_t", id="go_count_select"),
+        pytest.param("GO\nSELECT * FROM scratch_t", id="go_plain_select"),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 SELECT * FROM scratch_t", id="if_select_only"
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nWHILE 1 = 1 SELECT * FROM scratch_t",
+            id="while_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 0 SELECT 1 ELSE SELECT * FROM scratch_t",
+            id="else_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 SELECT a FROM scratch_t "
+            "UNION SELECT a FROM scratch_t",
+            id="union_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON\nIF 1 = 1 BEGIN SELECT * FROM scratch_t END",
+            id="begin_block_select_only",
+        ),
+        pytest.param(
+            "SET NOCOUNT ON;\nIF 1 = 1 SELECT * FROM scratch_t",
+            id="if_select_only_terminated_set",
+        ),
+    ],
+)
+def test_has_mutation_mssql_go_separator_and_control_flow_reads(sql: str) -> None:
+    """The same shapes without a write stay classified as reads."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize(
     "sql",
