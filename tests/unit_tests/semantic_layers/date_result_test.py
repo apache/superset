@@ -28,7 +28,17 @@ import pytest
 from openpyxl import load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 from pytest_mock import MockerFixture
-from superset_core.semantic_layers.types import SemanticResult
+from superset_core.semantic_layers.types import (
+    AggregationType,
+    Dimension,
+    DimensionSelection,
+    Filter,
+    Metric,
+    Operator,
+    PredicateType,
+    SemanticQuery,
+    SemanticResult,
+)
 
 from superset.common.chart_data import ChartDataResultFormat
 from superset.common.query_context import QueryContext
@@ -36,6 +46,12 @@ from superset.common.query_context_processor import QueryContextProcessor
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.exceptions import InvalidPostProcessingError
 from superset.models.helpers import QueryResult
+from superset.semantic_layers.cache_transform import transform_result
+from superset.semantic_layers.cache_types import (
+    ContainmentCapabilities,
+    ReuseDecision,
+    ReuseMode,
+)
 from superset.semantic_layers.mapper import (
     _ViewMetadata,
     map_semantic_result_to_query_result,
@@ -399,3 +415,77 @@ def test_resample_preserves_date_series_labels(
     assert actual.columns.tolist() == ["day", "amount, 2025-11-01"]
     assert actual.iloc[:, 1].tolist() == [1, 0, 3]
     pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+
+
+def _built_from_pandas(table: pa.Table) -> pa.Table:
+    """Attach the metadata a provider leaves when it builds Arrow from pandas."""
+    frame: pd.DataFrame = table.to_pandas(
+        types_mapper={pa.int64(): pd.Int64Dtype()}.get
+    )
+    return pa.Table.from_pandas(frame, preserve_index=False)
+
+
+@pytest.mark.parametrize("pandas_metadata", [False, True])
+@pytest.mark.parametrize("mode", [ReuseMode.ROLLUP, ReuseMode.EXACT])
+@pytest.mark.parametrize(
+    "axis_type", [pa.date32(), pa.timestamp("us"), pa.timestamp("us", tz="UTC")]
+)
+def test_semantic_cache_reuse_resamples_like_the_provider(
+    axis_type: pa.DataType, mode: ReuseMode, pandas_metadata: bool
+) -> None:
+    """A rolled up or refiltered cache hit maps to the same frame as a miss."""
+    days: list[datetime] = [
+        datetime(2026, 1, 5),
+        datetime(2026, 1, 5),
+        datetime(2026, 1, 7),
+    ]
+    cached: pa.Table = pa.table(
+        {
+            "day": pa.array(days, type=axis_type),
+            "country": ["US", "CA", "US"],
+            "amount": pa.array([1, 2, 3], type=pa.int64()),
+        }
+    )
+    day: Dimension = Dimension("day", "day", axis_type)
+    country: Dimension = Dimension("country", "country", pa.utf8())
+    amount: Metric = Metric(
+        "amount", "amount", pa.int64(), "SUM(amount)", aggregation=AggregationType.SUM
+    )
+    rollup: bool = mode is ReuseMode.ROLLUP
+    semantic_query: SemanticQuery = SemanticQuery(
+        metrics=[amount],
+        dimensions=[
+            DimensionSelection(dimension)
+            for dimension in ([day] if rollup else [day, country])
+        ],
+    )
+    us_only: Filter = Filter(PredicateType.WHERE, country, Operator.EQUALS, "US")
+    decision: ReuseDecision = ReuseDecision(
+        mode=mode, leftover_filters=frozenset() if rollup else frozenset({us_only})
+    )
+    from_provider: pa.Table = (
+        pa.table(
+            {
+                "day": pa.array(days[1:], type=axis_type),
+                "amount": pa.array([3, 3], type=pa.int64()),
+            }
+        )
+        if rollup
+        else cached.take([0, 2])
+    )
+    if pandas_metadata:
+        cached = _built_from_pandas(cached)
+        from_provider = _built_from_pandas(from_provider)
+    from_cache: pa.Table = transform_result(
+        SemanticResult(requests=[], results=cached),
+        semantic_query,
+        decision,
+        ContainmentCapabilities(comparisons=True),
+    ).results
+    query: ValidatedQueryObject = _resample_query()
+    actual: pd.DataFrame = _mapped_frame(from_cache, query)
+    expected: pd.DataFrame = _mapped_frame(from_provider, query)
+    pd.testing.assert_frame_equal(
+        query.exec_post_processing(actual), query.exec_post_processing(expected)
+    )
+    pd.testing.assert_frame_equal(actual, expected)
