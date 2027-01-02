@@ -15,6 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from sqlalchemy import column
+from sqlalchemy.dialects import mssql
+
 
 def test_identifier_quote_uses_square_brackets() -> None:
     """SAP ASE's `quoted_identifier` option defaults to OFF, so double quotes
@@ -64,3 +67,21 @@ def test_timestamp_stays_temporal_but_rowversion_does_not() -> None:
     assert rowversion_spec is not None
     assert rowversion_spec.generic_type == GenericDataType.STRING
     assert rowversion_spec.is_dttm is False
+
+
+def test_string_filter_has_no_n_prefix() -> None:
+    """The N prefix for non-ASCII text is only for SQL Server."""
+    from superset.db_engine_specs.sybase import SybaseEngineSpec
+
+    sqla_column_type = SybaseEngineSpec.get_column_types("STRING")
+    assert sqla_column_type is not None
+    clause = column("col", type_=sqla_column_type[0]) == "東京"
+
+    assert (
+        str(
+            clause.compile(
+                dialect=mssql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        == "col = '東京'"
+    )
