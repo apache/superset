@@ -1,0 +1,53 @@
+name: Check DB migration conflict
+on:
+  push:
+    paths:
+      - "superset/migrations/versions/**"
+    branches:
+      - "master"
+      - "[0-9].[0-9]*"
+
+# Runs only after a push to master or a release branch. Each PR's own
+# migration chain is checked by the required `enforce-single-migration-head`
+# job; this one tells authors of open PRs when a migration that landed on
+# their base branch now shares a parent revision with theirs.
+
+# Pushes to master and release branches share one group per branch without
+# cancelling: the running run always finishes, and GitHub keeps only the
+# newest pending run, so commits that merged while the queue was backed up
+# collapse into one run instead of each taking a full set of runners.
+# The job compares every revision in the tree at the pushed commit, not the
+# push's diff, so the surviving run also covers the replaced pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check_db_migration_conflict:
+    name: Check DB migration conflict
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The pushed commit of master or a release branch, never PR code: PR
+      # files are read through the API.
+      - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            superset/migrations/versions
+          sparse-checkout-cone-mode: false
+      # Tests: .github/scripts/migration-conflict.test.js
+      - name: Check and notify
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { check } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/migration-conflict.js`);
+            await check({ github, context, core }, process.env.GITHUB_WORKSPACE);
