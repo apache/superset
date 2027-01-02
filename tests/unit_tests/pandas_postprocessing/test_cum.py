@@ -39,6 +39,60 @@ def test_cum_should_not_side_effect():
     assert _timeseries_df.equals(timeseries_df)
 
 
+@pytest.mark.parametrize("target", ["metric", "running_total"])
+@pytest.mark.parametrize(
+    "dtype,values,expected",
+    [
+        ("int64", [2**62, 2**62], [2**62, 2**63]),
+        ("uint64", [2**63, 2**63], [2**63, 2**64]),
+        ("Int64", [2**62, None, 2**62], [2**62, 2**62, 2**63]),
+        ("UInt64", [2**63, None, 2**63], [2**63, 2**63, 2**64]),
+        ("int64", [-(2**62), -(2**62), -(2**62)], [-(2**62), -(2**63), -3 * 2**62]),
+        ("int64", [2**53 + 1, 2], [2**53 + 1, 2**53 + 3]),
+    ],
+)
+def test_cumulative_sum_does_not_wrap_integer_totals(
+    dtype: str, values: list[int | None], expected: list[int], target: str
+) -> None:
+    """Running totals must not wrap, including across nullable integer gaps."""
+    frame = pd.DataFrame({"metric": pd.Series(values, dtype=dtype)})
+    original = frame.copy(deep=True)
+
+    result = pp.cum(frame, operator="sum", columns={"metric": target})
+
+    assert result[target].tolist() == expected
+    assert pd.api.types.is_numeric_dtype(result[target].dtype)
+    pd.testing.assert_frame_equal(frame, original)
+    if target != "metric":
+        pd.testing.assert_series_equal(result["metric"], original["metric"])
+
+
+def test_large_cumulative_totals_remain_available_for_contribution() -> None:
+    """An overflow-safe total must remain numeric for later post-processing."""
+    frame = pd.DataFrame({"metric": pd.Series([2**63, 2**63], dtype="uint64")})
+    cumulative = pp.cum(frame, operator="sum", columns={"metric": "total"})
+
+    result = pp.contribution(cumulative, columns=["total"])
+
+    assert result["total"].tolist() == pytest.approx([1 / 3, 2 / 3])
+
+
+@pytest.mark.parametrize("values", [[], [None, None], [None, 2, 3]])
+def test_cumulative_sum_handles_empty_and_leading_missing_values(
+    values: list[int | None],
+) -> None:
+    frame = pd.DataFrame({"metric": pd.Series(values, dtype="Int64")})
+
+    result = pp.cum(frame, operator="sum", columns={"metric": "total"})
+
+    pd.testing.assert_series_equal(
+        result["total"],
+        frame["metric"].cumsum().ffill(),
+        check_dtype=False,
+        check_names=False,
+    )
+
+
 def test_cum():
     # create new column (cumsum)
     post_df = pp.cum(

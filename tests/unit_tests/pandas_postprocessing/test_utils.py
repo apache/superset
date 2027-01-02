@@ -17,7 +17,7 @@
 import inspect
 
 import pytest
-from pandas import DataFrame
+from pandas import DataFrame, Series
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.pandas_postprocessing import (
@@ -138,6 +138,27 @@ def test_append_columns_widens_an_int_target_the_new_values_do_not_fit():
     # Widening the copy must not reach the caller's frame.
     assert base_df["z"].dtype == "int64"
     assert series_to_list(base_df["z"]) == [3, 4]
+
+
+@pytest.mark.parametrize(
+    ("base_dtype", "values", "dtype"),
+    [
+        ("int64", [2**62, 2**63], "uint64"),
+        ("UInt64", [float(2**63), float(2**64)], "float64"),
+        ("float64", [2**53 + 1, 2**53 + 3], "int64"),
+    ],
+)
+def test_append_columns_avoids_silent_numeric_casts(
+    base_dtype: str, values: list[int | float], dtype: str
+) -> None:
+    base_df = DataFrame({"metric": Series([1, 2], dtype=base_dtype)})
+    append_df = DataFrame({"metric": Series(values, dtype=dtype)})
+
+    result = _append_columns(base_df, append_df, {"metric": "metric"})
+
+    assert result["metric"].tolist() == values
+    assert result["metric"].dtype == dtype
+    assert base_df["metric"].tolist() == [1, 2]
 
 
 def test_append_columns_splits_a_mapping_by_whether_the_target_exists():
