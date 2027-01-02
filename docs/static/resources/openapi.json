@@ -7809,6 +7809,9 @@
           "cache_timeout": {
             "readOnly": true
           },
+          "capabilities": {
+            "readOnly": true
+          },
           "catalog": {
             "maxLength": 256,
             "nullable": true,
@@ -8005,6 +8008,9 @@
           "database_name": {
             "maxLength": 250,
             "type": "string"
+          },
+          "disable_drill_to_detail": {
+            "readOnly": true
           },
           "id": {
             "type": "integer"

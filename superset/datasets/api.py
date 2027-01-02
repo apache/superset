@@ -591,6 +591,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "changed_by.last_name",
     ]
     show_columns = show_select_columns + [
+        "capabilities",
         "columns.type_generic",
         # Engine-supplied pre-fill for the editor's value transform input.
         "partition_value_transform_default",
@@ -608,6 +609,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "supports_partition_filter_mapping",
         "database.backend",
         "database.allow_multi_catalog",
+        "database.disable_drill_to_detail",
         "columns.advanced_data_type",
         # Certification/warning metadata is stored serialized in the ``extra``
         # column and surfaced through model properties. Exposing them keeps this

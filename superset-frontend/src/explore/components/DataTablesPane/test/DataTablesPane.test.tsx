@@ -102,6 +102,65 @@ test('Hides Samples tab when datasource opts out via supports_samples=false', as
   expect(screen.queryByText('Samples')).not.toBeInTheDocument();
 });
 
+test.each([
+  { operations: undefined, supports_drill_to_detail: false, visible: true },
+  { operations: [], visible: false },
+  {
+    operations: ['ROW_SAMPLE', 'FILTERED_ROWS'],
+    supports_drill_to_detail: false,
+    visible: false,
+  },
+  {
+    operations: ['ROW_SAMPLE', 'FILTERED_ROWS'],
+    supports_samples: false,
+    visible: false,
+  },
+  { operations: ['ROW_SAMPLE'], visible: false },
+  { operations: ['FILTERED_ROWS'], visible: false },
+  { operations: ['RAW_ROWS', 'FUTURE_OPERATION'], visible: false },
+  {
+    operations: ['ROW_SAMPLE', 'FUTURE_OPERATION', 'FILTERED_ROWS'],
+    visible: true,
+  },
+])(
+  'Samples tab with declared operations $operations',
+  ({ operations, visible, ...flags }) => {
+    const props = createDataTablesPaneProps(0);
+    const datasource = {
+      ...props.datasource,
+      ...flags,
+      capabilities: { operations },
+    };
+    render(<DataTablesPane {...props} datasource={datasource} />, {
+      useRedux: true,
+    });
+    expect(screen.queryByText('Samples') !== null).toBe(visible);
+  },
+);
+
+test('waits for the new dataset query before offering filtered samples after a switch', () => {
+  const props = createDataTablesPaneProps(0);
+  const datasource = {
+    ...props.datasource,
+    id: 91,
+    capabilities: { operations: ['ROW_SAMPLE', 'FILTERED_ROWS'] },
+  };
+  const { rerender } = render(<DataTablesPane {...props} />, {
+    useRedux: true,
+  });
+  expect(screen.getByText('Samples')).toBeVisible();
+  rerender(<DataTablesPane {...props} datasource={datasource} />);
+  expect(screen.queryByText('Samples')).not.toBeInTheDocument();
+  rerender(
+    <DataTablesPane
+      {...props}
+      datasource={datasource}
+      queryFormData={{ ...props.queryFormData, datasource: '91__table' }}
+    />,
+  );
+  expect(screen.getByText('Samples')).toBeVisible();
+});
+
 test('Falls back to Results when active Samples tab disappears mid-session', async () => {
   // Regression for codeant Major finding on PR #41509: a datasource swap
   // that hides the Samples tab while it was the active tab used to leave
@@ -119,12 +178,8 @@ test('Falls back to Results when active Samples tab disappears mid-session', asy
   // Swap to a datasource that doesn't support samples (e.g. a semantic
   // view). The Samples tab should disappear and the panel should land on
   // Results with content still rendered.
-  rerender(
-    <DataTablesPane
-      {...props}
-      datasource={{ ...props.datasource, supports_samples: false }}
-    />,
-  );
+  const datasource = { ...props.datasource, capabilities: { operations: [] } };
+  rerender(<DataTablesPane {...props} datasource={datasource} />);
   await waitFor(() => {
     expect(screen.queryByText('Samples')).not.toBeInTheDocument();
   });

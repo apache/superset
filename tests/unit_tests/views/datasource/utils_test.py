@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from flask import current_app
 
+from superset.common.chart_data import ChartDataResultType
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.views.datasource.utils import get_limit_clause
@@ -88,10 +89,16 @@ def test_get_samples_raises_security_exception_when_access_denied(
         mock_samples_context.raise_for_access.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("payload", "result_type"),
+    [(None, ChartDataResultType.SAMPLES), ({}, ChartDataResultType.DRILL_DETAIL)],
+)
 @patch("superset.views.datasource.utils.get_limit_clause")
 def test_get_samples_calls_raise_for_access_on_both_contexts(
     mock_get_limit_clause: MagicMock,
-):
+    payload: dict[str, Any] | None,
+    result_type: ChartDataResultType,
+) -> None:
     """
     Test that get_samples() calls raise_for_access() on both the samples
     and count_star query contexts before fetching data.
@@ -147,8 +154,12 @@ def test_get_samples_calls_raise_for_access_on_both_contexts(
             force=False,
             page=1,
             per_page=100,
+            payload=payload,
         )
 
+        assert (
+            mock_factory.create.call_args_list[0].kwargs["result_type"] == result_type
+        )
         # Verify both contexts had raise_for_access called
         mock_samples_context.raise_for_access.assert_called_once()
         mock_count_context.raise_for_access.assert_called_once()

@@ -657,6 +657,25 @@ screen that uses it. These host operations are distinct from SDK `features`:
 - `SQL_HANDOFF`: hand-off of executable SQL to another tool, not a promise of
   non-executing SQL preview.
 
+For sources that declare operations, chart-data requests for `samples` require
+`ROW_SAMPLE`. Drill to detail requires `FILTERED_ROWS`. Explore's Samples tab
+uses the same filtered request as drill to detail, even with no filters selected.
+It therefore needs **both** operations when the list is present. A source
+offering only `ROW_SAMPLE` can still serve direct samples through chart data.
+The shared samples endpoint rejects both controls when the source type
+disables samples. For accepted source types it checks `FILTERED_ROWS` on
+the filtered request, including an empty object. Only an internal call
+without a payload takes the `ROW_SAMPLE` path.
+
+When Explore switches datasets, the dataset detail response carries the
+selected table's `capabilities.operations` and the database drill restriction.
+If the last chart query belongs to a different dataset, the Samples tab
+waits for a query on the selected table before applying filters.
+
+An empty list disables both controls. When the list is absent, each control
+keeps its legacy flag and default. Declaring an operation cannot override
+a source restriction, a database drill restriction or an access check.
+
 Ad-hoc metrics do not imply saved metrics or metric/dimension compatibility
 discovery. Clients must ignore operation names they do not recognize rather
 than reject the response.
@@ -689,8 +708,8 @@ of the operation list. A malformed declaration refuses only operations.
 
 This is metadata, not an access grant or a replacement for query validation.
 Source-owned authorization, RLS, saved charts, caches, the chart-type picker and SQL Lab
-actions do not read it. A consumer that adopts it must treat an old server's
-missing list as unknown, not as an explicit refusal.
+actions do not read it. Samples and drill to detail use the list when present
+and preserve legacy behavior when an old server omits it.
 
 ## Server pagination
 

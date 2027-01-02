@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { ensureIsArray } from '@superset-ui/core';
 import { datasetLabelLower } from 'src/features/semanticLayers/label';
@@ -52,8 +52,6 @@ const GridSizer = styled.div`
   inset: 0;
 `;
 
-const cache = new WeakMap();
-
 const DEFAULT_ROW_LIMIT = 100;
 
 export const SamplesPane = ({
@@ -82,20 +80,37 @@ export const SamplesPane = ({
     [datasource],
   );
 
-  const handleRowLimitChange = useCallback(
-    (limit: number) => {
-      setRowLimit(limit);
-      cache.delete(queryFormData);
+  // The marker must have the same lifetime as the rows. Removing the Samples
+  // tab discards the pane even if the chart query stays the same.
+  const request = useMemo(
+    () => ({ datasourceId, queryFormData, rowLimit, dashboardId }),
+    [datasourceId, queryFormData, rowLimit, dashboardId],
+  );
+  const loaded = useRef<typeof request | null>(null);
+  const pending = useRef<{ request: typeof request; force: boolean } | null>(
+    null,
+  );
+
+  useEffect(
+    () => () => {
+      pending.current = null;
     },
-    [queryFormData],
+    [request],
   );
 
   useEffect(() => {
-    if (isRequest && queryForce) {
-      cache.delete(queryFormData);
-    }
-
-    if (isRequest && !cache.has(queryFormData)) {
+    if (isRequest && (queryForce || loaded.current !== request)) {
+      // Results can clear the shared force flag while Samples is still loading.
+      // Only a forced refresh may supersede a matching, unforced request.
+      if (
+        pending.current?.request === request &&
+        (pending.current.force || !queryForce)
+      ) {
+        return;
+      }
+      const flight = { request, force: queryForce };
+      pending.current = flight;
+      loaded.current = null;
       setIsLoading(true);
       const payload =
         getDrillPayload(
@@ -111,6 +126,8 @@ export const SamplesPane = ({
         dashboardId,
       )
         .then(response => {
+          if (pending.current !== flight) return;
+          pending.current = null;
           // A 200 that carries no `result` payload resolves to undefined here.
           // Read through it so the pane falls back to its empty state instead
           // of throwing a TypeError that surfaces as an internal error message.
@@ -130,24 +147,35 @@ export const SamplesPane = ({
             Boolean(response?.total_count_is_lower_bound),
           );
           setResponseError('');
-          cache.set(queryFormData, true);
+          loaded.current = request;
+          setIsLoading(false);
           if (queryForce) {
             setForceQuery?.(false);
           }
         })
         .catch(error => {
+          if (pending.current !== flight) return;
+          pending.current = null;
           setData([]);
           setColnames([]);
           setCollabels([]);
           setColtypes([]);
           setRowcountIsLowerBound(false);
           setResponseError(`${error.name}: ${error.message}`);
-        })
-        .finally(() => {
           setIsLoading(false);
         });
     }
-  }, [datasource, queryFormData, isRequest, queryForce, rowLimit, dashboardId]);
+  }, [
+    datasource.id,
+    datasource.type,
+    request,
+    queryFormData,
+    isRequest,
+    queryForce,
+    rowLimit,
+    dashboardId,
+    setForceQuery,
+  ]);
 
   const columns = useGridColumns(colnames, coltypes, collabels, data);
   const keywordFilter = useKeywordFilter(filterText, colnames, coltypes);
@@ -184,7 +212,7 @@ export const SamplesPane = ({
           rowLimit={rowLimit}
           rowLimitOptions={ROW_LIMIT_OPTIONS}
           limitReachedMessage={limitReachedMessage}
-          onRowLimitChange={handleRowLimitChange}
+          onRowLimitChange={setRowLimit}
         />
         <ErrorAlertWrapper>
           <Alert
@@ -226,7 +254,7 @@ export const SamplesPane = ({
         rowLimit={rowLimit}
         rowLimitOptions={ROW_LIMIT_OPTIONS}
         limitReachedMessage={limitReachedMessage}
-        onRowLimitChange={handleRowLimitChange}
+        onRowLimitChange={setRowLimit}
       />
       <GridContainer>
         <GridSizer ref={measuredRef}>

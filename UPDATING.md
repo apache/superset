@@ -474,12 +474,19 @@ assists people when migrating to a new version.
 
   Rebuild the extension afterwards. Without the edit it still works at the site
   root, but fails with a `ChunkLoadError` under a subpath.
+- Sources that declare operations must include `ROW_SAMPLE` for chart-data
+  samples and `FILTERED_ROWS` for drill to detail. The Explore Samples tab
+  also applies chart filters, so it requires both when a list is present.
+  An empty declaration disables both. Sources without a declaration keep
+  their existing behavior. The shared samples endpoint still refuses both
+  controls for source types that disable samples. Access checks still apply.
+  Dataset details include the operation list for switches in Explore.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
   are projected from the same declaration wherever those keys are returned in
-  authorized metadata. This metadata does not grant access or change query
-  validation.
+  authorized metadata. Publishing these names grants no access. Chart data
+  validates the source's declaration independently of client metadata.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
 - [48353](https://github.com/apache/superset/pull/48353): Saved-query exports now include the database and saved-query IDs in their
   file names (`queries/<database>_<id>/[<schema>/]<label>_<id>.yaml`), like the

@@ -17,8 +17,9 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import { render, userEvent, waitFor } from 'spec/helpers/testing-library';
+import { act, render, userEvent, waitFor } from 'spec/helpers/testing-library';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
+import * as chartActions from 'src/components/Chart/chartAction';
 import { SamplesPane } from '../components';
 import { createSamplesPaneProps } from './fixture';
 
@@ -189,6 +190,75 @@ test('renders the empty state when the response carries no result payload', asyn
   expect(queryByRole('alert')).not.toBeInTheDocument();
 });
 
+test('reloads rows when the Samples tab returns with the same chart query', async () => {
+  const props = createSamplesPaneProps({ datasourceId: 38 });
+  const { findByText, rerender } = render(<SamplesPane {...props} />, {
+    useRedux: true,
+  });
+  expect(await findByText('Action')).toBeVisible();
+  rerender(<div />);
+  rerender(<SamplesPane {...props} />);
+  expect(await findByText('Action')).toBeVisible();
+});
+
+test('clearing the shared force flag keeps the pending forced sample request', async () => {
+  const props = createSamplesPaneProps({ datasourceId: 35, queryForce: true });
+  const samples = jest.spyOn(chartActions, 'getDatasourceSamples');
+  try {
+    const { findByText, rerender } = render(<SamplesPane {...props} />, {
+      useRedux: true,
+    });
+    rerender(
+      <SamplesPane {...props} queryForce={false} setForceQuery={jest.fn()} />,
+    );
+    expect(samples).toHaveBeenCalledTimes(1);
+    expect(await findByText('Action')).toBeVisible();
+  } finally {
+    samples.mockRestore();
+  }
+});
+
+test.each([
+  { event: 'dataset switch', force: false },
+  { event: 'forced refresh', force: true },
+])('a late response cannot replace rows after a $event', async ({ force }) => {
+  let finish: () => void;
+  const pending = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  const samples = jest
+    .spyOn(chartActions, 'getDatasourceSamples')
+    .mockImplementationOnce(async () => {
+      await pending;
+      return { data: [] };
+    });
+  try {
+    const props = createSamplesPaneProps({ datasourceId: 35 });
+    const { findByText, queryByText, rerender } = render(
+      <SamplesPane {...props} />,
+      {
+        useRedux: true,
+      },
+    );
+    const next = force
+      ? { ...props, queryForce: true }
+      : createSamplesPaneProps({ datasourceId: 38 });
+    rerender(<SamplesPane {...next} />);
+    expect(samples.mock.calls.map(([, , forced]) => forced)).toEqual([
+      false,
+      force,
+    ]);
+    expect(await findByText('Action')).toBeVisible();
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(queryByText('Action')).toBeVisible();
+  } finally {
+    samples.mockRestore();
+  }
+});
+
 test('counts the returned rows when the response omits rowcount', async () => {
   const props = createSamplesPaneProps({ datasourceId: 38 });
   const { findByText, queryByText } = render(<SamplesPane {...props} />, {
@@ -225,7 +295,11 @@ const samplesUrl = async (dashboardId?: number) => {
     await waitFor(() =>
       expect(fetchMock.callHistory.calls('samples-41')).toHaveLength(1),
     );
-    return fetchMock.callHistory.calls('samples-41')[0].url;
+    const [request] = fetchMock.callHistory.calls('samples-41');
+    expect(JSON.parse(String(request.options.body))).toEqual(
+      expect.any(Object),
+    );
+    return request.url;
   } finally {
     fetchMock.removeRoute('samples-41');
     fetchMock.clearHistory();

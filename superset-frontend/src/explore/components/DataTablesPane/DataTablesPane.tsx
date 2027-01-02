@@ -27,6 +27,7 @@ import {
   setItem,
   LocalStorageKeys,
 } from 'src/utils/localStorageHelpers';
+import { allowsSamplesTab } from 'src/utils/rowOperations';
 import { SamplesPane, useResultsPane } from './components';
 import { DataTablesPaneProps, ResultTypes } from './types';
 import { useStaleResultsTabFallback } from './utils';
@@ -224,11 +225,14 @@ export const DataTablesPane = ({
     setActiveTabKey,
   );
 
-  // Hide the Samples tab for datasources that don't expose raw rows
-  // (e.g. semantic views). The check is intentionally ``=== false`` so that
-  // datasources from older backends that don't send the flag still show the
-  // tab and preserve current behavior.
-  const showSamplesTab = datasource?.supports_samples !== false;
+  // Explore can switch datasets before the next chart query runs. Never
+  // apply the previous query's filters to a different dataset.
+  const querySource = queryFormData?.datasource;
+  const showSamplesTab =
+    allowsSamplesTab(datasource) &&
+    (!querySource ||
+      !datasource ||
+      querySource === `${datasource.id}__${datasource.type}`);
 
   // If the datasource swaps to one that doesn't support samples while the
   // Samples tab is active (e.g. the user picks a semantic view), the tab

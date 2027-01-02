@@ -40,6 +40,7 @@ import { useSelector } from 'react-redux';
 import { type ItemType } from '@superset-ui/core/components/Menu';
 import { RootState } from 'src/dashboard/types';
 import { NULL_STRING } from 'src/utils/common';
+import { allowsDrillToDetail } from 'src/utils/rowOperations';
 import { getSubmenuYOffset } from '../utils';
 import { MenuItemTooltip } from '../DisabledMenuItemTooltip';
 import { TruncatedMenuLabel } from '../MenuItemWithTruncation';
@@ -118,15 +119,8 @@ export const useDrillDetailMenuItems = ({
       datasources[formData.datasource]?.database?.disable_drill_to_detail,
   );
 
-  // Capability flag on the datasource itself. Datasources that don't model
-  // raw rows (e.g. semantic views) opt out via ``supports_drill_to_detail``
-  // in the explore data payload.
-  const datasourceSupportsDrillToDetail = useSelector<
-    RootState,
-    boolean | undefined
-  >(
-    ({ datasources }) =>
-      datasources[formData.datasource]?.supports_drill_to_detail,
+  const datasourceSupportsDrillToDetail = useSelector<RootState, boolean>(
+    ({ datasources }) => allowsDrillToDetail(datasources[formData.datasource]),
   );
 
   const openModal = useCallback(
@@ -172,7 +166,7 @@ export const useDrillDetailMenuItems = ({
 
   let drillDisabled;
   let drillByDisabled;
-  if (datasourceSupportsDrillToDetail === false) {
+  if (!datasourceSupportsDrillToDetail) {
     drillDisabled = DISABLED_REASONS.DATASOURCE;
     drillByDisabled = DISABLED_REASONS.DATASOURCE;
   } else if (drillToDetailDisabled) {
