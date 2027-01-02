@@ -22,6 +22,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast, TYPE_CHECKING
+from uuid import UUID
 
 from flask import g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
@@ -292,11 +293,11 @@ def _reject_malformed_chart_nodes(positions: dict[str, Any]) -> None:
         )
 
 
-def _existing_chart_ids(chart_ids: set[int]) -> set[int]:
-    """Return chart IDs that exist, including soft-deleted ones.
+def _existing_chart_uuids(chart_ids: set[int]) -> dict[int, str]:
+    """Return the UUIDs of the charts that exist, including soft-deleted ones.
 
-    Subset of *chart_ids* that resolve to an actual ``Slice`` row,
-    including soft-deleted ones.
+    Keyed by chart ID: the subset of *chart_ids* that resolve to an actual
+    ``Slice`` row, including soft-deleted ones.
 
     The soft-delete visibility filter is bypassed on purpose: a soft-deleted
     chart is still a recoverable dashboard member (its ``dashboard_slices``
@@ -305,12 +306,12 @@ def _existing_chart_ids(chart_ids: set[int]) -> set[int]:
     """
     ids: set[int] = {cid for cid in chart_ids if cid}
     if not ids:
-        return set()
+        return {}
     with skip_visibility_filter(db.session, Slice):
-        rows: list[Row[tuple[int]]] = (
-            db.session.query(Slice.id).filter(Slice.id.in_(ids)).all()
+        rows: list[Row[tuple[int, UUID]]] = (
+            db.session.query(Slice.id, Slice.uuid).filter(Slice.id.in_(ids)).all()
         )
-    return {row[0] for row in rows}
+    return {chart_id: str(chart_uuid) for chart_id, chart_uuid in rows}
 
 
 def _member_chart_ids(dashboard_id: int | None) -> set[int]:
@@ -487,13 +488,15 @@ def reconcile_position_json(
     *,
     hide_unreadable: bool = False,
 ) -> int:
-    """Repair dangling ``CHART`` nodes in a raw ``position_json`` layout.
+    """Repair a raw ``position_json`` layout's ``CHART`` nodes, in place.
 
     Collects the layout's chart ids, resolves which still exist (soft-deleted
     included), and swaps the rest for placeholders via
-    :func:`_repair_dangling_chart_nodes`. Used by the raw ``position_json``
-    PUT path, which — unlike ``set_dash_metadata`` — has no ``uuid_map`` to
-    reuse. Returns the number of nodes repaired.
+    :func:`_repair_dangling_chart_nodes`. The remaining nodes get the
+    ``meta.uuid`` of the chart their ``chartId`` names, as in
+    ``set_dash_metadata``, because export and import match charts by UUID. Used
+    by the raw ``position_json`` PUT path, which — unlike ``set_dash_metadata``
+    — has no ``uuid_map`` to reuse. Returns the number of nodes repaired.
 
     With *hide_unreadable*, a chart that is not a member of *dashboard_id*
     and that the caller cannot read is repaired like an absent one, so a
@@ -510,14 +513,21 @@ def reconcile_position_json(
         for node in positions.values()
         if (chart_id := _layout_chart_id(node)) is not None
     }
-    valid_chart_ids: set[int] = _existing_chart_ids(chart_ids)
+    chart_uuids: dict[int, str] = _existing_chart_uuids(chart_ids)
+    valid_chart_ids: set[int] = set(chart_uuids)
     if hide_unreadable and valid_chart_ids:
         with skip_visibility_filter(db.session, Slice):
             valid_chart_ids -= _unreadable_new_chart_ids(
                 db.session.query(Slice).filter(Slice.id.in_(valid_chart_ids)).all(),
                 _member_chart_ids(dashboard_id),
             )
-    return _repair_dangling_chart_nodes(positions, valid_chart_ids, dashboard_id)
+    repaired: int = _repair_dangling_chart_nodes(
+        positions, valid_chart_ids, dashboard_id
+    )
+    for node in positions.values():
+        if (chart_id := _layout_chart_id(node)) is not None:
+            node["meta"]["uuid"] = chart_uuids[chart_id]
+    return repaired
 
 
 def _remap_copy_chart_ids(values: list[Any], key_map: dict[str, int]) -> list[int]:

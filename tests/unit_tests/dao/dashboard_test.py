@@ -717,6 +717,39 @@ def test_reconcile_position_json_repairs_only_absent_charts(session: Session) ->
     assert "CHART-gone" in positions["ROW-1"]["children"]
 
 
+@with_feature_flags(SOFT_DELETE=True)
+def test_reconcile_position_json_writes_chart_uuids(session: Session) -> None:
+    """A raw layout gets the ``meta.uuid`` that ``set_dash_metadata`` writes:
+    missing and stale ones are set from ``chartId``, archived charts included,
+    and a placeholder or a node without a usable ``chartId`` gets none."""
+    Dashboard.metadata.create_all(session.get_bind())
+    live: Slice = Slice(slice_name="uuid_live", datasource_type="table")
+    archived: Slice = Slice(
+        slice_name="uuid_archived",
+        datasource_type="table",
+        deleted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+    db.session.add_all([live, archived])
+    db.session.flush()
+    positions: dict[str, dict[str, Any]] = {
+        "CHART-missing": _chart_node("CHART-missing", live.id, 4, 50),
+        "CHART-stale": _chart_node("CHART-stale", str(live.id), 4, 50),
+        "CHART-archived": _chart_node("CHART-archived", archived.id, 4, 50),
+        "CHART-gone": _chart_node("CHART-gone", 987_654_321, 4, 50),
+        "CHART-malformed": _chart_node("CHART-malformed", [1], 4, 50),
+    }
+    positions["CHART-stale"]["meta"]["uuid"] = str(archived.uuid)
+
+    assert reconcile_position_json(positions) == 1
+
+    assert positions["CHART-missing"]["meta"]["uuid"] == str(live.uuid)
+    assert positions["CHART-stale"]["meta"]["uuid"] == str(live.uuid)
+    assert positions["CHART-archived"]["meta"]["uuid"] == str(archived.uuid)
+    assert positions["CHART-gone"]["type"] == "MARKDOWN"
+    assert "uuid" not in positions["CHART-gone"]["meta"]
+    assert "uuid" not in positions["CHART-malformed"]["meta"]
+
+
 def test_reconcile_position_json_ignores_non_dict_layout() -> None:
     """A ``position_json`` that is valid JSON but not an object (``"[]"``,
     ``"null"``, a scalar) reaches ``reconcile_position_json`` as a non-dict —

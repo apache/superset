@@ -28,7 +28,7 @@ from superset.commands.chart.export import ExportChartsCommand
 from superset.commands.tag.export import ExportTagsCommand
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.commands.dashboard.importers.v1.utils import find_chart_uuids
-from superset.daos.dashboard import DashboardDAO
+from superset.daos.dashboard import _layout_chart_id, DashboardDAO
 from superset.commands.export.models import (
     ExportModelsCommand,
     get_extra_export_fields,
@@ -71,6 +71,29 @@ def get_default_position(title: str) -> dict[str, Any]:
         },
         "HEADER_ID": {"id": "HEADER_ID", "meta": {"text": title}, "type": "HEADER"},
     }
+
+
+def _fill_missing_chart_uuids(
+    position: dict[str, Any], charts: Collection[Slice]
+) -> None:
+    """Set ``meta.uuid`` on the ``CHART`` nodes that lack one, in place.
+
+    A layout saved as raw ``position_json`` can identify its charts by
+    ``meta.chartId`` alone. The export and the import both match charts by UUID,
+    so such a chart would be exported as an orphan, in a second node, while its
+    original node kept the source environment's ID after the import.
+
+    Only *charts*, the dashboard's own, are matched: a node whose ``chartId`` is
+    not one of theirs is left as is, and so is a node that already has a UUID.
+    """
+    charts_by_id = {chart.id: chart for chart in charts}
+    for node in position.values():
+        chart = charts_by_id.get(_layout_chart_id(node))
+        if chart is not None and not node["meta"].get("uuid"):
+            node["meta"]["uuid"] = str(chart.uuid)
+            # The ID can be stored as ``"36"`` or ``36.0``, while the metadata
+            # references that ``_stabilize_chart_ids`` remaps are integers.
+            node["meta"]["chartId"] = chart.id
 
 
 def append_charts(
@@ -414,6 +437,10 @@ class ExportDashboardsCommand(ExportModelsCommand):
         # attribute, so if it's not present we need to add a default config
         if not payload.get("position"):
             payload["position"] = get_default_position(model.dashboard_title)
+
+        # Charts are matched by UUID from here on, so a node that only has a
+        # chartId must get its UUID first or its chart looks like an orphan.
+        _fill_missing_chart_uuids(payload["position"], model.slices)
 
         # if any charts are not referenced in position, we need to add them
         # in a new row
