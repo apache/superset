@@ -563,6 +563,23 @@ class ReportScheduleRunAsContentForbiddenError(ValidationError):
         )
 
 
+class ReportScheduleExecutorContentForbiddenError(ValidationError):
+    """
+    Validation error when a non-admin changes the content or condition of a
+    schedule that ``ALERT_REPORTS_EXECUTORS`` resolves to another user
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            _(
+                "This %(schedule)s executes as another user. Only admins can "
+                "change its content, recipients or alert condition.",
+                schedule="alert/report",
+            ),
+            field_name="executor",
+        )
+
+
 class ReportScheduleRunAsConditionForbiddenError(ValidationError):
     """A non-admin cannot change a condition executed with another identity."""
 

@@ -18224,6 +18224,10 @@ msgid "They were saved, discarded or expired, or they belong to someone else."
 msgstr ""
 
 #, python-format
+msgid "This %(schedule)s executes as another user. Only admins can change its content, recipients or alert condition."
+msgstr ""
+
+#, python-format
 msgid "This %(schedule)s executes as another user. Only admins can change its content; set the Run As field to your own account to make this change."
 msgstr ""
 
