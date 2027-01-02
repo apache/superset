@@ -24,6 +24,18 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Saved dashboard views use the MCP tool names `list_saved_views`,
+  `create_saved_view`, `apply_saved_view`, and `set_my_default_saved_view`, with
+  `superset:saved_view:read` / `superset:saved_view:write` scopes. Installations
+  using the earlier preview names must update MCP clients and issue tokens
+  with the renamed scopes. Run `superset init` to transfer existing custom-role
+  grants from `DashboardSavedViewRestApi` to `DashboardSavedView` and grant
+  read/write access to Admin, Alpha, and Gamma. The saved-view cap is per user
+  per dashboard. Personal defaults are stored separately in
+  `dashboard_saved_view_defaults`, uniquely keyed by user and dashboard; deleting
+  the referenced saved view clears the preference. API responses still include
+  the computed `is_default` flag. Both tables are new in this unreleased migration.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or

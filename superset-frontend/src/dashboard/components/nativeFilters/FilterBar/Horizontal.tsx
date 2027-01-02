@@ -50,6 +50,7 @@ import {
   UrlFilterIndicator,
 } from './UrlFilters/urlFilterUtils';
 import UrlFilterTag from './UrlFilters/UrlFilterTag';
+import { SavedViewsControl } from './SavedViews';
 
 const HorizontalBar = styled.div`
   ${({ theme }) => `
@@ -239,6 +240,7 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
               </>
             )}
             {actions}
+            <SavedViewsControl orientation={FilterBarOrientation.Horizontal} />
           </>
         )}
       </HorizontalBarContent>
