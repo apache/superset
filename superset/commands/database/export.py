@@ -46,12 +46,21 @@ def parse_extra(extra_payload: str) -> dict[str, Any]:
         logger.info("Unable to decode `extra` field: %s", extra_payload)
         return {}
 
-    # Fix for DBs saved with an invalid ``schemas_allowed_for_csv_upload``
-    schemas_allowed_for_csv_upload = extra.get("schemas_allowed_for_csv_upload")
-    if isinstance(schemas_allowed_for_csv_upload, str):
-        extra["schemas_allowed_for_csv_upload"] = json.loads(
-            schemas_allowed_for_csv_upload
-        )
+    if not isinstance(extra, dict):
+        logger.info("Unable to decode `extra` field: %s", extra_payload)
+        return {}
+
+    for schema_key in (
+        "schemas_allowed_for_csv_upload",
+        "schemas_allowed_for_file_upload",
+    ):
+        schema_value = extra.get(schema_key)
+        if isinstance(schema_value, str):
+            try:
+                extra[schema_key] = json.loads(schema_value)
+            except json.JSONDecodeError:
+                logger.info("Unable to decode `%s` field: %s", schema_key, schema_value)
+                extra.pop(schema_key)
 
     return extra
 
