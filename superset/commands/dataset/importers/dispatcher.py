@@ -24,6 +24,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.dataset.importers import v1
 from superset.commands.exceptions import (
     CommandInvalidError,
+    ForbiddenError,
     ImportDatasetConflictError,
     ImportRefusedError,
 )
@@ -75,6 +76,11 @@ class ImportDatasetsCommand(BaseCommand):
             except ImportRefusedError as ex:
                 # the bundle itself was refused, which is not a server fault
                 logger.warning("Import command failed: %s", ex.message)
+                raise
+            except ForbiddenError:
+                # the caller lacks access to something the bundle references; an
+                # expected denial that the API turns into a 403
+                logger.warning("Dataset import denied: access not permitted")
                 raise
             except ImportDatasetConflictError as ex:
                 # expected, client-caused naming conflict; the API layer turns
