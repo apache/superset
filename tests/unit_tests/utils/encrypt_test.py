@@ -15,15 +15,20 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import String
+from sqlalchemy import Boolean, Column, Integer, LargeBinary, MetaData, String, Table
 from sqlalchemy.engine import make_url
 from sqlalchemy_utils.types.encrypted.encrypted_type import AesEngine, AesGcmEngine
 from sqlalchemy_utils.types.encrypted.padding import PKCS5Padding
 
+from superset.extensions.storage.persistent_dao import (
+    _derive_key,
+    EncryptedBytesType,
+)
 from superset.utils.encrypt import (
     BackwardCompatibleAesEngine,
     EncryptedType,
@@ -444,3 +449,179 @@ def test_engine_migration_unreadable_value_counts_as_failure() -> None:
 
     assert stats == ReEncryptStats(failed=1)
     assert conn.execute.call_count == 0
+
+
+def _extension_storage_table() -> Table:
+    """A minimal extension_storage table, mirroring the real schema."""
+    return Table(
+        "extension_storage",
+        MetaData(),
+        Column("id", Integer, primary_key=True),
+        Column("value", LargeBinary),
+        Column("user_fk", Integer),
+        Column("is_encrypted", Boolean),
+    )
+
+
+def _stored_extension_value(plaintext: bytes, key: str) -> bytes:
+    """What ExtensionStorageDAO.set(encrypt=True) stores for a value.
+
+    ``EncryptedBytesType`` base64-encodes the bytes, then encrypts the
+    resulting ASCII string under the given key with the AES-CBC engine.
+    """
+    return EncryptedBytesType(
+        LargeBinary, key=key, engine=BackwardCompatibleAesEngine
+    ).process_bind_param(plaintext, DIALECT)
+
+
+def _read_extension_value(stored: bytes, key: str) -> bytes | None:
+    """What ExtensionStorageDAO.get_value() returns for a stored value."""
+    return EncryptedBytesType(
+        LargeBinary, key=key, engine=BackwardCompatibleAesEngine
+    ).process_result_value(stored, DIALECT)
+
+
+def _run_conditional_table(
+    migrator: SecretsMigrator, table: Table, rows: list[_Row]
+) -> tuple[MagicMock, ReEncryptStats]:
+    """Run _re_encrypt_conditional_table for extension_storage on fake rows.
+
+    Returns the mock connection (whose execute calls record the SELECT and
+    any UPDATEs) and the accumulated stats.
+    """
+    migrator._db = MagicMock()  # noqa: SLF001
+    migrator._db.metadata.tables = {"extension_storage": table}  # noqa: SLF001
+    conn = MagicMock()
+    conn.execute.return_value = rows
+    stats = ReEncryptStats()
+    # NB: pass `new` explicitly: patching without it inspects the
+    # `current_app` LocalProxy, which raises outside an app context.
+    with mock.patch(
+        "superset.utils.encrypt.current_app",
+        new=SimpleNamespace(config={"SQLALCHEMY_ENCRYPTED_FIELD_ENGINE": "aes"}),
+    ):
+        migrator._re_encrypt_conditional_table(  # noqa: SLF001
+            conn, "extension_storage", "value", "is_encrypted", stats
+        )
+    return conn, stats
+
+
+def _update_values(conn: MagicMock) -> dict[int, bytes]:
+    """UPDATE bind params from a mock connection, keyed by row id."""
+    updates = [
+        call.args[1] for call in conn.execute.call_args_list if len(call.args) == 2
+    ]
+    return {params["_pk_id"]: params["value"] for params in updates}
+
+
+def test_key_rotation_re_encrypts_user_scoped_extension_storage_rows() -> None:
+    """Key rotation re-encrypts user-scoped extension storage rows.
+
+    Regression test for apache/superset#48965: the migrator only tried the
+    raw SECRET_KEY, so rows encrypted under the per-user derived key
+    (``_derive_key``) could not be decrypted and the run failed. Shared rows
+    (user_fk NULL) use SECRET_KEY directly and already migrated.
+    """
+    old_key = "o" * 32
+    user_fk = 42
+    table = _extension_storage_table()
+    rows = [
+        _Row(
+            {
+                "id": 1,
+                "value": _stored_extension_value(b"shared-secret", old_key),
+                "user_fk": None,
+            }
+        ),
+        _Row(
+            {
+                "id": 2,
+                "value": _stored_extension_value(
+                    b"user-secret", _derive_key(old_key, user_fk)
+                ),
+                "user_fk": user_fk,
+            }
+        ),
+    ]
+
+    migrator = _key_rotation_migrator(previous_secret_key=old_key)
+    conn, stats = _run_conditional_table(migrator, table, rows)
+
+    assert stats == ReEncryptStats(re_encrypted=2)
+    new_values = _update_values(conn)
+    assert _read_extension_value(new_values[1], SECRET_KEY) == b"shared-secret"
+    assert (
+        _read_extension_value(new_values[2], _derive_key(SECRET_KEY, user_fk))
+        == b"user-secret"
+    )
+
+
+def test_engine_migration_re_encrypts_user_scoped_extension_storage_row() -> None:
+    """Engine migration (AES-CBC -> AES-GCM) re-encrypts user-scoped rows.
+
+    The SECRET_KEY does not change, so the row is recovered under the derived
+    key with the CBC engine and re-encrypted as GCM under the same derived
+    key — the same failure mode as key rotation, for the engine switch the
+    issue also calls out.
+    """
+    user_fk = 42
+    table = _extension_storage_table()
+    rows = [
+        _Row(
+            {
+                "id": 1,
+                "value": _stored_extension_value(
+                    b"user-secret", _derive_key(SECRET_KEY, user_fk)
+                ),
+                "user_fk": user_fk,
+            }
+        ),
+    ]
+
+    migrator = _engine_migrator(AesGcmEngine)
+    conn, stats = _run_conditional_table(migrator, table, rows)
+
+    assert stats == ReEncryptStats(re_encrypted=1)
+    new_value = _update_values(conn)[1]
+    assert (
+        EncryptedBytesType(
+            LargeBinary,
+            key=_derive_key(SECRET_KEY, user_fk),
+            engine=AesGcmEngine,
+        ).process_result_value(new_value, DIALECT)
+        == b"user-secret"
+    )
+
+
+def test_key_rotation_skips_already_migrated_extension_storage_rows() -> None:
+    """Rows already readable under the new (derived) key are left untouched.
+
+    The migration is idempotent per row: a repeated run must not rewrite
+    values that are already in the target form.
+    """
+    user_fk = 42
+    table = _extension_storage_table()
+    rows = [
+        _Row(
+            {
+                "id": 1,
+                "value": _stored_extension_value(b"shared-secret", SECRET_KEY),
+                "user_fk": None,
+            }
+        ),
+        _Row(
+            {
+                "id": 2,
+                "value": _stored_extension_value(
+                    b"user-secret", _derive_key(SECRET_KEY, user_fk)
+                ),
+                "user_fk": user_fk,
+            }
+        ),
+    ]
+
+    migrator = _key_rotation_migrator(previous_secret_key="o" * 32)
+    conn, stats = _run_conditional_table(migrator, table, rows)
+
+    assert stats == ReEncryptStats(skipped=2)
+    assert _update_values(conn) == {}

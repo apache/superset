@@ -22,7 +22,7 @@ from typing import Any, Optional
 
 from flask import current_app, Flask
 from flask_babel import lazy_gettext as _
-from sqlalchemy import Table, text, TypeDecorator
+from sqlalchemy import String, Table, text, TypeDecorator
 from sqlalchemy.engine import Connection, Dialect, Row
 from sqlalchemy_utils import EncryptedType as SqlaEncryptedType
 from sqlalchemy_utils.types.encrypted.encrypted_type import (
@@ -126,6 +126,19 @@ AUTHENTICATED_ENGINES: frozenset[type[EncryptionDecryptionBaseEngine]] = frozens
 def _is_authenticated_engine(engine: type[EncryptionDecryptionBaseEngine]) -> bool:
     """Return whether ``engine`` produces authenticated ciphertext (e.g. AES-GCM)."""
     return engine in AUTHENTICATED_ENGINES
+
+
+def _auth_probe_keys(
+    target_key: str | None, previous_key: str | None
+) -> set[str] | None:
+    """Keys for the authenticated-engine probe, or None for the defaults.
+
+    Per-row key overrides (see ``_row_keys``) must be probed instead of the
+    migrator's own keys; None keeps the migrator's defaults.
+    """
+    if target_key is None and previous_key is None:
+        return None
+    return {key for key in (target_key, previous_key) if key is not None}
 
 
 def resolve_encryption_engine(
@@ -368,22 +381,32 @@ class SecretsMigrator:
         cols = ",".join(pk_columns + column_names)
         return conn.execute(text(f"SELECT {cols} FROM {table_name}"))  # noqa: S608
 
-    def _target_type(self, encrypted_type: EncryptedType) -> EncryptedType:
+    def _target_type(
+        self, encrypted_type: EncryptedType, key: str | None = None
+    ) -> EncryptedType:
         """The EncryptedType to re-encrypt a value *into*.
 
         For a key rotation this is the column's own configured type (current
         engine + lazily-resolved current key). For an engine migration it is a
         type pinned to the requested target engine under the current key.
+
+        ``key`` overrides the key for values encrypted under a per-row key
+        (see ``_row_keys``); when omitted the migrator's current key is used.
         """
         if self._target_engine is None:
             return encrypted_type
         return EncryptedType(
             type_in=encrypted_type.underlying_type,
-            key=self._secret_key,
+            key=key if key is not None else self._secret_key,
             engine=self._target_engine,
         )
 
-    def _source_decryptors(self, encrypted_type: EncryptedType) -> list[EncryptedType]:
+    def _source_decryptors(
+        self,
+        encrypted_type: EncryptedType,
+        target_key: str | None = None,
+        previous_key: str | None = None,
+    ) -> list[EncryptedType]:
         """Candidate decryptors, tried in order, to recover a value's plaintext.
 
         1. The column's configured type — current key + currently-configured
@@ -396,9 +419,19 @@ class SecretsMigrator:
            engine *before* the migrator ran (the source data is still CBC under
            the current key, which the previous key defaults to in
            engine-migration mode).
+
+        ``target_key``/``previous_key`` override the keys for values encrypted
+        under per-row keys (see ``_row_keys``); when omitted the migrator's
+        own current/previous keys are used.
         """
         decryptors = [encrypted_type]
-        if self._previous_secret_key:
+        effective_previous = (
+            previous_key if previous_key is not None else self._previous_secret_key
+        )
+        if effective_previous:
+            effective_target = (
+                target_key if target_key is not None else self._secret_key
+            )
             # Try the column's own engine first, then any remaining supported
             # engines (notably the historical AES-CBC), de-duplicated so we
             # never build the same decryptor twice.
@@ -411,12 +444,12 @@ class SecretsMigrator:
             # When the previous key equals the current key (engine-migration
             # mode, or a no-op rotation) the column's own engine under that key
             # is already ``decryptors[0]``; don't append it again as a fallback.
-            if self._previous_secret_key == self._secret_key:
+            if effective_previous == effective_target:
                 engines = engines[1:]
             decryptors.extend(
                 EncryptedType(
                     type_in=encrypted_type.underlying_type,
-                    key=self._previous_secret_key,
+                    key=effective_previous,
                     engine=engine,
                 )
                 for engine in engines
@@ -424,7 +457,10 @@ class SecretsMigrator:
         return decryptors
 
     def _decrypts_under_authenticated_engine(
-        self, encrypted_type: EncryptedType, raw_value: bytes
+        self,
+        encrypted_type: EncryptedType,
+        raw_value: bytes,
+        keys: set[str] | None = None,
     ) -> bool:
         """Whether ``raw_value`` decrypts under any authenticated engine.
 
@@ -434,10 +470,15 @@ class SecretsMigrator:
         and previous keys so it holds during a combined key-rotation + engine
         migration. Used to stop an *unauthenticated* target decrypt from
         coincidentally classifying an authenticated value as "already migrated".
+
+        ``keys`` overrides the keys to try (for values encrypted under
+        per-row keys, see ``_row_keys``); when omitted the migrator's own
+        current and previous keys are used.
         """
-        keys = {self._secret_key}
-        if self._previous_secret_key:
-            keys.add(self._previous_secret_key)
+        if keys is None:
+            keys = {self._secret_key}
+            if self._previous_secret_key:
+                keys.add(self._previous_secret_key)
         for engine in AUTHENTICATED_ENGINES:
             for key in keys:
                 try:
@@ -451,6 +492,32 @@ class SecretsMigrator:
                 return True
         return False
 
+    def _row_keys(self, user_fk: int | None) -> tuple[str | None, str | None]:
+        """(target_key, previous_key) overrides for one conditional-table row.
+
+        User-scoped extension storage rows are encrypted under a key derived
+        from the master secret and the user id (see ``_derive_key`` in
+        ``superset.extensions.storage.persistent_dao``); shared rows
+        (``user_fk`` NULL) use the master secret directly and need no
+        overrides, so ``(None, None)`` preserves the migrator's default key
+        handling for them.
+        """
+        if user_fk is None:
+            return None, None
+        # Local import: persistent_dao imports this module, so a top-level
+        # import would be circular.
+        from superset.extensions.storage.persistent_dao import (  # pylint: disable=import-outside-toplevel
+            _derive_key,
+        )
+
+        target_key = _derive_key(self._secret_key, user_fk)
+        previous_key = (
+            _derive_key(self._previous_secret_key, user_fk)
+            if self._previous_secret_key is not None
+            else None
+        )
+        return target_key, previous_key
+
     def _re_encrypt_row(
         self,
         conn: Connection,
@@ -459,6 +526,8 @@ class SecretsMigrator:
         columns: dict[str, EncryptedType],
         pk_columns: list[str],
         stats: ReEncryptStats,
+        target_key: str | None = None,
+        previous_key: str | None = None,
     ) -> None:
         """
         Re-encrypts all columns in a Row into the target form.
@@ -466,6 +535,10 @@ class SecretsMigrator:
         The "target form" is current-key + currently-configured engine for a
         ``SECRET_KEY`` rotation, or current-key + the requested engine for an
         engine migration (see ``_target_type``).
+
+        ``target_key``/``previous_key`` override the keys for values encrypted
+        under per-row keys (see ``_row_keys``); when omitted the migrator's own
+        current/previous keys are used.
 
         Re-encryption is idempotent per column: a value that can already be
         read in the target form is left untouched. This keeps ``run()``
@@ -501,7 +574,7 @@ class SecretsMigrator:
                 stats.null += 1
                 continue
 
-            target_type = self._target_type(encrypted_type)
+            target_type = self._target_type(encrypted_type, key=target_key)
 
             # Fast path: if the value can already be read in the target form,
             # leave it untouched. A failure here simply means we need to try the
@@ -518,9 +591,15 @@ class SecretsMigrator:
             # unauthenticated one. (A forward migration to AES-GCM is unaffected:
             # an authenticated target read is itself proof.)
             target_is_authenticated = _is_authenticated_engine(type(target_type.engine))
+            # Per-row key overrides for the authenticated-engine probe; None
+            # keeps the migrator's own keys (see _decrypts_under_authenticated_engine).
             provably_authenticated = (
                 not target_is_authenticated
-                and self._decrypts_under_authenticated_engine(encrypted_type, raw_value)
+                and self._decrypts_under_authenticated_engine(
+                    encrypted_type,
+                    raw_value,
+                    keys=_auth_probe_keys(target_key, previous_key),
+                )
             )
             if not provably_authenticated:
                 try:
@@ -538,7 +617,9 @@ class SecretsMigrator:
             unencrypted_value = None
             decrypted = False
             last_error: Optional[Exception] = None
-            for decryptor in self._source_decryptors(encrypted_type):
+            for decryptor in self._source_decryptors(
+                encrypted_type, target_key=target_key, previous_key=previous_key
+            ):
                 try:
                     unencrypted_value = decryptor.process_result_value(
                         raw_value, self._dialect
@@ -595,9 +676,25 @@ class SecretsMigrator:
         Only rows where the flag is TRUE are selected and processed; plaintext
         rows are never touched.
 
-        The value column type is read from table metadata, so the same
+        The synthetic EncryptedType built below lets the same
         source-decryptor waterfall and idempotency logic from _re_encrypt_row
-        applies.
+        apply.
+
+        Two properties of extension storage rows shape this pass:
+
+        * The encrypted payload's plaintext is an ASCII string: values are
+          base64-encoded before encryption (see ``EncryptedBytesType`` in
+          ``superset.extensions.storage.persistent_dao``), so the synthetic
+          type uses a ``String`` underlying type. Building it on the column's
+          ``LargeBinary`` type would break decryption: sqlalchemy_utils'
+          ``EncryptedType`` resolves the decrypted value via
+          ``underlying_type.python_type(...)``, i.e. ``bytes(str)``, which
+          raises. The base64 layer round-trips verbatim through the
+          decrypt/re-encrypt pair, so the stored bytes are unchanged in form.
+        * User-scoped rows are encrypted under a key derived from the master
+          secret and the user id, so the user id is selected alongside the
+          value and each row's keys are derived from it (see ``_row_keys``).
+          Shared rows (``user_fk`` NULL) use the master secret directly.
         """
         from flask_appbuilder import (  # pylint: disable=import-outside-toplevel
             Model as FABModel,
@@ -631,19 +728,23 @@ class SecretsMigrator:
             "SQLALCHEMY_ENCRYPTED_FIELD_ENGINE", DEFAULT_ENCRYPTION_ENGINE_NAME
         )
         current_engine = resolve_encryption_engine(engine_name)
-        enc_type = EncryptedType(
-            table.columns[value_col].type,
-            key=self._secret_key,
-            engine=current_engine,
-        )
 
-        cols = ", ".join(pk_columns + [value_col])
+        has_user_fk = "user_fk" in table.columns
+        extra_cols = ["user_fk"] if has_user_fk else []
+        cols = ", ".join(pk_columns + [value_col] + extra_cols)
         rows = conn.execute(
             text(
                 f"SELECT {cols} FROM {table_name} WHERE {flag_col} = true"  # noqa: S608
             )
         )
         for row in rows:
+            user_fk = row._mapping.get("user_fk") if has_user_fk else None
+            target_key, previous_key = self._row_keys(user_fk)
+            enc_type = EncryptedType(
+                String(),
+                key=target_key if target_key is not None else self._secret_key,
+                engine=current_engine,
+            )
             self._re_encrypt_row(
                 conn,
                 row,
@@ -651,6 +752,8 @@ class SecretsMigrator:
                 {value_col: enc_type},
                 pk_columns,
                 stats,
+                target_key=target_key,
+                previous_key=previous_key,
             )
 
     def run(self) -> ReEncryptStats:
