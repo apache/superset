@@ -562,19 +562,23 @@ def _holds_dates(series: pd.Series) -> bool:
     return kind in ("date", "datetime", "datetime64")
 
 
+# The aggregations that pick one of the values, so dates can have them too
+_DATE_AGGREGATIONS = ("Minimum", "Maximum", "First", "Last")
+
+
 def _summarize_dates(aggfunc: str, data: pd.DataFrame, axis: int) -> pd.Series:
     """
-    Pick the earliest or latest date along ``axis``, in the form its cell has.
+    Pick one of the dates along ``axis``, in the form its cell has.
 
-    The result stays blank for any other aggregation: a sum of dates is not a
-    value. A database rollup still fills that total where there is one.
+    The result stays blank for an aggregation that doesn't pick a value: a sum of
+    dates is not one. A database rollup still fills that total where there is one.
     """
     labels = data.columns if axis == 0 else data.index
-    if aggfunc not in ("Minimum", "Maximum"):
+    if aggfunc not in _DATE_AGGREGATIONS:
         return pd.Series(None, index=labels, dtype=object)
 
-    earliest = aggfunc == "Minimum"
-    missing = np.iinfo(np.int64).max if earliest else np.iinfo(np.int64).min
+    lowest = aggfunc in ("Minimum", "First")
+    missing = np.iinfo(np.int64).max if lowest else np.iinfo(np.int64).min
     order = np.full(data.shape, missing, dtype=np.int64)
     for position in range(data.shape[1]):
         dates = pd.to_datetime(
@@ -582,8 +586,12 @@ def _summarize_dates(aggfunc: str, data: pd.DataFrame, axis: int) -> pd.Series:
         ).dt.as_unit("us")
         present = dates.notna().to_numpy()
         order[present, position] = dates[present].astype("int64")
+    if aggfunc in ("First", "Last"):
+        # The place in the table counts, not the date
+        places = np.indices(order.shape)[axis]
+        order = np.where(order == missing, missing, places)
 
-    picked = order.argmin(axis=axis) if earliest else order.argmax(axis=axis)
+    picked = order.argmin(axis=axis) if lowest else order.argmax(axis=axis)
     cells = np.take_along_axis(
         data.to_numpy(dtype=object), np.expand_dims(picked, axis), axis
     ).squeeze(axis)
@@ -724,7 +732,8 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     else:
         axis = {"columns": 1, "rows": 0}
 
-    # These all reduce numbers. Counting and listing work on dates as they are.
+    # These all reduce numbers. Counting and listing work on dates as they are,
+    # and "First" and "Last" do in cells, but not in totals.
     reduces_numbers = (
         aggfunc not in _SERIES_ONLY_SUMMARY_REDUCERS
         and aggfunc != CURRENCY_CONTEXT_AGGREGATION
@@ -735,7 +744,8 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
             for metric in metrics
             if metric in df.columns and _holds_dates(df[metric])
         }
-        if reduces_numbers and " as Fraction of " not in aggfunc
+        if (reduces_numbers or aggfunc in _DATE_AGGREGATIONS)
+        and " as Fraction of " not in aggfunc
         else set()
     )
 

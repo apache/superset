@@ -8705,6 +8705,8 @@ def test_pivot_date_metric_with_nulls() -> None:
     [
         ("Maximum", pd.Timestamp("2026-03-01 08:30")),
         ("Minimum", pd.Timestamp("2026-01-05 10:00")),
+        ("First", pd.Timestamp("2026-01-05 10:00")),
+        ("Last", pd.Timestamp("2026-01-20 09:15")),
         # A sum or an average of dates is not a value the export can show
         ("Sum", None),
         ("Average", None),
@@ -8724,6 +8726,64 @@ def test_pivot_date_metric_with_a_chosen_result_aggregation(
     )
     total = pivoted.iloc[-1, -1]
     assert total == expected if expected else pd.isna(total)
+
+
+@pytest.mark.parametrize("layout", ["COLUMNS", "ROWS"])
+@pytest.mark.parametrize(
+    "result_format",
+    [
+        ChartDataResultFormat.XLSX,
+        ChartDataResultFormat.CSV,
+        ChartDataResultFormat.JSON,
+    ],
+)
+@pytest.mark.parametrize(
+    "aggregate_function,east,west,shop,web",
+    [
+        ("First", "03-01 08:30", "02-10 12:00", "02-10 12:00", "03-01 08:30"),
+        ("Last", "03-01 08:30", "01-20 09:15", "02-10 12:00", "01-20 09:15"),
+    ],
+)
+def test_pivot_date_metric_first_and_last_skip_empty_cells(
+    aggregate_function: str,
+    east: str,
+    west: str,
+    shop: str,
+    web: str,
+    result_format: ChartDataResultFormat,
+    layout: str,
+) -> None:
+    """The first and last date come from the cells that have one, in table order."""
+    form_data = _orders_form_data(
+        _simple_metric("MAX", "ordered_at"),
+        aggregateFunction=aggregate_function,
+        metricsLayout=layout,
+    )
+
+    # East has no order in a shop
+    output = _export_orders(_orders_df().iloc[1:], form_data, result_format)
+    output = output.drop(columns="region", errors="ignore")
+
+    def spelled(values: Any) -> list[str]:
+        return [str(pd.Timestamp(value))[5:16] for value in values]
+
+    assert spelled(output.iloc[:2, -1]) == [east, west]
+    assert spelled(output.iloc[-1, :2]) == [shop, web]
+
+
+def test_pivot_date_metric_first_beside_numbers() -> None:
+    """Dates and numbers each keep their kind when "First" totals both."""
+    form_data = _orders_form_data(
+        _simple_metric("SUM", "amount"),
+        _simple_metric("MAX", "ordered_at"),
+        aggregateFunction="First",
+    )
+
+    pivoted = pivot_table_v2(_orders_df(), form_data, apply_number_format=False)
+
+    total_row = pivoted.iloc[-1]
+    assert total_row[("SUM(amount)", "Shop")] == 20
+    assert total_row[("MAX(ordered_at)", "Web")] == pd.Timestamp("2026-03-01 08:30")
 
 
 def test_pivot_date_metric_totals_come_from_the_database() -> None:
