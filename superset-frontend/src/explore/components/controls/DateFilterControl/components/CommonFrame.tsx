@@ -17,11 +17,16 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
+import { styled } from '@apache-superset/core/theme';
+import { Checkbox } from '@superset-ui/core/components';
+import { CheckboxChangeEvent } from '@superset-ui/core/components/Checkbox/types';
 import { Radio, RadioChangeEvent } from '@superset-ui/core/components/Radio';
 import {
   COMMON_RANGE_OPTIONS,
   COMMON_RANGE_SET,
   DateFilterTestKey,
+  INCLUDE_TODAY_EXTENSION,
+  splitIncludeToday,
 } from 'src/explore/components/controls/DateFilterControl/utils';
 import {
   CommonRangeType,
@@ -29,9 +34,14 @@ import {
 } from 'src/explore/components/controls/DateFilterControl/types';
 import { defaultPreset, presetGroup, presetOptions } from './limitFields';
 
+const IncludeTodayWrapper = styled.div`
+  margin-top: ${({ theme }) => theme.sizeUnit * 3}px;
+`;
+
 export function CommonFrame(props: FrameComponentProps) {
   const presets = props.limits?.presets;
   const customPresets = props.customTimePresets ?? [];
+  const { range: strippedValue, includeToday } = splitIncludeToday(props.value);
 
   const existingPresets = new Set(
     COMMON_RANGE_OPTIONS.map(option => option.value),
@@ -48,10 +58,10 @@ export function CommonFrame(props: FrameComponentProps) {
 
   let commonRange = defaultPreset(COMMON_RANGE_OPTIONS, 'Last week', presets);
   if (
-    COMMON_RANGE_SET.has(props.value as CommonRangeType) ||
+    COMMON_RANGE_SET.has(strippedValue as CommonRangeType) ||
     customPresets.includes(props.value)
   ) {
-    commonRange = props.value;
+    commonRange = strippedValue;
   } else {
     props.onChange(commonRange);
   }
@@ -62,6 +72,19 @@ export function CommonFrame(props: FrameComponentProps) {
     props.limits,
   );
   const group = presetGroup(props.limits, options);
+
+  // The marker applies to the built-in "Last ..." ranges only: a custom preset
+  // can be sub-day (e.g. "Last 5 minutes"), where an end at tomorrow is wrong.
+  const supportsIncludeToday = COMMON_RANGE_SET.has(
+    commonRange as CommonRangeType,
+  );
+  const emitChange = (range: string, withToday: boolean) =>
+    props.onChange(
+      range +
+        (withToday && COMMON_RANGE_SET.has(range as CommonRangeType)
+          ? INCLUDE_TODAY_EXTENSION
+          : ''),
+    );
 
   return (
     <>
@@ -81,11 +104,25 @@ export function CommonFrame(props: FrameComponentProps) {
         }}
         size="large"
         value={commonRange}
-        onChange={(e: RadioChangeEvent) => props.onChange(e.target.value)}
+        onChange={(e: RadioChangeEvent) =>
+          emitChange(e.target.value, includeToday)
+        }
         options={options}
         {...group.groupProps}
       />
       {group.note}
+      {supportsIncludeToday && (
+        <IncludeTodayWrapper>
+          <Checkbox
+            checked={includeToday}
+            onChange={(e: CheckboxChangeEvent) =>
+              emitChange(commonRange, e.target.checked)
+            }
+          >
+            {t('Include today')}
+          </Checkbox>
+        </IncludeTodayWrapper>
+      )}
     </>
   );
 }

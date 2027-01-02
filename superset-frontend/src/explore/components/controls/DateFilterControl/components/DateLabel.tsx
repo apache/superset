@@ -19,10 +19,10 @@
 
 import { forwardRef, MouseEvent, ReactNode, RefObject } from 'react';
 
-import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useNonTextContrastColor } from '@superset-ui/core/components';
+import { translateTimeRangeLabel } from '../utils';
 
 export type DateLabelProps = {
   name?: string;
@@ -115,7 +115,9 @@ export const DateLabel = forwardRef(
           className="date-label-content"
           ref={ref}
         >
-          {typeof props.label === 'string' ? t(props.label) : props.label}
+          {typeof props.label === 'string'
+            ? translateTimeRangeLabel(props.label)
+            : props.label}
         </span>
         <Icons.CalendarOutlined
           iconSize="s"

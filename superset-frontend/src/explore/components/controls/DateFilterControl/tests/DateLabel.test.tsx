@@ -17,6 +17,7 @@
  * under the License.
  */
 import { createRef } from 'react';
+import { configure } from '@apache-superset/core/translation';
 import { supersetTheme } from '@apache-superset/core/theme';
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
 import { AntdThemeProvider } from '@superset-ui/core/components';
@@ -26,6 +27,35 @@ test('renders a string label inside a button', () => {
   render(<DateLabel name="time_range" label="Last week" />);
 
   expect(screen.getByRole('button')).toHaveTextContent('Last week');
+});
+
+test('translates the base range of a label with the include-today marker', () => {
+  configure({
+    languagePack: {
+      domain: 'superset',
+      locale_data: {
+        superset: {
+          '': {
+            domain: 'superset',
+            lang: 'fr',
+            plural_forms: 'nplurals=2; plural=(n > 1)',
+          },
+          'Last week': ['Semaine dernière'],
+          '%(range)s (include today)': ['%(range)s (aujourd’hui inclus)'],
+        },
+      },
+    },
+  });
+
+  try {
+    render(<DateLabel name="time_range" label="Last week (include today)" />);
+
+    expect(screen.getByRole('button')).toHaveTextContent(
+      'Semaine dernière (aujourd’hui inclus)',
+    );
+  } finally {
+    configure();
+  }
 });
 
 test('renders a node label as provided', () => {

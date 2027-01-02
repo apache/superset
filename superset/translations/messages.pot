@@ -404,6 +404,10 @@ msgid "%(prefix)sResults truncated to %(row_count)s rows due to memory constrain
 msgstr ""
 
 #, python-format
+msgid "%(range)s (include today)"
+msgstr ""
+
+#, python-format
 msgid "%(reason)s Ask the asset owner or an administrator for the required access, then retry."
 msgstr ""
 
@@ -9375,6 +9379,9 @@ msgid "Include series name as an axis"
 msgstr ""
 
 msgid "Include time"
+msgstr ""
+
+msgid "Include today"
 msgstr ""
 
 #, python-format

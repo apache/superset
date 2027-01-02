@@ -72,6 +72,56 @@ test('calls onChange with the selected range', async () => {
   expect(onChange).toHaveBeenCalledWith('Last day');
 });
 
+test('renders the "Include today" checkbox unchecked by default', () => {
+  render(<CommonFrame onChange={jest.fn()} value="Last week" />);
+
+  expect(
+    screen.getByRole('checkbox', { name: 'Include today' }),
+  ).not.toBeChecked();
+});
+
+test('checks "Include today" and keeps the range when the value has the marker', () => {
+  const onChange = jest.fn();
+  render(
+    <CommonFrame onChange={onChange} value="Last month (include today)" />,
+  );
+
+  expect(screen.getByRole('checkbox', { name: 'Include today' })).toBeChecked();
+  expect(screen.getByLabelText('Last month')).toBeChecked();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('appends the marker to the current range when "Include today" is checked', async () => {
+  const onChange = jest.fn();
+  render(<CommonFrame onChange={onChange} value="Last quarter" />);
+
+  await userEvent.click(
+    screen.getByRole('checkbox', { name: 'Include today' }),
+  );
+
+  expect(onChange).toHaveBeenCalledWith('Last quarter (include today)');
+});
+
+test('removes the marker when "Include today" is unchecked', async () => {
+  const onChange = jest.fn();
+  render(<CommonFrame onChange={onChange} value="Last year (include today)" />);
+
+  await userEvent.click(
+    screen.getByRole('checkbox', { name: 'Include today' }),
+  );
+
+  expect(onChange).toHaveBeenCalledWith('Last year');
+});
+
+test('keeps the marker when another range is selected', async () => {
+  const onChange = jest.fn();
+  render(<CommonFrame onChange={onChange} value="Last week (include today)" />);
+
+  await userEvent.click(screen.getByLabelText('Last day'));
+
+  expect(onChange).toHaveBeenCalledWith('Last day (include today)');
+});
+
 const limits = (presets?: FrameLimits['presets']): FrameLimits => ({
   startId: 'start',
   endId: 'end',
@@ -235,6 +285,36 @@ test('appends customTimePresets to the default options', () => {
   expectedNames.forEach((name, index) => {
     expect(radios[index]).toHaveAccessibleName(name);
   });
+});
+
+test('hides "Include today" for a custom preset', () => {
+  render(
+    <CommonFrame
+      onChange={jest.fn()}
+      value="Last 5 minutes"
+      customTimePresets={CUSTOM_PRESETS}
+    />,
+  );
+
+  expect(
+    screen.queryByRole('checkbox', { name: 'Include today' }),
+  ).not.toBeInTheDocument();
+});
+
+test('drops the marker when a custom preset is selected', async () => {
+  const onChange = jest.fn();
+  render(
+    <CommonFrame
+      onChange={onChange}
+      value="Last week (include today)"
+      customTimePresets={CUSTOM_PRESETS}
+    />,
+  );
+
+  await userEvent.click(screen.getByLabelText('Last 5 minutes'));
+
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenCalledWith('Last 5 minutes');
 });
 
 test('preserves a configured custom preset value on render', () => {

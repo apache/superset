@@ -324,6 +324,89 @@ def test_get_since_until() -> None:
         get_since_until(time_range="tomorrow : yesterday")
 
 
+@freezegun.freeze_time("2023-06-15")
+@pytest.mark.parametrize(
+    "time_range",
+    ["Last day", "Last week", "Last month", "Last quarter", "Last year"],
+)
+def test_get_since_until_include_today_last(time_range: str) -> None:
+    """
+    The ``(include today)`` marker moves the end of a "Last ..." range from today
+    (midnight) to tomorrow (midnight), so the current day is part of the range.
+    """
+    since, until = get_since_until(time_range)
+    incl_since, incl_until = get_since_until(f"{time_range} (include today)")
+
+    assert until == datetime(2023, 6, 15)
+    assert incl_since == since
+    assert incl_until == datetime(2023, 6, 16)
+
+    # Chart queries always pass the configured relative anchors (the "today"
+    # defaults of DEFAULT_RELATIVE_START_TIME / DEFAULT_RELATIVE_END_TIME); the
+    # marker must still win over them.
+    assert get_since_until(
+        time_range, relative_start="today", relative_end="today"
+    ) == (since, until)
+    assert get_since_until(
+        f"{time_range} (include today)",
+        relative_start="today",
+        relative_end="today",
+    ) == (since, datetime(2023, 6, 16))
+
+
+@freezegun.freeze_time("2023-06-15")
+def test_get_since_until_include_today_marker_is_stripped() -> None:
+    """The trailing marker is removed before parsing, ignoring outer whitespace."""
+    expected = get_since_until("Last week (include today)")
+
+    assert get_since_until("  Last week (include today) ") == expected
+    # Without the marker nothing changes.
+    assert get_since_until("Last week") == (
+        datetime(2023, 6, 8),
+        datetime(2023, 6, 15),
+    )
+
+
+@freezegun.freeze_time("2023-06-15")
+def test_get_since_until_include_today_keeps_open_ended_until() -> None:
+    """
+    With a separator the marker is dropped from the since part only, so an empty
+    until stays open-ended, exactly as for the unmarked range.
+    """
+    assert get_since_until("Last week : ") == (datetime(2023, 6, 8), None)
+    assert get_since_until("Last week (include today) : ") == (
+        datetime(2023, 6, 8),
+        None,
+    )
+
+
+@freezegun.freeze_time("2023-06-15")
+def test_get_since_until_include_today_keeps_explicit_until() -> None:
+    """An explicit until is preserved rather than moved to tomorrow."""
+    assert get_since_until("Last week (include today) : 2023-06-20") == (
+        datetime(2023, 6, 8),
+        datetime(2023, 6, 20),
+    )
+
+
+@freezegun.freeze_time("2023-06-15")
+@pytest.mark.parametrize(
+    "time_range",
+    [
+        "No filter (include today)",
+        "No (include today)filter",
+        "(include today)Last week",
+        "Last 3 days (include today)",
+    ],
+)
+def test_get_since_until_include_today_rejects_unsupported_marker(
+    time_range: str,
+) -> None:
+    """Only a trailing marker on a common range is understood; the rest errors."""
+    with pytest.raises(ValueError):  # noqa: PT011
+        get_since_until(time_range)
+
+
 def test_get_since_until_malformed_time_range_raises_clean_error() -> None:
     # A malformed custom/relative date expression (e.g. a hyphen where the
     # grammar expects a comma) must surface as a clean validation error
