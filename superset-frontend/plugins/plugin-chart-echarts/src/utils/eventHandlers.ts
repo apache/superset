@@ -34,16 +34,30 @@ import {
 } from '../types';
 import { formatSeriesName } from './series';
 
+type EventData = {
+  /**
+   * The item's `labelMap` key, for charts where the rendered name doesn't
+   * identify an item on its own (e.g. the aggregated "Other" slice of a pie).
+   */
+  selectionKey?: string;
+};
+
 export type Event = {
   name: string;
+  data?: EventData;
   event: { stop: () => void; event: PointerEvent };
 };
+
+// An aggregated item maps to a list of rows instead of a single row.
+const isAggregatedEntry = (
+  entry: string[] | string[][] | undefined,
+): entry is string[][] => Array.isArray(entry?.[0]);
 
 const getCrossFilterDataMask =
   (
     selectedValues: Record<number, string>,
     groupby: QueryFormColumn[],
-    labelMap: Record<string, string[]>,
+    labelMap: Record<string, string[] | string[][]>,
   ) =>
   (value: string) => {
     const selected = Object.values(selectedValues);
@@ -61,13 +75,33 @@ const getCrossFilterDataMask =
       return undefined;
     }
 
+    // Filters are emitted per column, so for several groupby columns they would
+    // also match combinations of the aggregated values that are not part of the
+    // aggregated item. Only allow clearing such a selection, not making one.
+    if (
+      !isCurrentValueSelected &&
+      groupby.length > 1 &&
+      isAggregatedEntry(labelMap[value])
+    ) {
+      return undefined;
+    }
+
     const values = isCurrentValueSelected
       ? selected.filter(v => v !== value)
       : [value];
 
-    const groupbyValues = values
-      .map(value => labelMap[value])
-      .filter(Boolean) as string[][];
+    const groupbyValues = values.flatMap(value => {
+      const entry = labelMap[value];
+      if (isAggregatedEntry(entry)) {
+        return entry;
+      }
+      return entry ? [entry] : [];
+    });
+
+    // If any selected value has no labelMap entry (e.g. pie "Total" pseudo-element)
+    if (values.some(v => !labelMap[v])) {
+      return undefined;
+    }
 
     return {
       dataMask: {
@@ -109,11 +143,17 @@ export const clickEventHandler =
     setDataMask: (dataMask: DataMask) => void,
     emitCrossFilters?: boolean,
   ) =>
-  ({ name }: { name: string }) => {
+  ({ name, data }: { name: string; data?: EventData }) => {
     if (!emitCrossFilters) {
       return;
     }
-    const dataMask = getCrossFilterDataMask(name)?.dataMask;
+    // Ignore clicks on pseudo-elements that carry no name (e.g. empty labels).
+    if (!name) {
+      return;
+    }
+    const dataMask = getCrossFilterDataMask(
+      data?.selectionKey ?? name,
+    )?.dataMask;
     if (dataMask) {
       setDataMask(dataMask);
     }
@@ -124,7 +164,7 @@ export const contextMenuEventHandler =
     groupby: (BaseTransformedProps<any> &
       CrossFilterTransformedProps)['groupby'],
     onContextMenu: BaseTransformedProps<any>['onContextMenu'],
-    labelMap: Record<string, string[]>,
+    labelMap: Record<string, string[] | string[][]>,
     getCrossFilterDataMask: (
       value: string,
     ) => ContextMenuFilters['crossFilter'],
@@ -136,35 +176,46 @@ export const contextMenuEventHandler =
       e.event.stop();
       const pointerEvent = e.event.event;
       const drillFilters: BinaryQueryObjectFilterClause[] = [];
+      const key = e.data?.selectionKey ?? e.name;
       if (groupby.length > 0) {
-        const values = labelMap[e.name];
+        const values = labelMap[key];
         if (!values) {
           return;
         }
-        groupby.forEach((dimension, i) => {
-          drillFilters.push({
-            col: dimension,
-            op: '==',
-            val: values[i],
-            formattedVal: formatSeriesName(values[i], {
-              timeFormatter: getTimeFormatter(formData.dateFormat),
-              numberFormatter: getNumberFormatter(formData.numberFormat),
-              coltype: coltypeMapping?.[getColumnLabel(dimension)],
-            }),
+        // For aggregated "Other" rows, drill-to-detail is ambiguous because the
+        // slice represents multiple underlying rows — emit empty drill filters
+        // and rely on crossFilter only.
+        if (!isAggregatedEntry(values)) {
+          groupby.forEach((dimension, i) => {
+            const val = values[values.length - groupby.length + i];
+            drillFilters.push({
+              col: dimension,
+              op: '==',
+              val,
+              formattedVal: formatSeriesName(val, {
+                timeFormatter: getTimeFormatter(formData.dateFormat),
+                numberFormatter: getNumberFormatter(formData.numberFormat),
+                coltype: coltypeMapping?.[getColumnLabel(dimension)],
+              }),
+            });
           });
-        });
+        }
       }
       onContextMenu(pointerEvent.clientX, pointerEvent.clientY, {
         drillToDetail: drillFilters,
         crossFilter:
-          groupby.length > 0 ? getCrossFilterDataMask(e.name) : undefined,
-        drillBy: { filters: drillFilters, groupbyFieldName: 'groupby' },
+          groupby.length > 0 ? getCrossFilterDataMask(key) : undefined,
+        // Without filters, drilling by an aggregated item would cover the whole chart.
+        drillBy: isAggregatedEntry(labelMap[key])
+          ? undefined
+          : { filters: drillFilters, groupbyFieldName: 'groupby' },
       });
     }
   };
 
 export const allEventHandlers = (
-  transformedProps: BaseTransformedProps<any> & CrossFilterTransformedProps,
+  transformedProps: BaseTransformedProps<QueryFormData> &
+    CrossFilterTransformedProps<string[] | string[][]>,
 ) => {
   const {
     groupby,
