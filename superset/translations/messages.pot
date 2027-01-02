@@ -16,16 +16,16 @@
 # under the License.
 
 # Translations template for Superset.
-# Copyright (C) 2026 Superset
+# Copyright (C) 2027 Superset
 # This file is distributed under the same license as the Superset project.
-# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2027.
 #
 #, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-30 22:12+0000\n"
+"POT-Creation-Date: 2027-01-02 15:03+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3562,10 +3562,16 @@ msgstr ""
 msgid "Calculation type"
 msgstr ""
 
+msgid "Calendar"
+msgstr ""
+
 msgid "Calendar Heatmap"
 msgstr ""
 
 msgid "Calendar Heatmap is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
+
+msgid "Calendar date picker"
 msgstr ""
 
 msgid "Can make limits stricter, never looser"
@@ -4859,6 +4865,9 @@ msgid "Configuration"
 msgstr ""
 
 msgid "Configure Advanced Time Range "
+msgstr ""
+
+msgid "Configure Time Range: Calendar..."
 msgstr ""
 
 msgid "Configure Time Range: Current..."
@@ -10206,6 +10215,9 @@ msgstr ""
 msgid "Limit"
 msgstr ""
 
+msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
+msgstr ""
+
 msgid "Limit how wide a time range any chart on this dashboard can query"
 msgstr ""
 
@@ -10228,9 +10240,6 @@ msgid "Limit time ranges on all dashboards"
 msgstr ""
 
 msgid "Limit type"
-msgstr ""
-
-msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
 msgstr ""
 
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
@@ -15482,6 +15491,9 @@ msgstr ""
 msgid "Show a draggable slider to control the visible range of the Y-axis."
 msgstr ""
 
+msgid "Show a plain date range picker that selects whole days, with the end date included, instead of all time range options. The default value is still set with all options."
+msgstr ""
+
 msgid "Show a summary row of total aggregations: the selected metrics in aggregate mode, or an aggregation of numeric columns in raw records mode. Note that row limit does not apply to the result."
 msgstr ""
 
@@ -16061,6 +16073,9 @@ msgid "Start Longitude & Latitude"
 msgstr ""
 
 msgid "Start Time"
+msgstr ""
+
+msgid "Start and end date (end date included)"
 msgstr ""
 
 msgid "Start angle"
@@ -18685,6 +18700,9 @@ msgid "This placement has no data binding."
 msgstr ""
 
 msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+msgid "This range includes a time of day, so it is not made of whole days. Pick dates to use whole days."
 msgstr ""
 
 #, python-format

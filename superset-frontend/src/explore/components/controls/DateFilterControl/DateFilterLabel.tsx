@@ -51,6 +51,7 @@ import { DateFilterControlProps, FrameType } from './types';
 import {
   DateFilterTestKey,
   FRAME_OPTIONS,
+  formatCalendarRangeLabel,
   guessFrame,
   useDefaultTimeFilter,
 } from './utils';
@@ -63,6 +64,7 @@ import {
 import {
   CommonFrame,
   CalendarFrame,
+  DateRangeFrame,
   CustomFrame,
   AdvancedFrame,
   DateLabel,
@@ -164,6 +166,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     isOverflowingFilterBar = false,
     hovered: isControlHovered = false,
     displayFormat,
+    calendarFrame = false,
     timeRangeLimits: limits,
     customTimePresets,
   } = props;
@@ -175,8 +178,8 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
 
   const [show, setShow] = useState<boolean>(false);
   const guessedFrame = useMemo(
-    () => guessFrame(value, customTimePresets),
-    [value, customTimePresets],
+    () => guessFrame(value, customTimePresets, { calendarFrame }),
+    [value, customTimePresets, calendarFrame],
   );
   const [frame, setFrame] = useState<FrameType>(guessedFrame);
   const [lastFetchedTimeRange, setLastFetchedTimeRange] = useState(value);
@@ -243,13 +246,13 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           /*
             HRT == human readable text
             ADR == actual datetime range
-            +--------------+------+----------+--------+----------+-----------+
-            |              | Last | Previous | Custom | Advanced | No Filter |
-            +--------------+------+----------+--------+----------+-----------+
-            | control pill | HRT  | HRT      | ADR    | ADR      |   HRT     |
-            +--------------+------+----------+--------+----------+-----------+
-            | tooltip      | ADR  | ADR      | HRT    | HRT      |   ADR     |
-            +--------------+------+----------+--------+----------+-----------+
+            +--------------+------+----------+----------+--------+----------+-----------+
+            |              | Last | Previous | Calendar | Custom | Advanced | No Filter |
+            +--------------+------+----------+----------+--------+----------+-----------+
+            | control pill | HRT  | HRT      | ADR      | ADR    | ADR      |   HRT     |
+            +--------------+------+----------+----------+--------+----------+-----------+
+            | tooltip      | ADR  | ADR      | HRT      | HRT    | HRT      |   ADR     |
+            +--------------+------+----------+----------+--------+----------+-----------+
           */
           if (
             guessedFrame === 'Common' ||
@@ -260,6 +263,16 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             setActualTimeRange(value);
             setTooltipTitle(
               getTooltipTitle(labelIsTruncated, value, actualRange),
+            );
+          } else if (
+            guessedFrame === 'DateRange' &&
+            formatCalendarRangeLabel(value)
+          ) {
+            // The backend range is "start ≤ col < day after end"; show the days the user picked.
+            const pickedDays = formatCalendarRangeLabel(value);
+            setActualTimeRange(pickedDays || '');
+            setTooltipTitle(
+              getTooltipTitle(labelIsTruncated, pickedDays, actualRange),
             );
           } else {
             setActualTimeRange(actualRange || '');
@@ -343,7 +356,10 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
   function onOpen() {
     setTimeRangeValue(value);
     setFrame(
-      limitsOn && guessedFrame === NO_TIME_RANGE ? 'Advanced' : guessedFrame,
+      limitsOn &&
+        (guessedFrame === NO_TIME_RANGE || guessedFrame === 'DateRange')
+        ? 'Advanced'
+        : guessedFrame,
     );
     setShow(true);
     onOpenPopover();
@@ -452,7 +468,13 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         ariaLabel={t('Range type')}
         options={
           limitsOn
-            ? FRAME_OPTIONS.filter(option => option.value !== NO_TIME_RANGE)
+            ? // The Calendar range type cannot enforce limits, so like "No filter"
+              // it is not offered while they are on.
+              FRAME_OPTIONS.filter(
+                option =>
+                  option.value !== NO_TIME_RANGE &&
+                  option.value !== 'DateRange',
+              )
             : FRAME_OPTIONS
         }
         value={frame}
@@ -487,6 +509,9 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
           onChange={setTimeRangeValue}
           limits={frameLimits}
         />
+      )}
+      {frame === 'DateRange' && (
+        <DateRangeFrame value={timeRangeValue} onChange={setTimeRangeValue} />
       )}
       {frame === 'Advanced' && (
         <AdvancedFrame

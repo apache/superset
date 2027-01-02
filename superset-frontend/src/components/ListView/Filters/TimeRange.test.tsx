@@ -33,6 +33,7 @@ jest.mock('src/explore/exploreUtils', () => ({
 jest.mock('src/explore/components/controls/DateFilterControl/utils', () => ({
   FRAME_OPTIONS: [
     { label: 'No filter', value: 'No filter' },
+    { label: 'Calendar', value: 'DateRange' },
     { label: 'Custom', value: 'Custom' },
   ],
   guessFrame: jest.fn().mockReturnValue('Custom'),
@@ -109,6 +110,19 @@ test('renders range type label, actual time range section, and footer buttons', 
 test('shows the custom frame when guessFrame returns Custom', () => {
   renderFilter();
   expect(screen.getByTestId('custom-frame')).toBeInTheDocument();
+});
+
+test('does not offer the Calendar range type, which this filter has no panel for', async () => {
+  renderFilter();
+
+  await userEvent.click(screen.getByRole('combobox'));
+
+  expect(
+    await screen.findByRole('option', { name: 'No filter' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('option', { name: 'Calendar' }),
+  ).not.toBeInTheDocument();
 });
 
 test('Apply is disabled until the API validates the initial value', async () => {

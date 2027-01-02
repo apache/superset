@@ -223,7 +223,8 @@ function TimeRangeFilter(
       <div className="control-label">{t('Range type')}</div>
       <StyledRangeType
         ariaLabel={t('Range type')}
-        options={FRAME_OPTIONS}
+        // This filter has no Calendar panel, so picking it would show nothing.
+        options={FRAME_OPTIONS.filter(({ value }) => value !== 'DateRange')}
         value={frame}
         onChange={onChangeFrame}
       />
