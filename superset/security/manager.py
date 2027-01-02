@@ -1197,6 +1197,26 @@ def _native_filter_configuration(
     return filters if isinstance(filters, list) else None
 
 
+def native_filter_display_column(native_filter: dict[str, Any]) -> Optional[str]:
+    """
+    The column a Value filter shows in place of its own values
+    (``controlValues.displayColumn``), or ``None`` when it shows its own.
+
+    Only a Value filter with an exact match has a list of options to label.
+    """
+    control_values: Any = native_filter.get("controlValues")
+    if native_filter.get("filterType") != "filter_select" or not isinstance(
+        control_values, dict
+    ):
+        return None
+    display_column: Any = control_values.get("displayColumn")
+    if not isinstance(display_column, str) or not display_column:
+        return None
+    if (control_values.get("operatorType") or "exact") != "exact":
+        return None
+    return display_column
+
+
 def _native_filter_allowed_targets(
     query_context: "QueryContext", form_data: dict[str, Any]
 ) -> Optional[tuple[set[str], set[str]]]:
@@ -1208,7 +1228,9 @@ def _native_filter_allowed_targets(
     ``allowed_columns`` are the target column(s) of the filter identified by
     ``native_filter_id`` that point at the request's datasource. ``allowed_metrics``
     are the saved-metric name(s) the filter is configured to sort its values by
-    (``controlValues.sortMetric``), which a legitimate value lookup sends.
+    (``controlValues.sortMetric``), which a legitimate value lookup sends. A
+    Value filter set to show another column's values for its own
+    (``controlValues.displayColumn``) reads that column too.
     """
     native_filter_id = form_data.get("native_filter_id")
     if not native_filter_id:
@@ -1249,6 +1271,10 @@ def _native_filter_allowed_targets(
         )
         if isinstance(sort_metric, str):
             allowed_metrics.add(sort_metric)
+        # A Value filter may show another column's values for its own (a name
+        # for an id); its value lookup reads that column next to the target.
+        if display_column := native_filter_display_column(fltr):
+            allowed_columns.add(display_column)
         # Filter ids are unique, so the matching filter is the only one.
         break
 

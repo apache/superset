@@ -52,7 +52,8 @@ interface ColumnSelectProps {
   allowClear?: boolean;
   filterValues?: (column: Column) => boolean;
   form: FormInstance<NativeFiltersForm>;
-  formField?: keyof NativeFiltersFormItem;
+  // A field of the filter's form item, or the path of one nested in it.
+  formField?: keyof NativeFiltersFormItem | readonly ['controlValues', string];
   filterId: string;
   datasetId?: number;
   datasourceType?: DatasourceType;
@@ -69,6 +70,8 @@ interface ColumnSelectProps {
   // falling back to column_name. Search matches either.
   showVerboseNames?: boolean;
   placeholder?: string;
+  // Tells this picker apart when a form shows more than one.
+  ariaLabel?: string;
 }
 
 /**
@@ -118,13 +121,24 @@ export function ColumnSelect({
   onColumnsLoaded,
   showVerboseNames = false,
   placeholder = t('Select a column'),
+  ariaLabel = t('Column select'),
 }: ColumnSelectProps) {
   const [columns, setColumns] = useState<Column[]>();
   const [loading, setLoading] = useState(false);
   const { addDangerToast } = useToasts();
   const resetColumnField = useCallback(() => {
     form.setFields([
-      { name: ['filters', filterId, formField], touched: false, value: null },
+      typeof formField === 'string'
+        ? {
+            name: ['filters', filterId, formField],
+            touched: false,
+            value: null,
+          }
+        : {
+            name: ['filters', filterId, ...formField],
+            touched: false,
+            value: null,
+          },
     ]);
   }, [form, filterId, formField]);
 
@@ -315,7 +329,7 @@ export function ColumnSelect({
       }
       mode={mode}
       value={mode === 'multiple' ? value || [] : value}
-      ariaLabel={t('Column select')}
+      ariaLabel={ariaLabel}
       loading={loading}
       onChange={onChange}
       options={options}

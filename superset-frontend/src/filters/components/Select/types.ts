@@ -52,6 +52,7 @@ export interface PluginFilterSelectCustomizeProps {
   searchAllOptions: boolean;
   sortAscending?: boolean;
   sortMetric?: string;
+  displayColumn?: string | null;
   operatorType?: SelectFilterOperatorType | null;
 }
 

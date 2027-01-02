@@ -158,6 +158,8 @@ import DependencyList from './DependencyList';
 import { datasetLabel } from 'src/features/semanticLayers/label';
 
 const FORM_ITEM_WIDTH = 260;
+// Where the Value filter's display column sits in the filter's form item.
+const DISPLAY_COLUMN_FIELD = ['controlValues', 'displayColumn'] as const;
 
 const StyledSettings = styled.div`
   ${({ theme }) => `
@@ -1038,6 +1040,12 @@ const FiltersConfigForm = (
     formFilter?.controlValues?.displayFormat ??
     filterToEdit?.controlValues?.displayFormat;
 
+  // Any other column of the dataset can label the filter column's values.
+  const isDisplayColumnChoice = useCallback(
+    (column: Column) => column.column_name !== formFilter?.column,
+    [formFilter?.column],
+  );
+
   const selectedColumnIsString = useMemo(() => {
     const columnName = formFilter?.column;
     if (!columnName || !datasetDetails?.columns) return true;
@@ -1056,6 +1064,18 @@ const FiltersConfigForm = (
         operatorType: value,
       },
       defaultDataMask: null,
+    });
+    formChanged();
+    forceUpdate();
+  };
+
+  const onDisplayColumnChanged = (value?: string) => {
+    const previous = form.getFieldValue('filters')?.[filterId].controlValues;
+    setNativeFilterFieldValues(form, filterId, {
+      controlValues: {
+        ...previous,
+        displayColumn: value || undefined,
+      },
     });
     formChanged();
     forceUpdate();
@@ -2556,6 +2576,51 @@ const FiltersConfigForm = (
                                       value as SelectFilterOperatorType,
                                     );
                                   }}
+                                />
+                              </StyledRowFormItem>
+                            )}
+                          {!isChartCustomization &&
+                            itemTypeField === 'filter_select' &&
+                            datasourceType !== DatasourceType.SemanticView &&
+                            currentOperatorType ===
+                              SelectFilterOperatorType.Exact && (
+                              <StyledRowFormItem
+                                expanded={expanded}
+                                name={[
+                                  'filters',
+                                  filterId,
+                                  ...DISPLAY_COLUMN_FIELD,
+                                ]}
+                                initialValue={
+                                  filterToEdit?.controlValues?.displayColumn
+                                }
+                                label={
+                                  <>
+                                    <StyledLabel>
+                                      {t('Display column')}
+                                    </StyledLabel>
+                                    &nbsp;
+                                    <InfoTooltip
+                                      placement="top"
+                                      tooltip={t(
+                                        'Show the values of another column in the filter, such as a name for an id. Charts are still filtered by the values of the filter column. Values that are not listed cannot be typed in.',
+                                      )}
+                                    />
+                                  </>
+                                }
+                                data-test="display-column-input"
+                              >
+                                <ColumnSelect
+                                  allowClear
+                                  form={form}
+                                  formField={DISPLAY_COLUMN_FIELD}
+                                  filterId={filterId}
+                                  filterValues={isDisplayColumnChoice}
+                                  datasetId={datasetId}
+                                  datasourceType={datasourceType}
+                                  placeholder={t('Same as the filter column')}
+                                  ariaLabel={t('Display column')}
+                                  onChange={onDisplayColumnChanged}
                                 />
                               </StyledRowFormItem>
                             )}

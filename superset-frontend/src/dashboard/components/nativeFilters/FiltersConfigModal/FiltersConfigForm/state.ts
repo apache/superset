@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react';
 import type { FormInstance } from '@superset-ui/core/components';
 import { t } from '@apache-superset/core/translation';
 import { ChartCustomization, Filter } from '@superset-ui/core';
+import { getDisplayColumn } from 'src/filters/components/Select/displayColumn';
 import { NativeFiltersForm, NativeFiltersFormItem } from '../types';
 import { setNativeFilterFieldValues, useForceUpdate } from './utils';
 
@@ -44,6 +45,11 @@ export const useBackendFormUpdate = (
     formFilter?.dataset?.value,
     JSON.stringify(formFilter?.adhoc_filters),
     formFilter?.time_range,
+    // The options are fetched together with the text shown for them.
+    getDisplayColumn({
+      groupby: formFilter?.column,
+      ...formFilter?.controlValues,
+    }),
     forceUpdate,
     filterId,
   ]);

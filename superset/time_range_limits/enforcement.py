@@ -991,10 +991,13 @@ def native_filter_dashboard(
     Return the dashboard and filter column of a native filter option query.
 
     Only when the named dashboard has that filter on this datasource, and the query
-    reads nothing but the filter's column, in the shape the Select and Range filters
-    send. Such a query may have no time range.
+    reads nothing but the filter's column (and the column a Select filter shows in
+    its place, if one is set), in the shape the Select and Range filters send. Such
+    a query may have no time range.
     ``dashboard`` is the dashboard already loaded from ``form_data``, if any.
     """
+    from superset.security.manager import native_filter_display_column
+
     if form_data.get("type") != "NATIVE_FILTER" or not (
         filter_id := form_data.get("native_filter_id")
     ):
@@ -1007,8 +1010,9 @@ def native_filter_dashboard(
     if (found := _native_filter(datasource, dashboard, filter_id)) is None:
         return None
     column, native_filter = found
+    own_columns = {column, native_filter_display_column(native_filter)} - {None}
 
-    if any(col != column for col in query_object.columns or []):
+    if any(col not in own_columns for col in query_object.columns or []):
         return None
     sort_metric = native_filter.get("sortMetric") or (
         native_filter.get("controlValues") or {}
@@ -1035,7 +1039,7 @@ def native_filter_dashboard(
             isinstance(item, (list, tuple))
             and item
             and item[0] is not None
-            and item[0] in (column, sort_metric)
+            and item[0] in (*own_columns, sort_metric)
             for item in query_object.orderby or []
         )
     ):

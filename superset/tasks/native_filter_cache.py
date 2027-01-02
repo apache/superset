@@ -25,6 +25,7 @@ from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.query_context import QueryContext
 from superset.models.dashboard import Dashboard
+from superset.security.manager import native_filter_display_column
 from superset.utils import json
 from superset.utils.core import DatasourceType, split_adhoc_filters_into_base_filters
 
@@ -153,7 +154,7 @@ def build_native_filter_option_form_data(
     dataset_id, column_name = target
     control_values: dict[str, Any] = filter_config.get("controlValues") or {}
 
-    return {
+    form_data: dict[str, Any] = {
         "datasource": f"{dataset_id}__table",
         "viz_type": "filter_select",
         "type": "NATIVE_FILTER",
@@ -171,6 +172,9 @@ def build_native_filter_option_form_data(
         "sortAscending": control_values.get("sortAscending", True),
         "sortMetric": filter_config.get("sortMetric", None),
     }
+    if display_column := native_filter_display_column(filter_config):
+        form_data["displayColumn"] = display_column
+    return form_data
 
 
 def build_native_filter_option_query_context(
@@ -204,9 +208,19 @@ def build_native_filter_option_query_context(
     sort_metric: str | None = form_data.get("sortMetric")
     sort_ascending: bool = form_data.get("sortAscending", True)
     metrics: list[str] = [sort_metric] if sort_metric else []
-    orderby: list[list[str | bool]] = [
-        [sort_metric or column_name, bool(sort_ascending)]
-    ]
+    # The dashboard reads a display column next to the filter's own column and
+    # sorts by it first; the warm-up has to send the same query to share a cache.
+    display_column: str | None = form_data.get("displayColumn")
+    columns: list[str] = (
+        [column_name, display_column]
+        if display_column and display_column != column_name
+        else [column_name]
+    )
+    orderby: list[list[str | bool]] = (
+        [[sort_metric, bool(sort_ascending)]]
+        if sort_metric
+        else [[column, bool(sort_ascending)] for column in reversed(columns)]
+    )
     adhoc_filters: list[Any] = form_data.get("adhoc_filters") or []
     has_sql_filter: bool = any(
         isinstance(filter_, dict) and filter_.get("expressionType") == "SQL"
@@ -225,7 +239,7 @@ def build_native_filter_option_query_context(
         "force": False,
         "queries": [
             {
-                "groupby": [column_name],
+                "groupby": columns,
                 "filters": form_data.get("filters", []),
                 "extras": {},
                 "metrics": metrics,
