@@ -454,6 +454,12 @@ _EAGER_CONSTANT_ALLOWLIST: dict[str, dict[str, int]] = {
             'near "%(syntax_error)s". Then, try running your quer'
             "y again.')"
         ): 1,
+        (
+            "__('We can\\'t seem to resolve the function \"%(functi"
+            "on_name)s\". Please check that it\\'s spelled correctl"
+            "y and that it\\'s supported for the argument types yo"
+            "u\\'re passing it.')"
+        ): 1,
         "__('Database port')": 1,
     },
     "db_engine_specs/presto.py": {

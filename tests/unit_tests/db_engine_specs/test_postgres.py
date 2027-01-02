@@ -1569,6 +1569,26 @@ def test_epoch_templates_keep_calculated_column_precedence(pdf: str, unit: str) 
     )
 
 
+def test_extract_errors_function_does_not_exist() -> None:
+    """DB Eng Specs (postgres): ``upper()`` on a non-text column (e.g. an enum)
+    is classified as a user-SQL ``OBJECT_DOES_NOT_EXIST_ERROR``, not left to
+    bubble up as an opaque 500.
+
+    A virtual dataset's own SQL calling a text function against a column
+    whose Postgres type doesn't support it (a custom enum named
+    ``"SalesOrderStatus"`` in this case) raises SQLSTATE 42883
+    (``UndefinedFunction``). Some drivers don't surface this as a
+    ``ProgrammingError``/``DataError`` subclass, so ``RefreshDatasetCommand``
+    relies on ``extract_errors`` matching the driver's message instead.
+    """
+    msg = 'function upper("SalesOrderStatus") does not exist'
+    result = spec.extract_errors(Exception(msg))
+    assert len(result) == 1
+    error = result[0]
+    assert error.error_type == SupersetErrorType.OBJECT_DOES_NOT_EXIST_ERROR
+    assert '"SalesOrderStatus"' in error.message
+
+
 def test_get_columns_domain() -> None:
     """
     Columns that use a domain are returned with the underlying type.
