@@ -2583,16 +2583,16 @@ def test_save_must_be_stricter_than_the_global(mocker: MockerFixture) -> None:
     mock_orm.update_from_object.assert_called_once()
 
     for limits, field, message in (
-        (span_of(13), "quantity", "Dataset maximum span must be 12 weeks or less."),
+        (span_of(13), "quantity", "Dataset longest range must be 12 weeks or less."),
         (
             span_of(3, "P1M"),
             "quantity",
-            "Dataset maximum span must be 12 weeks or less.",
+            "Dataset longest range must be 12 weeks or less.",
         ),
         (
             span_of(2017, "PT1H"),
             "quantity",
-            "Dataset maximum span must be 12 weeks or less.",
+            "Dataset longest range must be 12 weeks or less.",
         ),
     ):
         mock_orm, response = _save_with_extra(extra_with(limits))
@@ -2618,7 +2618,7 @@ def test_save_after_the_global_got_stricter(mocker: MockerFixture) -> None:
     assert superset_json.loads(response.data) == {
         "message": {
             "extra.time_range_limits.max_span.quantity": [
-                "Dataset maximum span must be 2 months or less."
+                "Dataset longest range must be 2 months or less."
             ]
         }
     }

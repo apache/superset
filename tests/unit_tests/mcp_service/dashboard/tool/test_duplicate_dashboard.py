@@ -940,7 +940,7 @@ async def test_copy_clamps_inherited_time_range_limits(
         assert content["dashboard"] is None
         assert content["error"] == (
             "The copy's time ranges don't fit the time range limits. Copying would "
-            'change: Dashboard "Copy": maximum span 13 weeks → 12 weeks. Use Save '
+            'change: Dashboard "Copy": longest range 13 weeks → 12 weeks. Use Save '
             "as in Superset to review and apply these changes."
         )
         mock_copy_dashboard.assert_called_once()

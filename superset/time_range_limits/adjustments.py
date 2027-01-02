@@ -33,9 +33,10 @@ from marshmallow import ValidationError
 from superset.commands.exceptions import CommandInvalidError
 from superset.extensions import feature_flag_manager
 from superset.time_range_limits.policy import (
-    describe_rule,
+    describe_rule_value,
     describe_time_range,
     FEATURE_FLAG,
+    Rule,
     RULES,
 )
 from superset.utils import json
@@ -75,7 +76,10 @@ class TimeRangeAdjustment:
 
     def labels(self) -> tuple[str, str]:
         if self.kind == LIMIT:
-            return describe_rule(self.old), describe_rule(self.new)
+            return (
+                describe_rule_value(self.field, Rule(**self.old)),
+                describe_rule_value(self.field, Rule(**self.new)),
+            )
         return describe_time_range(self.old), describe_time_range(self.new)
 
     def identity(self) -> list[Any]:
@@ -110,9 +114,9 @@ class TimeRangeAdjustment:
         old_label, new_label = self.labels()
         if self.kind == LIMIT:
             rule = {
-                "max_span": _("maximum span"),
-                "max_look_back": _("maximum look-back"),
-                "max_look_forward": _("maximum look-forward"),
+                "max_span": _("longest range"),
+                "max_look_back": _("earliest start"),
+                "max_look_forward": _("latest end"),
             }[self.field]
             return _(
                 'Dashboard "%(dashboard)s": %(rule)s %(old)s → %(new)s',

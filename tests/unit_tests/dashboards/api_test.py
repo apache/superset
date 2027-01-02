@@ -723,7 +723,7 @@ def test_put_dashboard_with_a_unit_denylisted_after_the_save(
 Rule = tuple[int, str]
 SPAN = "json_metadata.time_range_limits.max_span"
 LOOK_FORWARD = "json_metadata.time_range_limits.max_look_forward"
-ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
+ZERO_WINDOW = "Earliest start and latest end can't both be 0: no time range would fit."
 
 
 def set_global(mocker: MockerFixture, limits: Any) -> None:
@@ -786,7 +786,9 @@ def test_put_dashboard_must_be_stricter_than_the_global(
         assert response.status_code == 422
         assert response.json == {
             "message": {
-                f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
+                f"{SPAN}.quantity": [
+                    "Dashboard longest range must be 12 weeks or less."
+                ]
             }
         }
         assert stored_policy(saved_dashboard) == allowed
@@ -822,7 +824,7 @@ def test_put_dashboard_after_the_global_got_stricter(
     assert response.status_code == 422
     assert response.json == {
         "message": {
-            f"{SPAN}.quantity": ["Dashboard maximum span must be 2 months or less."]
+            f"{SPAN}.quantity": ["Dashboard longest range must be 2 months or less."]
         }
     }
     assert stored_policy(saved_dashboard) == saved
@@ -857,7 +859,7 @@ def test_post_dashboard_must_be_stricter_than_the_global(
     assert response.status_code == 422
     assert response.json == {
         "message": {
-            f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
+            f"{SPAN}.quantity": ["Dashboard longest range must be 12 weeks or less."]
         }
     }
     assert db.session.query(Dashboard).count() == 1

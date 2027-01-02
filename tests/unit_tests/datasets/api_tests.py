@@ -1166,8 +1166,8 @@ def test_put_dataset_with_a_unit_denylisted_after_the_save(
 
 Rule = tuple[int, str] | None
 EXTRA = "extra.time_range_limits"
-SPAN_TOO_LONG = "Dataset maximum span must be 12 weeks or less."
-ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
+SPAN_TOO_LONG = "Dataset longest range must be 12 weeks or less."
+ZERO_WINDOW = "Earliest start and latest end can't both be 0: no time range would fit."
 
 
 # With P1W denylisted, each of these globals is unusable.
@@ -1252,7 +1252,7 @@ def test_put_dataset_after_the_global_got_stricter(
     assert response.json == {
         "message": {
             f"{EXTRA}.max_span.quantity": [
-                "Dataset maximum span must be 2 months or less."
+                "Dataset longest range must be 2 months or less."
             ]
         }
     }

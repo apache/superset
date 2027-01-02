@@ -72,7 +72,7 @@ def test_looser_restored_limits_answer_422_keyed_by_field(
 ) -> None:
     messages = {
         "json_metadata.time_range_limits.max_span.quantity": [
-            "Dashboard maximum span must be 12 weeks or less."
+            "Dashboard longest range must be 12 weeks or less."
         ]
     }
     api, response = _endpoint(

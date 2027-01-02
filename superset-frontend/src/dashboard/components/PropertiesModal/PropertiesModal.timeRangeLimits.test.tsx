@@ -1281,7 +1281,7 @@ test('failed limits save keeps values', async () => {
       body: {
         message: {
           'json_metadata.time_range_limits.max_span.quantity': [
-            'Dashboard maximum span must be 12 weeks or less.',
+            'Dashboard longest range must be 12 weeks or less.',
           ],
         },
       },
@@ -1295,7 +1295,7 @@ test('failed limits save keeps values', async () => {
   await waitFor(() => expect(saveButton()).toBeEnabled());
   await userEvent.click(saveButton());
   const message = await screen.findByText(
-    'Dashboard maximum span must be 12 weeks or less.',
+    'Dashboard longest range must be 12 weeks or less.',
   );
   expectErrorUnderField(spanQuantity(), message);
   expect(spanQuantity()).toHaveValue('5');
@@ -1312,7 +1312,7 @@ test('failed limits save keeps values', async () => {
   await setSpan('6');
   await waitFor(() =>
     expect(
-      screen.queryByText('Dashboard maximum span must be 12 weeks or less.'),
+      screen.queryByText('Dashboard longest range must be 12 weeks or less.'),
     ).not.toBeInTheDocument(),
   );
 
@@ -1474,7 +1474,7 @@ test('apply note in the header only', async () => {
 
 test('a dashboard PUT error on the limits key shows on its field', async () => {
   limitsOn();
-  const message = 'Dashboard maximum span must be 12 weeks or less.';
+  const message = 'Dashboard longest range must be 12 weeks or less.';
   routes({
     metadata: metadataWith(storedKey({ max_span: weeks(4) })),
     get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
@@ -1980,7 +1980,7 @@ test("the last answer's field error is gone while the next draft is checked", as
 
 test("save check down: the load error with Retry, no looser error, and the limits PUT's 422 on the field", async () => {
   limitsOn();
-  const refused = 'Dashboard maximum span must be 12 weeks or less.';
+  const refused = 'Dashboard longest range must be 12 weeks or less.';
   routes({
     get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
     put: {

@@ -1261,7 +1261,7 @@ def test_import_v1_chart_bundle_rejects_a_looser_dataset_extra(
     assert excinfo.value.normalized_messages()[DATASET_FILE] == {
         "extra": {
             "time_range_limits.max_span.quantity": [
-                "Dataset maximum span must be 12 weeks or less."
+                "Dataset longest range must be 12 weeks or less."
             ]
         }
     }
@@ -1339,7 +1339,7 @@ def test_dataset_import_still_checks_policies_it_writes(
     assert excinfo.value.normalized_messages()[DATASET_FILE] == {
         "extra": {
             "time_range_limits.max_span.quantity": [
-                "Dataset maximum span must be 12 weeks or less."
+                "Dataset longest range must be 12 weeks or less."
             ]
         }
     }

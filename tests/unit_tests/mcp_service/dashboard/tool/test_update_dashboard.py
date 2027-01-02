@@ -858,7 +858,7 @@ class TestUpdateDashboardTimeRangeLimits:
 
         payload = json.loads(result.content[0].text)
         assert payload["error_type"] == "TimeRangeLimitsInvalid"
-        assert "Dashboard maximum span must be 12 weeks or less." in payload["error"]
+        assert "Dashboard longest range must be 12 weeks or less." in payload["error"]
         assert dash.json_metadata == stored
         mock_session.commit.assert_not_called()
 

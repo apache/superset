@@ -626,13 +626,13 @@ test('time grain error goes on the unit select', async () => {
       eligibleTimeGrains={GRAINS}
       errors={{
         'max_look_back.time_grain':
-          'Dashboard maximum look-back must be 2 days or less.',
+          'Dashboard earliest start must be 2 days or less.',
       }}
     />,
   );
 
   const message = screen.getByText(
-    'Dashboard maximum look-back must be 2 days or less.',
+    'Dashboard earliest start must be 2 days or less.',
   );
   expectErrorUnderField(unit('Earliest start'), message);
   await userEvent.click(unit('Earliest start'));

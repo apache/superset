@@ -5710,6 +5710,10 @@ msgstr ""
 msgid "Dashboard does not exist"
 msgstr ""
 
+#, python-format
+msgid "Dashboard earliest start can't be earlier than the admin limit (%(limit)s)."
+msgstr ""
+
 msgid "Dashboard editors"
 msgstr ""
 
@@ -5725,19 +5729,15 @@ msgstr ""
 msgid "Dashboard imported"
 msgstr ""
 
+#, python-format
+msgid "Dashboard latest end can't be later than the admin limit (%(limit)s)."
+msgstr ""
+
 msgid "Dashboard limits will be removed when you save."
 msgstr ""
 
 #, python-format
-msgid "Dashboard maximum look-back must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dashboard maximum look-forward must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dashboard maximum span must be %(limit)s or less."
+msgid "Dashboard longest range must be %(limit)s or less."
 msgstr ""
 
 msgid "Dashboard name and URL configuration"
@@ -5996,22 +5996,22 @@ msgstr ""
 msgid "Dataset does not exist"
 msgstr ""
 
+#, python-format
+msgid "Dataset earliest start can't be earlier than the admin limit (%(limit)s)."
+msgstr ""
+
 msgid "Dataset is required"
+msgstr ""
+
+#, python-format
+msgid "Dataset latest end can't be later than the admin limit (%(limit)s)."
 msgstr ""
 
 msgid "Dataset limits will be removed when you save."
 msgstr ""
 
 #, python-format
-msgid "Dataset maximum look-back must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dataset maximum look-forward must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dataset maximum span must be %(limit)s or less."
+msgid "Dataset longest range must be %(limit)s or less."
 msgstr ""
 
 msgid "Dataset metric delete failed."
@@ -7106,6 +7106,9 @@ msgid "Each role must have a name."
 msgstr ""
 
 msgid "Earliest start"
+msgstr ""
+
+msgid "Earliest start and latest end can't both be 0: no time range would fit."
 msgstr ""
 
 msgid "Earliest start from now."
@@ -10492,9 +10495,6 @@ msgstr ""
 msgid "Longitude of default viewport"
 msgstr ""
 
-msgid "Look-back and look-forward can't both be 0: no time range would fit."
-msgstr ""
-
 msgid "Low color"
 msgstr ""
 
@@ -10729,12 +10729,6 @@ msgstr ""
 msgid "Maximum folder nesting depth reached"
 msgstr ""
 
-msgid "Maximum look-back"
-msgstr ""
-
-msgid "Maximum look-forward"
-msgstr ""
-
 msgid "Maximum number of features to fetch from service"
 msgstr ""
 
@@ -10742,9 +10736,6 @@ msgid "Maximum number of retry attempts (1–10)"
 msgstr ""
 
 msgid "Maximum radius size of the circle, in pixels. As the zoom level changes, this insures that the circle respects this maximum radius."
-msgstr ""
-
-msgid "Maximum span"
 msgstr ""
 
 msgid "Maximum value"
@@ -21884,6 +21875,9 @@ msgstr ""
 msgid "e.g., Last 5 minutes"
 msgstr ""
 
+msgid "earliest start"
+msgstr ""
+
 msgid "edit mode"
 msgstr ""
 
@@ -22059,6 +22053,9 @@ msgstr ""
 msgid "label"
 msgstr ""
 
+msgid "latest end"
+msgstr ""
+
 msgid "latest partition:"
 msgstr ""
 
@@ -22075,6 +22072,9 @@ msgstr ""
 msgid "log"
 msgstr ""
 
+msgid "longest range"
+msgstr ""
+
 msgid "lower percentile must be greater than 0 and less than 100. Must be lower than upper percentile."
 msgstr ""
 
@@ -22082,15 +22082,6 @@ msgid "markdown"
 msgstr ""
 
 msgid "max"
-msgstr ""
-
-msgid "maximum look-back"
-msgstr ""
-
-msgid "maximum look-forward"
-msgstr ""
-
-msgid "maximum span"
 msgstr ""
 
 msgid "mean"

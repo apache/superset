@@ -17,14 +17,11 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
+import { ruleLabels } from 'src/utils/timeRangeLimits/editorRules';
 import type { TimeRangeAdjustment } from './types';
 
 const ruleLabel = (field: string) =>
-  ({
-    max_span: t('Maximum span'),
-    max_look_back: t('Maximum look-back'),
-    max_look_forward: t('Maximum look-forward'),
-  })[field] ?? field;
+  (ruleLabels() as Record<string, string>)[field] ?? field;
 
 const describe = (adjustment: TimeRangeAdjustment) => {
   if (adjustment.kind === 'time_range_limit') {
