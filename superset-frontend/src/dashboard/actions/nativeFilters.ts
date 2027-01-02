@@ -38,7 +38,9 @@ import {
   LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_DISABLED,
   LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_ENABLED,
 } from 'src/logger/LogUtils';
+import { triggerQuery } from 'src/components/Chart/chartAction';
 import { HYDRATE_DASHBOARD } from './hydrate';
+import { setChartFilterOverride } from './dashboardState';
 import {
   dashboardInfoChanged,
   nativeFiltersConfigChanged,
@@ -103,6 +105,27 @@ const logAutoSelectSettingChanges = (
   });
 };
 
+/**
+ * A chart's own value was picked for the filter as it was before: drop it when
+ * that filter is edited or deleted, and query the chart again.
+ */
+const resetChartFilterOverrides = (
+  dispatch: Dispatch,
+  getState: () => RootState,
+  filterIds: string[],
+) => {
+  Object.entries(getState().dashboardState?.chartFilterOverrides ?? {}).forEach(
+    ([chartId, overrides]) => {
+      const stale = filterIds.filter(id => overrides[id]);
+      if (!stale.length) return;
+      stale.forEach(filterId => {
+        dispatch(setChartFilterOverride(Number(chartId), filterId));
+      });
+      dispatch(triggerQuery(true, Number(chartId)));
+    },
+  );
+};
+
 export const setFilterConfiguration =
   (filterChanges: SaveFilterChangesType) =>
   async (dispatch: Dispatch, getState: () => RootState) => {
@@ -140,6 +163,10 @@ export const setFilterConfiguration =
       dispatch(nativeFiltersConfigChanged(savedFilters));
       dispatch(setDataMaskForFilterChangesComplete(filterChanges, oldFilters));
       logAutoSelectSettingChanges(dispatch, filterChanges.modified, oldFilters);
+      resetChartFilterOverrides(dispatch, getState, [
+        ...filterChanges.modified.map(filter => filter.id),
+        ...filterChanges.deleted,
+      ]);
     } catch (err) {
       dispatch({
         type: SET_NATIVE_FILTERS_CONFIG_FAIL,

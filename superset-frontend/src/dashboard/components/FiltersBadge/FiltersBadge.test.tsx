@@ -37,6 +37,7 @@ import {
   storeWithState,
 } from 'spec/fixtures/mockStore';
 import { sliceId } from 'spec/fixtures/mockChartQueries';
+import * as nativeFilterSelectors from 'src/dashboard/components/nativeFilters/selectors';
 import { dashboardFilters } from 'spec/fixtures/mockDashboardFilters';
 import { dashboardWithFilter } from 'spec/fixtures/mockDashboardLayout';
 
@@ -612,4 +613,32 @@ test('closing a click-opened popover with Enter clears the pin', async () => {
   await userEvent.keyboard('{Enter}');
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(panel).toHaveAttribute('data-popover-pinned', 'false');
+});
+
+test("lists the chart's own value, not the dashboard's", () => {
+  const select = jest.spyOn(
+    nativeFilterSelectors,
+    'selectNativeIndicatorsForChart',
+  );
+  const store = storeWithState({
+    ...stateWithFilters,
+    dataMask: { country: { id: 'country', filterState: { value: ['US'] } } },
+    dashboardState: {
+      ...stateWithFilters.dashboardState,
+      chartFilterOverrides: {
+        [sliceId]: { country: { filterState: { value: ['FR'] } } },
+      },
+    },
+  });
+  store.dispatch({
+    type: CHART_UPDATE_SUCCEEDED,
+    key: sliceId,
+    queriesResponse: [{ status: 'success', applied_filters: [] }],
+    dashboardFilters,
+  });
+  setup(store);
+  expect(select.mock.lastCall?.[1].country.filterState).toEqual({
+    value: ['FR'],
+  });
+  select.mockRestore();
 });

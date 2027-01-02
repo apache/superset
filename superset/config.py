@@ -769,6 +769,9 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Enables Table V2 (AG Grid) viz plugin
     # @lifecycle: development
     "AG_GRID_TABLE_ENABLED": False,
+    # Let viewers override dashboard select, range and time filters for one chart
+    # @lifecycle: development
+    "DASHBOARD_CHART_FILTERS": False,
     # Enables the per-schedule "Run As" fields in Alerts & Reports (SIP-209).
     # When enabled, each alert/report records which user's credentials (RBAC,
     # database OAuth2 tokens) are used at execution time, and alerts can specify

@@ -17,7 +17,7 @@
  * under the License.
  */
 /* eslint-disable camelcase */
-import { JsonObject } from '@superset-ui/core';
+import { DataMask, JsonObject } from '@superset-ui/core';
 import {
   ADD_SLICE,
   ON_CHANGE,
@@ -54,11 +54,13 @@ import {
   SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
   TOGGLE_NATIVE_FILTERS_BAR,
   UPDATE_CHART_STATE,
+  SET_CHART_FILTER_OVERRIDE,
   REMOVE_CHART_STATE,
   RESTORE_CHART_STATES,
   CLEAR_ALL_CHART_STATES,
 } from '../actions/dashboardState';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
+import { ChartFilterOverrides } from '../util/applyChartFilterOverrides';
 import {
   SET_AUTO_REFRESH_STATUS,
   SET_AUTO_REFRESH_PAUSED,
@@ -111,6 +113,7 @@ interface DashboardStateShape {
   copyAdjustConfirmMetadata?: JsonObject;
   nativeFiltersBarOpen?: boolean;
   chartStates?: Record<string, ChartStateEntry>;
+  chartFilterOverrides?: Record<number, ChartFilterOverrides>;
   css?: string;
   preselectNativeFilters?: JsonObject;
   autoRefreshStatus?: AutoRefreshStatus;
@@ -155,6 +158,8 @@ interface DashboardStateAction {
   chartState?: JsonObject;
   lastModified?: number;
   chartStates?: Record<string, ChartStateEntry>;
+  filterId?: string;
+  dataMask?: DataMask;
   status?: string;
   isPaused?: boolean;
   isPausedByTab?: boolean;
@@ -185,6 +190,8 @@ export default function dashboardStateReducer(
         ...state,
         ...action.data?.dashboardState,
         propertiesModalSection: null,
+        // viewer-only, never carried from one dashboard load to the next
+        chartFilterOverrides: {},
       };
       // Initialize tab activation times for initially active tabs
       if (hydratedState.activeTabs && hydratedState.activeTabs.length > 0) {
@@ -460,6 +467,22 @@ export default function dashboardStateReducer(
             state: chartState!,
             lastModified: lastModified!,
           },
+        },
+      };
+    },
+    [SET_CHART_FILTER_OVERRIDE](): DashboardStateShape {
+      const { chartId, filterId, dataMask } = action;
+      const overrides = { ...state.chartFilterOverrides?.[chartId!] };
+      if (dataMask === undefined) {
+        delete overrides[filterId!];
+      } else {
+        overrides[filterId!] = dataMask;
+      }
+      return {
+        ...state,
+        chartFilterOverrides: {
+          ...state.chartFilterOverrides,
+          [chartId!]: overrides,
         },
       };
     },
