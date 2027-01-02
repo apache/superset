@@ -495,6 +495,18 @@ def update(version_opt: str | None, license_opt: str | None) -> None:
         else extension.license
     )
 
+    # Parse both optional files before changing any version or license.
+    frontend_pkg_path = cwd / "frontend" / "package.json"
+    backend_pyproject_path = cwd / "backend" / "pyproject.toml"
+    try:
+        frontend_pkg = read_json(frontend_pkg_path)
+    except ValueError as exc:
+        raise click.ClickException(f"Invalid frontend/package.json: {exc}") from exc
+    try:
+        backend_pyproject = read_toml(backend_pyproject_path)
+    except ValueError as exc:
+        raise click.ClickException(f"Invalid backend/pyproject.toml: {exc}") from exc
+
     updated: list[str] = []
 
     # Update extension.json if version or license changed
@@ -514,38 +526,30 @@ def update(version_opt: str | None, license_opt: str | None) -> None:
         write_json(extension_json_path, extension_data)
         updated.append("extension.json")
 
-    # Update frontend/package.json
-    frontend_pkg_path = cwd / "frontend" / "package.json"
-    if frontend_pkg_path.is_file():
-        frontend_pkg = read_json(frontend_pkg_path)
-        if frontend_pkg:
-            pkg_changed = False
-            if frontend_pkg.get("version") != target_version:
-                frontend_pkg["version"] = target_version
-                pkg_changed = True
-            if target_license and frontend_pkg.get("license") != target_license:
-                frontend_pkg["license"] = target_license
-                pkg_changed = True
-            if pkg_changed:
-                write_json(frontend_pkg_path, frontend_pkg)
-                updated.append("frontend/package.json")
+    if frontend_pkg:
+        pkg_changed = False
+        if frontend_pkg.get("version") != target_version:
+            frontend_pkg["version"] = target_version
+            pkg_changed = True
+        if target_license and frontend_pkg.get("license") != target_license:
+            frontend_pkg["license"] = target_license
+            pkg_changed = True
+        if pkg_changed:
+            write_json(frontend_pkg_path, frontend_pkg)
+            updated.append("frontend/package.json")
 
-    # Update backend/pyproject.toml
-    backend_pyproject_path = cwd / "backend" / "pyproject.toml"
-    if backend_pyproject_path.is_file():
-        backend_pyproject = read_toml(backend_pyproject_path)
-        if backend_pyproject:
-            project = backend_pyproject.setdefault("project", {})
-            toml_changed = False
-            if project.get("version") != target_version:
-                project["version"] = target_version
-                toml_changed = True
-            if target_license and project.get("license") != target_license:
-                project["license"] = target_license
-                toml_changed = True
-            if toml_changed:
-                write_toml(backend_pyproject_path, backend_pyproject)
-                updated.append("backend/pyproject.toml")
+    if backend_pyproject:
+        project = backend_pyproject.setdefault("project", {})
+        toml_changed = False
+        if project.get("version") != target_version:
+            project["version"] = target_version
+            toml_changed = True
+        if target_license and project.get("license") != target_license:
+            project["license"] = target_license
+            toml_changed = True
+        if toml_changed:
+            write_toml(backend_pyproject_path, backend_pyproject)
+            updated.append("backend/pyproject.toml")
 
     if updated:
         for path in updated:
