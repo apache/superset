@@ -977,6 +977,27 @@ def test_duckdb_arrow_result_matches_the_row_path(
         assert arrow.columns[0][key] == rows.columns[0][key], key
 
 
+def test_duckdb_decimals_are_reported_as_numeric(duckdb_cursor: Any) -> None:
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.result_set import SupersetResultSet
+
+    sql = "SELECT 1.50::DECIMAL(10, 2) AS v"
+    duckdb_cursor.execute(sql)
+    rows = SupersetResultSet(
+        DuckDBEngineSpec.fetch_data(duckdb_cursor),
+        duckdb_cursor.description,
+        DuckDBEngineSpec,
+    )
+    duckdb_cursor.execute(sql)
+    arrow = SupersetResultSet.from_arrow(
+        DuckDBEngineSpec.fetch_arrow(duckdb_cursor), DuckDBEngineSpec
+    )
+
+    for result in (rows, arrow):
+        assert result.columns[0]["type"] == "DECIMAL"
+        assert result.columns[0]["type_generic"] == GenericDataType.NUMERIC
+
+
 @pytest.mark.parametrize("value", DUCKDB_ROW_PATH_VALUES)
 def test_duckdb_types_that_differ_in_arrow_use_the_row_path(
     duckdb_cursor: Any, value: str

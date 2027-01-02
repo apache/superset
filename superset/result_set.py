@@ -596,6 +596,8 @@ class SupersetResultSet:
             return "INT"
         if pa.types.is_floating(pa_dtype):
             return "FLOAT"
+        if pa.types.is_decimal(pa_dtype):
+            return "DECIMAL"
         if pa.types.is_string(pa_dtype):
             return "STRING"
         if pa.types.is_time(pa_dtype):

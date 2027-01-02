@@ -63,7 +63,6 @@ def _assert_matches_row(
         arrow_rs.pa_table.column("c").to_pylist(),
         row_rs.pa_table.column("c").to_pylist(),
     )
-    # Decimals have no generic type on the Arrow side without driver metadata.
     if compare_generic:
         assert arrow_rs.columns[0]["type_generic"] == row_rs.columns[0]["type_generic"]
         assert bool(arrow_rs.columns[0]["is_dttm"]) == bool(
@@ -113,10 +112,9 @@ def test_finite_decimals_match_row_path() -> None:
     _assert_matches_row(
         "numeric",
         [Decimal("1.50"), Decimal("-0.0001"), None],
-        compare_generic=False,
     )
     wide = Decimal("123456789012345678901234567890.123456789")
-    _assert_matches_row("numeric", [wide, None], compare_generic=False)
+    _assert_matches_row("numeric", [wide, None])
 
 
 def test_non_finite_floats_match_row_path() -> None:
@@ -436,7 +434,9 @@ def test_naive_and_far_future_timestamps_dataframe_parity() -> None:
     ids=["small", "zero_and_max18_4", "wider_than_38"],
 )
 def test_decimals_dataframe_parity(values: list[Any]) -> None:
-    _assert_df_parity(*_pair("numeric", values))
+    row_rs, arrow_rs = _pair("numeric", values)
+    _assert_columns_parity(row_rs, arrow_rs)
+    _assert_df_parity(row_rs, arrow_rs)
 
 
 def test_int64_boundaries_dataframe_parity() -> None:
@@ -466,12 +466,13 @@ def test_int32_width_is_a_pinned_dtype_difference() -> None:
     [
         (pa.int64(), "int8"),
         (pa.float64(), "float8"),
+        (pa.decimal128(10, 2), "numeric"),
         (pa.string(), "text"),
         (pa.bool_(), "bool"),
         (pa.date32(), "date"),
         (pa.timestamp("us", tz="UTC"), "timestamptz"),
     ],
-    ids=["int", "float", "text", "bool", "date", "timestamptz"],
+    ids=["int", "float", "decimal", "text", "bool", "date", "timestamptz"],
 )
 def test_all_null_columns_are_a_pinned_dtype_difference(
     arrow_type: pa.DataType, type_code: str
