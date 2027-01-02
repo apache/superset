@@ -33,6 +33,11 @@ from pydantic import (
 
 from superset.canvas.definition.schemas import DraftOperationsRequest, Operation
 from superset.canvas.field_metadata import FieldMetadata
+from superset.mcp_service.canvas.preview_layers import CheckKind
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 
 
 def _keep_raw_ops(value: Any) -> Any:
@@ -179,6 +184,17 @@ class ConvertDashboardResponse(_Compact):
     errors: Any | None = None
 
 
+class PreviewCheck(BaseModel):
+    """A problem a drawn widget shows."""
+
+    kind: CheckKind = Field(
+        description="empty: nothing drawn; overflow: content scrolls; clipped: "
+        "content cut off; error: an error or invalid field shown; busy: still "
+        "loading."
+    )
+    message: str
+
+
 class PreviewWidgetResponse(_Compact):
     canvas_id: int | None = None
     url: str | None = None
@@ -216,12 +232,25 @@ class PreviewWidgetResponse(_Compact):
         "number-format templates, unbound fields, empty "
         "data, tooltips or labels that would print raw objects.",
     )
+    outline: str | None = Field(
+        default=None,
+        description="The drawn widget as text: one "
+        '`- role "name" [state]: value` line per element.',
+    )
+    checks: list[PreviewCheck] | None = Field(
+        default=None, description="Problems the drawn widget shows."
+    )
     image: str | None = Field(
         default=None,
         description="Whether an image was attached, and its size.",
     )
     rendered: bool | None = Field(
-        default=None, description="False when the renderer failed: not checked."
+        default=None,
+        description="True when the renderer drew the widget, false when it "
+        "wasn't drawn.",
+    )
+    not_rendered_reason: str | None = Field(
+        default=None, description="Why the widget wasn't drawn."
     )
     error: str | None = None
     error_type: CanvasErrorType | None = None
@@ -370,3 +399,11 @@ class CanvasDraftResponse(_Compact):
     operation: int | None = Field(
         default=None, description="Index of the operation that failed."
     )
+
+
+class ListCanvasVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_canvas_versions."""
+
+
+class RestoreCanvasVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_canvas_version."""

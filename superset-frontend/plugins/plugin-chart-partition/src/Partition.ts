@@ -124,7 +124,8 @@ interface IcicleProps {
   dateTimeFormat: string;
   equalDateSize: boolean;
   levels: string[];
-  metrics: (string | Record<string, unknown>)[];
+  // Whether each of the levels holds dates, in the same order as `levels`.
+  temporalLevels?: boolean[];
   numberFormat: string;
   partitionLimit: number;
   partitionThreshold: number;
@@ -204,9 +205,7 @@ const propTypes = {
   dateTimeFormat: PropTypes.string,
   equalDateSize: PropTypes.bool,
   levels: PropTypes.arrayOf(PropTypes.string),
-  metrics: PropTypes.arrayOf(
-    PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
-  ),
+  temporalLevels: PropTypes.arrayOf(PropTypes.bool),
   numberFormat: PropTypes.string,
   partitionLimit: PropTypes.number,
   partitionThreshold: PropTypes.number,
@@ -237,8 +236,8 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
     dateTimeFormat,
     equalDateSize,
     levels,
+    temporalLevels = [],
     useLogScale = false,
-    metrics = [],
     numberFormat,
     partitionLimit,
     partitionThreshold,
@@ -260,8 +259,13 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
   div.selectAll('*').remove();
   const tooltip = div.append('div').classed('partition-tooltip', true);
 
+  // The root of each chart is a metric, and its children are the dates
   function hasDateNode(n: PartitionNode): boolean {
-    return metrics.includes(n.data.name) && hasTime;
+    return hasTime && n.depth === 0;
+  }
+
+  function getLevelIndex(depth: number): number {
+    return depth - (hasTime ? 2 : 1);
   }
 
   function getCategory(depth: number): string {
@@ -272,7 +276,7 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
       return 'Date';
     }
 
-    return levels[depth - (hasTime ? 2 : 1)];
+    return levels[getLevelIndex(depth)];
   }
 
   function drawVis(i: number, dat: PartitionDataNode[]): void {
@@ -326,6 +330,8 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
         n.weight = equalDateSize ? 1 : n.value;
         n.value = leafName;
         n.name = leafName == null ? NULL_STRING : timeFormat(leafName);
+      } else if (leafName != null && temporalLevels[getLevelIndex(n.depth)]) {
+        n.name = timeFormat(leafName);
       }
       if (useLogScale) n.weight = Math.log(n.weight + 1);
       n.disp =

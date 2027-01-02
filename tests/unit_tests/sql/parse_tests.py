@@ -317,6 +317,54 @@ def test_extract_tables_from_sql() -> None:
     ) == {Table("forbidden_table")}
 
 
+def test_extract_tables_copy_unload_reads() -> None:
+    """
+    A ``COPY`` unload reads its bare table, so extraction must report it.
+
+    The query form (``COPY (SELECT ...) TO ...``) builds a SELECT scope and
+    was already covered; the bare-table forms build no scope, so the table
+    a ``COPY <table> TO ...`` / ``COPY INTO @stage FROM <table>`` reads was
+    invisible to the per-table access check. The load forms write their
+    target instead, which extraction leaves out like other write targets.
+    """
+    assert extract_tables_from_sql(
+        "COPY secret_table TO '/tmp/out.csv'", "postgresql"
+    ) == {Table("secret_table")}
+    assert extract_tables_from_sql(
+        "COPY sch.secret_table (a, b) TO STDOUT", "postgresql"
+    ) == {Table("secret_table", "sch")}
+    assert extract_tables_from_sql("COPY secret_table TO 'out.parquet'", "duckdb") == {
+        Table("secret_table")
+    }
+    assert extract_tables_from_sql(
+        "COPY INTO @my_stage FROM secret_table", "snowflake"
+    ) == {Table("secret_table")}
+    assert extract_tables_from_sql(
+        "COPY INTO @my_stage FROM sch.secret_table", "snowflake"
+    ) == {Table("secret_table", "sch")}
+    # A quoted unload target (external location / stage path) parses as a
+    # literal rather than a stage variable; the read table still counts.
+    assert extract_tables_from_sql(
+        "COPY INTO 's3://bucket/x' FROM secret_table", "snowflake"
+    ) == {Table("secret_table")}
+    assert extract_tables_from_sql(
+        "COPY INTO '@my_stage/a b' FROM secret_table", "snowflake"
+    ) == {Table("secret_table")}
+    # Query form keeps working.
+    assert extract_tables_from_sql(
+        "COPY (SELECT * FROM secret_table) TO '/tmp/out.csv'", "postgresql"
+    ) == {Table("secret_table")}
+    # Load forms write the target; it is not a read.
+    assert (
+        extract_tables_from_sql("COPY secret_table FROM '/tmp/in.csv'", "postgresql")
+        == set()
+    )
+    assert (
+        extract_tables_from_sql("COPY INTO secret_table FROM @my_stage", "snowflake")
+        == set()
+    )
+
+
 def test_count_referenced_tables() -> None:
     """
     Test that ``count_referenced_tables`` counts table reference occurrences
@@ -591,6 +639,43 @@ def test_extract_tables_select_from_values() -> None:
     Test that selecting from values returns no tables.
     """
     assert extract_tables_from_sql("SELECT * FROM VALUES (13, 42)") == set()
+
+
+def test_extract_tables_values_with_subquery() -> None:
+    """
+    Test that a top-level ``VALUES`` clause whose rows contain sub-queries has
+    those sub-queries' tables extracted.
+
+    A bare ``VALUES`` row expression is not a query sqlglot builds a scope for,
+    so scope traversal alone would miss any table a scalar sub-query inside the
+    row reads, even though the engine evaluates it.
+    """
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT string_agg(name, ',') FROM t1))"
+    ) == {Table("t1")}
+
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT max(id) FROM t1)), ((SELECT min(id) FROM t2))"
+    ) == {Table("t1"), Table("t2")}
+
+    # A CTE defined inside the sub-query resolves to its underlying table, not
+    # the CTE alias.
+    assert extract_tables_from_sql(
+        "VALUES ((WITH c AS (SELECT * FROM t1) SELECT count(*) FROM c))"
+    ) == {Table("t1")}
+    # ...including when the CTE is referenced from a deeper sub-query.
+    assert extract_tables_from_sql(
+        "VALUES ((WITH c AS (SELECT * FROM t1) SELECT (SELECT count(*) FROM c)))"
+    ) == {Table("t1")}
+
+    # Rows with no sub-query still read no tables.
+    assert extract_tables_from_sql("VALUES (1, 2), (3, 4)") == set()
+
+    # A set operation operand sqlglot can't build a scope for falls back to a
+    # flat scan, like the same fragment does outside ``VALUES``.
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT 1 FROM t1 WHERE x IN (1 = 1 UNION ALL SELECT y FROM t2)))"
+    ) == {Table("t1"), Table("t2")}
 
 
 def test_extract_tables_select_array() -> None:
@@ -4035,6 +4120,69 @@ def test_is_mutating_keyword_only_reads_are_mutating(sql: str, engine: str) -> N
     assert SQLStatement(sql, engine).is_mutating() is True
 
 
+@pytest.mark.parametrize(
+    "engine",
+    ["postgresql", "redshift", "cockroachdb", "greenplum", "vertica", "db2"],
+)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "LISTEN channel",
+        "NOTIFY channel",
+        "NOTIFY channel, 'payload'",
+        "UNLISTEN channel",
+        "UNLISTEN *",
+        "DISCARD ALL",
+        "DISCARD PLANS",
+        "DISCARD TEMP",
+        "discard all",
+        "DEALLOCATE x",
+        "DEALLOCATE ALL",
+        "DEALLOCATE PREPARE x",
+    ],
+)
+def test_is_mutating_session_commands_parsed_as_command(engine: str, sql: str) -> None:
+    """
+    On the Postgres-derived dialects these statements parse to an opaque
+    ``exp.Command`` rather than a bare column or alias, so they are classified
+    by their leading keyword, in every form and not only the single-word one.
+    """
+    assert isinstance(SQLStatement(sql, engine)._parsed, exp.Command)
+    assert SQLStatement(sql, engine).is_mutating() is True
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize("engine", ["trino", "presto", "awsathena", "starrocks"])
+def test_is_mutating_deallocate_prepare(engine: str) -> None:
+    """
+    ``DEALLOCATE PREPARE`` drops a prepared statement and is classified the same
+    way as the ``PREPARE`` and ``EXECUTE`` that go with it.
+    """
+    for sql in ("PREPARE x FROM SELECT 1", "EXECUTE x", "DEALLOCATE PREPARE x"):
+        assert SQLStatement(sql, engine).is_mutating() is True
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "redshift", "trino", "starrocks"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT listen, notify, unlisten, discard, deallocate FROM t",
+        "SELECT 1 AS discard",
+        "SELECT * FROM listen AS notify",
+        "WITH listen AS (SELECT 1 AS discard) SELECT discard FROM listen",
+    ],
+)
+def test_is_mutating_session_command_words_as_names_are_reads(
+    engine: str, sql: str
+) -> None:
+    """
+    The same words used as column, alias, table or CTE names leave a query a
+    read: only a statement that starts with one is a command.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is False
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
 @pytest.mark.parametrize("engine", ["hive", "spark"])
 def test_load_data_target_table_is_extracted(engine: str) -> None:
     """
@@ -4118,6 +4266,97 @@ def test_read_only_pragmas_stay_read() -> None:
     """
     assert not SQLStatement("PRAGMA database_list", "duckdb").is_mutating()
     assert not SQLStatement("PRAGMA table_info('t')", "duckdb").is_mutating()
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        # SELECT ... INTO below the root (set operation branch or subquery)
+        ("postgresql", "SELECT * INTO t FROM foo UNION SELECT * FROM bar"),
+        ("postgresql", "(SELECT * INTO t FROM foo)"),
+        ("redshift", "SELECT * INTO t FROM foo UNION ALL SELECT * FROM bar"),
+        ("redshift", "(SELECT * INTO t FROM foo)"),
+        # Spark table cache management
+        ("spark", "CACHE TABLE t"),
+        ("spark", "CACHE LAZY TABLE t AS SELECT 1"),
+        ("spark", "UNCACHE TABLE t"),
+        # ClickHouse SYSTEM commands
+        ("clickhouse", "SYSTEM STOP MERGES"),
+        ("clickhouse", "SYSTEM FLUSH LOGS"),
+        # SQLite header-writing pragmas
+        ("sqlite", "PRAGMA user_version = 42"),
+        ("sqlite", "PRAGMA main.user_version = 42"),
+        ("sqlite", "PRAGMA user_version(42)"),
+        ("sqlite", "PRAGMA application_id = 1"),
+        ("sqlite", "PRAGMA schema_version = 5"),
+        ("sqlite", "PRAGMA journal_mode = WAL"),
+        # PostgreSQL functions that change server-side state
+        ("postgresql", "SELECT pg_create_physical_replication_slot('s')"),
+        ("postgresql", "SELECT pg_create_logical_replication_slot('s', 'pgoutput')"),
+        ("postgresql", "SELECT pg_copy_physical_replication_slot('a', 'b')"),
+        ("postgresql", "SELECT pg_copy_logical_replication_slot('a', 'b')"),
+        ("postgresql", "SELECT pg_replication_slot_advance('s', '0/0')"),
+        ("postgresql", "SELECT * FROM pg_logical_slot_get_changes('s', NULL, NULL)"),
+        (
+            "postgresql",
+            "SELECT * FROM pg_logical_slot_get_binary_changes('s', NULL, NULL)",
+        ),
+        ("postgresql", "SELECT pg_sync_replication_slots()"),
+        ("postgresql", "SELECT pg_replication_origin_create('o')"),
+        ("postgresql", "SELECT pg_replication_origin_drop('o')"),
+        ("postgresql", "SELECT pg_replication_origin_advance('o', '0/0')"),
+        ("postgresql", "SELECT pg_replication_origin_session_setup('o')"),
+        ("postgresql", "SELECT pg_replication_origin_session_reset()"),
+        ("postgresql", "SELECT pg_replication_origin_xact_setup('0/0', now())"),
+        ("postgresql", "SELECT pg_replication_origin_xact_reset()"),
+        ("postgresql", "SELECT pg_promote()"),
+        ("postgresql", "SELECT pg_wal_replay_pause()"),
+        ("postgresql", "SELECT pg_wal_replay_resume()"),
+        ("postgresql", "SELECT pg_backup_start('label')"),
+        ("postgresql", "SELECT * FROM pg_backup_stop()"),
+        ("postgresql", "SELECT pg_log_standby_snapshot()"),
+        ("postgresql", "SELECT pg_log_backend_memory_contexts(1234)"),
+        ("postgresql", "SELECT pg_import_system_collations('pg_catalog')"),
+        ("postgresql", "SELECT pg_extension_config_dump('t', '')"),
+        ("postgresql", "SELECT pg_stat_reset_shared('io')"),
+        ("postgresql", "SELECT pg_stat_reset_single_table_counters(1234)"),
+        ("postgresql", "SELECT pg_stat_reset_single_function_counters(1234)"),
+        ("postgresql", "SELECT pg_stat_reset_slru()"),
+        ("postgresql", "SELECT pg_stat_reset_replication_slot('s')"),
+        ("postgresql", "SELECT pg_stat_reset_subscription_stats(1234)"),
+        ("postgresql", "SELECT pg_stat_statements_reset()"),
+    ],
+)
+def test_is_mutating_state_changing_statements(engine: str, sql: str) -> None:
+    """
+    Statements that change server or database-file state are classified as
+    mutating, including SELECT ... INTO nested below the root, Spark cache
+    management, ClickHouse SYSTEM commands, SQLite header pragmas and
+    PostgreSQL state-changing functions.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("postgresql", "SELECT 1 UNION SELECT 2"),
+        ("postgresql", "SELECT * FROM (SELECT 1) AS s"),
+        ("mssql", "SELECT * FROM (SELECT 1 AS a) AS s"),
+        ("spark", "SELECT * FROM t"),
+        ("sqlite", "PRAGMA user_version"),
+        ("sqlite", "PRAGMA main.user_version"),
+        ("sqlite", "PRAGMA journal_mode"),
+        ("sqlite", "PRAGMA table_info(foo)"),
+        ("postgresql", "SELECT pg_current_wal_lsn()"),
+    ],
+)
+def test_is_mutating_state_changing_controls_stay_read(engine: str, sql: str) -> None:
+    """
+    Plain reads, bare read pragmas and read-only functions keep their read
+    classification.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is False
 
 
 def test_plain_select_stays_read_and_table_correct() -> None:
@@ -4448,6 +4687,163 @@ def test_is_mutating_select_into_ctas_dialects(engine: str, sql: str) -> None:
     Postgres (Redshift, T-SQL), so `is_mutating` must return True there.
     """
     assert SQLStatement(sql, engine).is_mutating() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        # Dialects without native SELECT ... INTO regenerate it as
+        # CREATE TABLE ... AS SELECT before it's sent.
+        ("mysql", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("mysql", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("duckdb", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("duckdb", "SELECT a INTO TEMP scratch_u FROM scratch_t"),
+        ("sqlite", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("snowflake", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("bigquery", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("trino", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("clickhouse", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("databricks", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("sybase", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("base", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("mysql", "WITH c AS (SELECT 1 AS a) SELECT a INTO scratch_u FROM c"),
+        # A typed or anonymous query parameter names a table, not a variable.
+        ("clickhouse", "SELECT 1 INTO {dest:Identifier}"),
+        ("mysql", "SELECT 1 INTO ?"),
+        ("spark", "SELECT 1 INTO ${target}"),
+        # Athena has no variable INTO, and every INTO is regenerated as CTAS.
+        ("awsathena", "SELECT a INTO scratch_u FROM scratch_t"),
+        ("awsathena", "SELECT a INTO @scratch_u FROM scratch_t"),
+        ("awsathena", "SELECT a INTO :scratch_u FROM scratch_t"),
+        # Native SELECT ... INTO new_table.
+        ("vertica", "SELECT a INTO scratch_u FROM scratch_t"),
+        # The INTO can sit on one branch of a set operation, or inside
+        # parentheses, and still create the table.
+        ("postgresql", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("postgresql", "SELECT a INTO scratch_u FROM scratch_t EXCEPT SELECT 1"),
+        ("postgresql", "SELECT a INTO scratch_u FROM scratch_t INTERSECT SELECT 1"),
+        ("postgresql", "(SELECT a INTO scratch_u FROM scratch_t)"),
+        ("redshift", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("mssql", "SELECT a INTO scratch_u FROM scratch_t UNION SELECT 1"),
+        ("mssql", "(SELECT a INTO scratch_u FROM scratch_t)"),
+    ],
+)
+def test_is_mutating_select_into_table_any_dialect(engine: str, sql: str) -> None:
+    """
+    `SELECT ... INTO <table>` creates the table on every dialect except Oracle,
+    either natively or through the CTAS form it's regenerated as.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("mysql", "SELECT 1 INTO @v", "SELECT\n  1\nINTO @v"),
+        (
+            "mysql",
+            "SELECT a INTO @v FROM scratch_t",
+            "SELECT\n  a\nINTO @v\nFROM scratch_t",
+        ),
+        ("mysql", "SELECT 1, 2 INTO @v, @w", "SELECT\n  1,\n  2\nINTO @v, @w"),
+        ("mysql", "SELECT 1 INTO @my.var", "SELECT\n  1\nINTO @my.var"),
+        (
+            "spark",
+            "SELECT 1 INTO ${target}",
+            "CREATE TABLE ${target} AS SELECT\n  1",
+        ),
+        (
+            "clickhouse",
+            "SELECT 1 INTO {dest:Identifier}",
+            "CREATE TABLE {dest: Identifier} AS SELECT\n  1",
+        ),
+        (
+            "mysql",
+            "SELECT a INTO scratch_u FROM scratch_t",
+            "CREATE TABLE scratch_u AS SELECT\n  a\nFROM scratch_t",
+        ),
+        (
+            "awsathena",
+            "SELECT a INTO @scratch_u FROM scratch_t",
+            "CREATE TABLE @scratch_u AS SELECT\n  a\nFROM scratch_t",
+        ),
+    ],
+)
+def test_format_select_into_variable_kept(engine: str, sql: str, expected: str) -> None:
+    """
+    `SELECT ... INTO @v` assigns a variable, so it's sent as written rather
+    than regenerated as `CREATE TABLE @v AS SELECT ...`.
+    """
+    assert SQLStatement(sql, engine).format() == expected
+
+
+def test_is_mutating_select_into_unresolved_dialect(mocker: MockerFixture) -> None:
+    """
+    When the engine's dialect can't be loaded (a plugin dialect that isn't
+    installed), the `INTO` target can't be told apart from a variable, so the
+    statement counts as mutating.
+    """
+    ast = sqlglot.parse_one("SELECT a INTO @v FROM scratch_t", dialect="mysql")
+    statement = SQLStatement(ast=ast, engine="yql")
+    mocker.patch.object(Dialect, "get_or_raise", side_effect=ValueError("Unknown"))
+    assert statement.is_mutating() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("postgresql", "SELECT 1; END"),
+        ("postgresql", "BEGIN; SELECT 1; END"),
+        ("redshift", "SELECT 1; END"),
+        ("sqlite", "END"),
+        ("sqlite", "END TRANSACTION"),
+        ("sqlite", "SELECT 1; END"),
+        ("sqlite", "SELECT 1; END TRANSACTION"),
+        ("sqlite", "RELEASE scratch_s"),
+        ("sqlite", "RELEASE SAVEPOINT scratch_s"),
+        ("duckdb", "SELECT 1; END"),
+        ("cockroachdb", "SELECT 1; END"),
+        ("risingwave", "SELECT 1; END"),
+        ("materialize", "SELECT 1; END"),
+        ("vertica", "END"),
+        ("vertica", "SELECT 1; END"),
+    ],
+)
+def test_has_mutation_end_statement(engine: str, sql: str) -> None:
+    """
+    `END` (and SQLite `RELEASE`) commits the open transaction, like `COMMIT`.
+    """
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("sqlite", 'SELECT "END"'),
+        ("sqlite", 'SELECT 1 AS "END"'),
+        ("sqlite", "SELECT CASE WHEN a = 1 THEN 2 END FROM scratch_t"),
+        ("postgresql", "SELECT CASE WHEN a = 1 THEN 2 END FROM scratch_t"),
+        ("postgresql", "RELEASE SAVEPOINT scratch_s"),
+        ("postgresql", "SAVEPOINT scratch_s"),
+        ("sqlite", "SAVEPOINT scratch_s"),
+        ("mysql", "SELECT 1 INTO @v"),
+        ("mysql", "SELECT 1 INTO @my.var"),
+        ("mysql", "SELECT 1, 2 INTO @v, @w"),
+        ("bigquery", "SELECT 1 INTO @v"),
+        ("snowflake", "SELECT a INTO :v FROM scratch_t"),
+        ("oracle", "SELECT a INTO :v FROM scratch_t"),
+        ("db2", "SELECT COUNT(*) INTO app.row_count FROM scratch_t"),
+        ("hana", "SELECT COUNT(*) INTO v FROM scratch_t"),
+        # END closes a procedural block outside the PostgreSQL family.
+        ("oracle", "SELECT 1 FROM dual; END"),
+        ("mysql", "SELECT 1; END"),
+    ],
+)
+def test_has_mutation_end_and_into_reads(engine: str, sql: str) -> None:
+    """
+    Reads that mention `END` or assign into a variable stay reads.
+    """
+    assert SQLScript(sql, engine).has_mutation() is False
 
 
 _TSQL_SESSION_WRITES = [
@@ -5743,11 +6139,32 @@ def test_cap_limit_oracle_complex_fetch_wraps_with_unique_names(
     statement.cap_limit_value(10, method)
 
     rendered = statement.format(comments=False)
-    assert "__superset_limit" in rendered
+    # Oracle rejects unquoted names that don't start with a letter (ORA-00911).
+    assert ') "__superset_limit"\nFETCH FIRST 10 ROWS ONLY' in rendered
     assert fetch in rendered
     assert statement.get_limit_value() == 10
     if renamed:
         assert renamed in rendered
+
+
+@pytest.mark.parametrize(
+    "engine, quoted",
+    [("oracle", True), ("postgresql", False), ("sqlite", False)],
+)
+def test_cap_limit_wrapper_alias_round_trips(engine: str, quoted: bool) -> None:
+    """The wrapper alias is quoted only on Oracle and survives a re-parse."""
+    statement = SQLStatement(
+        "SELECT a FROM t ORDER BY a FETCH FIRST 5 ROWS WITH TIES", engine
+    )
+
+    statement.cap_limit_value(10)
+
+    rendered = statement.format(comments=False)
+    reparsed = SQLStatement(rendered, engine)
+    alias = reparsed._parsed.args["from_"].this.args["alias"].this
+    assert alias.name == "__superset_limit"
+    assert alias.quoted is quoted
+    assert reparsed.format(comments=False) == rendered
 
 
 @pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
@@ -5803,7 +6220,8 @@ def test_cap_limit_oracle_complex_fetch_wraps_compound_queries(
     statement.cap_limit_value(10, method)
 
     rendered = statement.format(comments=False)
-    assert "__superset_limit" in rendered
+    # Oracle rejects unquoted names that don't start with a letter (ORA-00911).
+    assert ') "__superset_limit"\nFETCH FIRST 10 ROWS ONLY' in rendered
     assert fetch in rendered
     assert statement.get_limit_value() == 10
     if renamed:
@@ -13093,6 +13511,59 @@ def test_format_select_clause_dialect(apply_dialect: bool, expected: str) -> Non
 
 
 @pytest.mark.parametrize(
+    ("sql", "engine", "expected"),
+    [
+        ("SELECT 1 WHERE a = 1 AND b IN (2, 3)", "postgresql", "a = 1 AND b IN (2, 3)"),
+        (
+            "SELECT 1 WHERE a = (SELECT MAX(a) FROM t)",
+            "postgresql",
+            "a = (SELECT MAX(a) FROM t)",
+        ),
+        # T-SQL reads ``a = <expr>`` as an alias in a select list, not here
+        (
+            "SELECT 1 WHERE a = (SELECT MAX(a) FROM t)",
+            "mssql",
+            "a = (SELECT MAX(a) FROM t)",
+        ),
+        ("SELECT 1 WHERE `a` = 1", "mysql", "`a` = 1"),
+        # a comment ahead of the condition is kept
+        ("SELECT 1 WHERE /* note */ a = 1", "postgresql", "a = /* note */ 1"),
+    ],
+)
+def test_format_where_clause(sql: str, engine: str, expected: str) -> None:
+    """Extract the condition without mutating the parsed statement."""
+    statement = SQLStatement(sql, engine)
+    original = statement.format()
+
+    assert statement.format_where_clause() == expected
+    assert statement.format_where_clause() == expected
+    assert statement.format() == original
+    # the condition reads back as itself
+    assert (
+        SQLStatement(f"SELECT 1 WHERE {expected}", engine).format_where_clause()
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 UNION SELECT 2",
+        "SELECT 1",
+        "SELECT 1 FROM t WHERE a = 1",
+        "SELECT 1 WHERE a = 1 GROUP BY a",
+        "SELECT 1 WHERE a = 1 HAVING b = 1",
+        "SELECT 1 WHERE a = 1 ORDER BY a",
+        "SELECT 1 WHERE a = 1 LIMIT 1",
+    ],
+)
+def test_format_where_clause_refuses_other_clauses(sql: str) -> None:
+    """Anything but a lone WHERE is refused instead of being dropped."""
+    with pytest.raises(SupersetParseError):
+        SQLStatement(sql, "postgresql").format_where_clause()
+
+
+@pytest.mark.parametrize(
     ("sql", "orderby"),
     [("DELETE FROM tbl", False), ("SELECT a", True)],
 )
@@ -13689,3 +14160,69 @@ def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
     """
     with pytest.raises(SupersetParseError, match="Invalid table name"):
         partition_macro_table(name)
+
+
+@pytest.mark.parametrize(
+    "sql, expected_sql, changed",
+    [
+        (
+            "SELECT ROUND(SUM(CASE WHEN year < 2000 THEN sales ELSE 0 END), 2) FROM t",
+            "SELECT ROUND(CAST(SUM(CASE WHEN year < 2000 THEN sales ELSE 0 END) "
+            "AS DECIMAL), 2) FROM t",
+            True,
+        ),
+        (
+            "SELECT round(avg(x), 1) AS a FROM t",
+            "SELECT ROUND(CAST(AVG(x) AS DECIMAL), 1) AS a FROM t",
+            True,
+        ),
+        ("SELECT ROUND(x) FROM t", "SELECT ROUND(x) FROM t", False),
+        (
+            "SELECT ROUND(x::numeric, 2) FROM t",
+            "SELECT ROUND(CAST(x AS DECIMAL), 2) FROM t",
+            False,
+        ),
+        ("SELECT x FROM t", "SELECT x FROM t", False),
+    ],
+)
+def test_cast_round_arguments_to_numeric(
+    sql: str, expected_sql: str, changed: bool
+) -> None:
+    """
+    A two-argument ``ROUND`` gets a ``NUMERIC`` value, which PostgreSQL needs:
+    it has no ``ROUND(double precision, integer)``.
+    """
+    statement = SQLStatement(sql, "postgresql")
+
+    assert statement.cast_round_arguments_to_numeric() is changed
+    assert statement.format(comments=False).split() == expected_sql.split()
+
+
+def test_cast_round_widens_real_before_numeric() -> None:
+    """Widen REAL before NUMERIC to preserve its significant digits."""
+    statement = SQLStatement("SELECT ROUND(SUM(x), 2) FROM t", "postgresql")
+
+    assert statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert (
+        statement.format(comments=False).split()
+        == (
+            "SELECT ROUND(CAST(CAST(SUM(x) AS DOUBLE PRECISION) AS DECIMAL), 2) FROM t"
+        ).split()
+    )
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT ROUND((x::numeric(10,4)), 2) FROM t",
+        "SELECT ROUND(x, 2), ROUND(y, 3) FROM t",
+        "SELECT ROUND(ROUND(x, 3), 2) FROM t",
+    ],
+)
+def test_cast_round_does_not_guess_ambiguous_or_explicit_types(sql: str) -> None:
+    """A server signature must map to one uncast operand, not a guess."""
+    statement = SQLStatement(sql, "postgresql")
+    before = statement.format()
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert statement.format() == before

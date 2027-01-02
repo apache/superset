@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from sqlalchemy import update
 
@@ -30,15 +29,21 @@ from superset.utils.decorators import on_error, transaction
 logger = logging.getLogger(__name__)
 
 
+def _load_theme(theme_id: int) -> Theme:
+    """Load the theme a system slot command is about to assign."""
+    theme = ThemeDAO.find_by_id(theme_id)
+    if not theme:
+        raise ThemeNotFoundError()
+    return theme
+
+
 class SetSystemDefaultThemeCommand(BaseCommand):
     def __init__(self, theme_id: int):
         self._theme_id = theme_id
-        self._theme: Optional[Theme] = None
 
     @transaction(on_error=partial(on_error, reraise=Exception))
     def run(self) -> Theme:
-        self.validate()
-        assert self._theme
+        theme = _load_theme(self._theme_id)
 
         # Clear all existing system defaults in a single query
         db.session.execute(
@@ -48,28 +53,24 @@ class SetSystemDefaultThemeCommand(BaseCommand):
         )
 
         # Set the new system default
-        self._theme.is_system_default = True
-        db.session.add(self._theme)
+        theme.is_system_default = True
+        db.session.add(theme)
 
         logger.info("Set theme %s as system default", self._theme_id)
 
-        return self._theme
+        return theme
 
     def validate(self) -> None:
-        self._theme = ThemeDAO.find_by_id(self._theme_id)
-        if not self._theme:
-            raise ThemeNotFoundError()
+        _load_theme(self._theme_id)
 
 
 class SetSystemDarkThemeCommand(BaseCommand):
     def __init__(self, theme_id: int):
         self._theme_id = theme_id
-        self._theme: Optional[Theme] = None
 
     @transaction(on_error=partial(on_error, reraise=Exception))
     def run(self) -> Theme:
-        self.validate()
-        assert self._theme
+        theme = _load_theme(self._theme_id)
 
         # Clear all existing system dark themes in a single query
         db.session.execute(
@@ -79,17 +80,15 @@ class SetSystemDarkThemeCommand(BaseCommand):
         )
 
         # Set the new system dark theme
-        self._theme.is_system_dark = True
-        db.session.add(self._theme)
+        theme.is_system_dark = True
+        db.session.add(theme)
 
         logger.info("Set theme %s as system dark", self._theme_id)
 
-        return self._theme
+        return theme
 
     def validate(self) -> None:
-        self._theme = ThemeDAO.find_by_id(self._theme_id)
-        if not self._theme:
-            raise ThemeNotFoundError()
+        _load_theme(self._theme_id)
 
 
 class ClearSystemDefaultThemeCommand(BaseCommand):

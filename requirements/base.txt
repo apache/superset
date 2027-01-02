@@ -284,7 +284,7 @@ prison==0.2.1
     # via flask-appbuilder
 prompt-toolkit==3.0.51
     # via click-repl
-pyarrow==26.0.1
+pyarrow==27.0.0
     # via
     #   -r requirements/base.in
     #   apache-superset (pyproject.toml)
@@ -376,7 +376,7 @@ six==1.17.0
     #   python-dateutil
     #   rfc3339-validator
     #   wtforms-json
-slack-sdk==3.46.0
+slack-sdk==3.53.0
     # via apache-superset (pyproject.toml)
 sqlalchemy==2.0.59
     # via
@@ -396,7 +396,7 @@ sqlalchemy-utils==0.43.0
     #   apache-superset (pyproject.toml)
     #   apache-superset-core
     #   flask-appbuilder
-sqlglot==30.31.0
+sqlglot==30.38.0
     # via
     #   apache-superset (pyproject.toml)
     #   apache-superset-core

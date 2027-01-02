@@ -1057,9 +1057,20 @@ class DashboardDAO(BaseDAO[Dashboard]):
 
         ``set_dash_metadata`` runs the same check; this lets a command refuse
         the filters before any of its own side effects.
+
+        Stored metadata that is malformed JSON or not an object holds no
+        previous targets, so every target in *configuration* is validated.
         """
+        metadata: object
+        try:
+            metadata = dashboard.params_dict
+        except json.JSONDecodeError:
+            metadata = None
         _raise_for_unreadable_new_filter_targets(
-            configuration, dashboard.params_dict.get("native_filter_configuration")
+            configuration,
+            metadata.get("native_filter_configuration")
+            if isinstance(metadata, dict)
+            else None,
         )
 
     @staticmethod
@@ -1477,6 +1488,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dash.viewers = creator_viewers
         dash.dashboard_title = data["dashboard_title"]
         dash.css = data.get("css")
+        # A version fork must not mix in the source's live values.
+        if not data.get("replace_metadata", False):
+            dash.description = data.get("description", original_dash.description)
+            dash.theme_id = data.get("theme_id", original_dash.theme_id)
 
         old_to_new_slice_ids: dict[int, int] = {}
         if data.get("duplicate_slices"):
@@ -1772,10 +1787,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
     def update_time_range_limits(
         dashboard: Dashboard, policy: dict[str, Any] | None
     ) -> None:
-        try:
-            metadata = dashboard.params_dict
-        except (TypeError, ValueError):
-            metadata = {}
+        metadata = dashboard.params_dict
         if not isinstance(metadata, dict):
             metadata = {}
         if policy is None:
@@ -1834,10 +1846,17 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
     id_column_name = "uuid"
 
     @staticmethod
-    def upsert(dashboard: Dashboard, allowed_domains: list[str]) -> EmbeddedDashboard:
+    def upsert_for_dashboard(
+        dashboard: Dashboard, allowed_domains: list[str]
+    ) -> EmbeddedDashboard:
         """
         Sets up a dashboard to be embeddable.
         Upsert is used to preserve the embedded_dashboard uuid across updates.
+
+        This does not use ``BaseDAO.upsert``: the config is found through
+        ``dashboard.embedded`` rather than by a row lookup, and it is saved by the
+        dashboard's cascade, so it also works for a dashboard that is not in the
+        session yet.
         """
         embedded: EmbeddedDashboard = (
             dashboard.embedded[0] if dashboard.embedded else EmbeddedDashboard()
@@ -1853,7 +1872,9 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
         attributes: dict[str, Any] | None = None,
     ) -> Any:
         """
-        Use EmbeddedDashboardDAO.upsert() instead.
+        Use EmbeddedDashboardDAO.upsert_for_dashboard() instead.
         At least, until we are ok with more than one embedded item per dashboard.
         """
-        raise NotImplementedError("Use EmbeddedDashboardDAO.upsert() instead.")
+        raise NotImplementedError(
+            "Use EmbeddedDashboardDAO.upsert_for_dashboard() instead."
+        )

@@ -29,6 +29,7 @@ from superset.mcp_service.chart.chart_utils import (
     add_currency_format,
     create_metric_object,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, InteractivePivotChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -122,6 +123,40 @@ class InteractivePivotChartPlugin(BaseChartPlugin):
 
     chart_type = "interactive_pivot"
     display_name = "Interactive Pivot Table"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "lookup",
+            "comparison",
+        ),
+        question=(
+            "What do the values look like when readers regroup, expand and compare "
+            "periods themselves?"
+        ),
+        data=(
+            "`rows` in nesting order, optional `columns` and one or more "
+            "`metrics`. A comparison needs `comparison_period` and "
+            "`comparison_type` together. Available only on deployments that "
+            "provide the visualization."
+        ),
+        method=(
+            "Groups are rolled up in the browser from the returned cells: MIN and "
+            "MAX by their own function, AVG as an average that ignores how many "
+            "rows each cell holds, and every other metric by sum, which is wrong "
+            "for distinct counts, medians and ratios. Rows beyond `row_limit` are "
+            "missing from every total. A percentage comparison is undefined when "
+            "the earlier value is zero."
+        ),
+        avoid=(
+            "Exact subtotals of averages, ratios or distinct counts; static "
+            "reports; a chart that must work on every deployment."
+        ),
+        alternatives={
+            "pivot_table": (
+                "subtotals of ratios must be exact, or a built-in type is needed"
+            ),
+            "table": ("individual records are needed"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "ag-grid-pivot-table": "Interactive Pivot Table",
     }

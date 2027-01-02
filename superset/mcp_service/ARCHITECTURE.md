@@ -173,7 +173,8 @@ MCP_DEV_USERNAME = "admin"
 {
   "sub": "user@company.com",
   "email": "user@company.com",
-  "scopes": ["superset:read", "superset:chart:create"],
+  "aud": "superset-mcp",
+  "scope": "superset:dashboard:read superset:chart:write",
   "exp": 1672531200
 }
 ```
@@ -183,7 +184,8 @@ MCP_DEV_USERNAME = "admin"
 {
   "sub": "user@tenant-a.com",
   "tenant_id": "tenant-a",
-  "scopes": ["superset:read"],
+  "aud": "superset-mcp",
+  "scope": "superset:dashboard:read",
   "exp": 1672531200
 }
 ```
@@ -207,7 +209,7 @@ The `tenant_id` claim could be used in future versions to:
 **Resource Characteristics**:
 - Memory: ~500MB-1GB (includes Flask app, SQLAlchemy, screenshot pool)
 - CPU: Mostly I/O bound (database queries, screenshot generation)
-- Database connections: Configurable via `SQLALCHEMY_POOL_SIZE` (default: 5)
+- Database connections: Configurable via `pool_size` in `SQLALCHEMY_ENGINE_OPTIONS` (default: 5)
 
 **Scaling Limitations**:
 - Single Python process = GIL limitations for CPU-bound operations
@@ -325,10 +327,12 @@ The MCP service uses SQLAlchemy's connection pooling with configuration inherite
 
 ```python
 # superset_config.py
-SQLALCHEMY_POOL_SIZE = 5  # Max connections per worker
-SQLALCHEMY_POOL_TIMEOUT = 30  # Seconds to wait for connection
-SQLALCHEMY_MAX_OVERFLOW = 10  # Extra connections beyond pool_size
-SQLALCHEMY_POOL_RECYCLE = 3600  # Recycle connections after 1 hour
+SQLALCHEMY_ENGINE_OPTIONS = {
+    "pool_size": 5,  # Max connections per worker
+    "pool_timeout": 30,  # Seconds to wait for connection
+    "max_overflow": 10,  # Extra connections beyond pool_size
+    "pool_recycle": 3600,  # Recycle connections after 1 hour
+}
 ```
 
 **Connection Lifecycle**:
@@ -346,8 +350,7 @@ SQLALCHEMY_POOL_RECYCLE = 3600  # Recycle connections after 1 hour
 
 **Example with 4 Gunicorn workers**:
 ```python
-SQLALCHEMY_POOL_SIZE = 5
-SQLALCHEMY_MAX_OVERFLOW = 5
+SQLALCHEMY_ENGINE_OPTIONS = {"pool_size": 5, "max_overflow": 5}
 # Total potential connections: 4 workers × (5 + 5) = 40 connections
 # Ensure database supports 40+ connections
 ```

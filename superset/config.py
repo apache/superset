@@ -857,9 +857,6 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # doesn't work with all nested types.
     # @lifecycle: development
     "PRESTO_EXPAND_DATA": False,
-    # Enable Table V2 time comparison feature
-    # @lifecycle: development
-    "TABLE_V2_TIME_COMPARISON_ENABLED": False,
     # Shows the Tree query mode in Table V2 (AG Grid table)
     # @lifecycle: development
     "TABLE_V2_TREE_MODE_ENABLED": False,
@@ -881,6 +878,14 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # These features are finished but currently being tested.
     # They are usable, but may still contain some bugs.
     # -----------------------------------------------------------------
+    # Accessibility option: render ECharts visualizations with the SVG renderer
+    # instead of canvas, so chart text stays real text that scales cleanly,
+    # follows theme colors and can be inspected by assistive tech. Not
+    # required for WCAG conformance (browser zoom covers resize text, and text
+    # in charts is exempt from images of text). Default is off because SVG has
+    # higher overhead than canvas on dashboards with very large series.
+    # @lifecycle: testing
+    "ACCESSIBLE_CHART_RENDERING": False,
     # Enables filter functionality in Alerts and Reports
     # @lifecycle: testing
     "ALERT_REPORTS_FILTER": False,
@@ -1098,6 +1103,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @category: runtime_config
     # @docs: https://superset.apache.org/docs/configuration/cache
     "THUMBNAILS": False,
+    # Recompute chart and dashboard thumbnails when they are saved
+    # (requires THUMBNAILS)
+    # @lifecycle: stable
+    # @category: runtime_config
+    # @docs: https://superset.apache.org/docs/configuration/cache
+    "THUMBNAILS_SQLA_LISTENERS": False,
     # =================================================================
     # STABLE - INTERNAL/ADMIN
     # =================================================================
@@ -1438,11 +1449,14 @@ ENABLE_UI_THEME_ADMINISTRATION = True  # Allows admins to set system themes via 
 THEME_DEFAULT_MODE: Literal["default", "dark", "system"] = "system"
 
 # Canvas widget previews (the ``preview_widget`` MCP tool) run the widget's
-# query on their own. With a renderer service set here, they also return the
-# resolved chart option, render warnings and an image: Superset POSTs the
-# widget's props, its rows, the theme and the canvas colors to
-# ``<url>/render/echarts`` and expects ``{"png": <base64>, "option": {...},
-# "warnings": [...]}`` back.
+# query on their own. With a renderer service set here, they also draw the
+# widget: Superset POSTs its type, props, rows and their column types, the
+# theme, the canvas colors and the layers asked for (``outline``, ``checks``,
+# ``image``) to ``<url>/render/<widget type>`` and expects ``{"png":
+# <base64>, "outline": "...", "checks": [...]}`` back; ECharts renderers also
+# return ``option`` and ``warnings``. A 404 or 501 means the renderer doesn't
+# draw that type. The developer docs page "Canvas widget renderer" has the
+# full contract.
 CANVAS_WIDGET_RENDERER_URL: str | None = None
 
 # Canvas drafts expire after this long without a write. They are kept in the
@@ -2512,9 +2526,13 @@ FLASK_APP_MUTATOR = None
 SMTP_HOST = "localhost"
 SMTP_STARTTLS = True
 SMTP_SSL = False
-SMTP_USER = "superset"
 SMTP_PORT = 25
-SMTP_PASSWORD = "superset"  # noqa: S105
+# SMTP credentials, each either a string or a callable returning a string
+# (mirroring SLACK_API_TOKEN). A callable is called on every email send, so
+# rotated credentials are picked up without a restart. See "Rotating SMTP
+# credentials" in the alerts and reports docs.
+SMTP_USER: Callable[[], str] | str | None = "superset"
+SMTP_PASSWORD: Callable[[], str] | str | None = "superset"  # noqa: S105
 SMTP_MAIL_FROM = "superset@superset.com"
 # If True creates a default SSL context with ssl.Purpose.SERVER_AUTH using the
 # default system root CA certificates. This makes STARTTLS/SSL connections to the
@@ -3532,6 +3550,8 @@ SESSION_SERVER_SIDE = False
 # SESSION_SERVER_SIDE = True
 # SESSION_TYPE = "redis"
 # SESSION_REDIS = Redis(host="localhost", port=6379, db=0)
+#
+# With SESSION_TYPE = "sqlalchemy" the sessions are stored in the metadata database.
 #
 # Other possible config options and backends:
 # # https://flask-session.readthedocs.io/en/latest/config.html

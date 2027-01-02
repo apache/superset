@@ -230,6 +230,8 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         ("SMALLINT", types.SmallInteger, None, GenericDataType.NUMERIC, False),
         ("TINYINT", types.SmallInteger, None, GenericDataType.NUMERIC, False),
         ("INTEGER", types.Integer, None, GenericDataType.NUMERIC, False),
+        ("INT", types.Integer, None, GenericDataType.NUMERIC, False),
+        ("INT64", types.Integer, None, GenericDataType.NUMERIC, False),
         ("BIGINT", types.BigInteger, None, GenericDataType.NUMERIC, False),
         ("DECIMAL", types.Numeric, None, GenericDataType.NUMERIC, False),
         ("NUMERIC", types.Numeric, None, GenericDataType.NUMERIC, False),
@@ -244,6 +246,17 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
+        # INTERVAL starts with "int", so it must not be claimed by the
+        # integer pattern above. Like TIME, it is not temporal: a duration
+        # cannot be a dataset's time column.
+        ("INTERVAL", types.Interval, None, GenericDataType.STRING, False),
+        (
+            "INTERVAL DAY TO SECOND",
+            types.Interval,
+            None,
+            GenericDataType.STRING,
+            False,
+        ),
         # Time of day only: no date part, so not usable as a time column
         ("TIME", types.Time, None, GenericDataType.STRING, False),
         ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
@@ -1938,6 +1951,28 @@ def test_get_oauth2_fresh_token_does_not_follow_redirects(
 
     mock_get_requester.assert_called_once_with(allow_unsafe_hosts=False)
     assert mock_post.call_args.kwargs["allow_redirects"] is False
+
+
+def test_start_oauth2_dance_deferred_raises_without_committing(
+    mocker: MockerFixture,
+) -> None:
+    """
+    While the dance is deferred, it must fail without committing the caller's
+    session or storing anything.
+    """
+    from superset.exceptions import OAuth2Error
+    from superset.utils.oauth2 import defer_oauth2_dance
+
+    key_value_dao = mocker.patch("superset.daos.key_value.KeyValueDAO")
+    db = mocker.patch("superset.db_engine_specs.base.db")
+    g = mocker.patch("superset.db_engine_specs.base.g")
+    g.user.id = 1
+
+    with defer_oauth2_dance(), pytest.raises(OAuth2Error):
+        BaseEngineSpec.start_oauth2_dance(mocker.MagicMock())
+
+    db.session.commit.assert_not_called()
+    key_value_dao.create_entry.assert_not_called()
 
 
 def test_start_oauth2_dance_uses_config_redirect_uri(mocker: MockerFixture) -> None:

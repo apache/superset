@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: bestlong168@gmail.com\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: Shao Yu-Lung <bestlong168@gmail.com>\n"
 "Language: zh_TW\n"
@@ -602,6 +602,10 @@ msgid "%s (copy from %s)"
 msgstr "%s（複製自 %s）"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -761,6 +765,12 @@ msgid "%s column(s)"
 msgstr "%s 個欄位"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -832,14 +842,6 @@ msgstr[0] "%s 個項目"
 #, python-format
 msgid "%s item(s)"
 msgstr "%s 個項目"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, cs, de,
-# es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr "%s 個項目無法標記，因為您對所有選取的物件沒有編輯權限。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -920,6 +922,11 @@ msgstr[0] "%s 秒前"
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "%s 保存的指標"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
 
 #, python-format
 msgid "%s second"
@@ -1563,6 +1570,17 @@ msgid ""
 "another semantic view, remove this chart from its scope."
 msgstr "儀表板篩選器或顯示控制項含有不相容的語意選取項目。版本化語意檢視不支援動態分組；請將此圖表從該控制項的範圍中移除。對於其他篩選器或控制項，請重設並重新選取欄位或已儲存的值。若其目標為另一個語意檢視，請將此圖表從其範圍中移除。"
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1691,6 +1709,11 @@ msgid ""
 "A multiplier applied to the point radius. Use this to uniformly scale all"
 " points."
 msgstr "套用至點半徑的乘數。使用此選項可均勻縮放所有點。"
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 #, fuzzy
 msgid "A new chart and dashboard will be created."
@@ -4080,6 +4103,12 @@ msgstr "柱狀圖用於將指標以一系列柱狀顯示。"
 msgid "Bar orientation"
 msgstr "方向"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 #, fuzzy
 msgid "Base"
 msgstr "基礎"
@@ -4704,6 +4733,13 @@ msgstr "無法刪除設定為系統預設或深色主題的主題。"
 msgid "Cannot find the table (%s) metadata."
 msgstr "找不到資料表 (%s) 的中繼資料。"
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
@@ -4749,6 +4785,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5991,11 +6030,11 @@ msgid ""
 "table."
 msgstr "表中包含地區/省/省的ISO 3166-2代碼的列"
 
-msgid "Column containing latitude data"
-msgstr "包含緯度數據的列"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "包含經度數據的列"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 #, fuzzy
 msgid "Column data types"
@@ -6482,6 +6521,9 @@ msgstr "連續式"
 msgid "Continuous"
 msgstr "連續式"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 #, fuzzy
 msgid "Contours"
 msgstr "等高線"
@@ -6892,6 +6934,12 @@ msgstr "建立新標籤並將其指派給現有實體，例如圖表或看板"
 msgid "Create and explore dataset"
 msgstr "創建數據集"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 #, fuzzy
 msgid "Create chart"
 msgstr "創建圖表"
@@ -7249,6 +7297,9 @@ msgstr "日期/時間"
 #, fuzzy, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr "資料庫欄位 %(col_name)s 具有未知類型：%(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -7809,6 +7860,9 @@ msgstr "資料集已重新命名"
 msgid "Dataset renamed to '%s'"
 msgstr "資料集已重新命名為「%s」"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
@@ -7882,9 +7936,6 @@ msgstr "數據源"
 
 msgid "Date Time Format"
 msgstr "時間格式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -8940,6 +8991,9 @@ msgid ""
 " - items will appear in the same order in tooltips. Click the button to "
 "manually select columns and metrics."
 msgstr "將欄位和指標拖曳至此處以自訂提示框內容。順序很重要 - 項目將以相同順序顯示在提示框中。點擊按鈕手動選擇欄位和指標。"
+
+msgid "Drag to move"
+msgstr ""
 
 #, fuzzy
 msgid "Drag to reorder"
@@ -10450,6 +10504,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "擴充功能 '%(extension_id)s' 已超出其持久儲存配額 %(quota)d 位元組。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "维度"
@@ -10620,6 +10680,10 @@ msgstr "匯出圖表資料失敗。請再試一次或聯絡您的管理員。"
 #, fuzzy
 msgid "Failed to fetch API keys"
 msgstr "給對象打標籤失敗"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -11244,8 +11308,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "列表中最小值的字體大小"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13459,6 +13523,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "連結已複製！"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -13924,6 +13991,9 @@ msgid ""
 " their validation guards."
 msgstr "標記透過 MCP 地理合約建立的圖表，以便 Explore 保留其驗證防護。"
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -14250,6 +14320,9 @@ msgstr "指標名稱 [%s] 重复"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "從 `since` 到 `until` 的指標變化百分比"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "定義指標的氣泡大小"
@@ -14852,6 +14925,9 @@ msgstr "網路吞吐量，以位元表示的位元組/秒 (1000000 => 8Mbps)"
 msgid "New"
 msgstr "現在"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "新增圖表"
 
@@ -15137,6 +15213,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "此看板中没有過濾條件。"
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15924,6 +16003,9 @@ msgstr "以新圖表開啟"
 msgid "Open as new dashboard"
 msgstr "以新儀表板開啟"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -16052,6 +16134,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr "數據列的可選名稱"
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "關於使用此指標的可選警告"
 
@@ -16079,9 +16164,6 @@ msgid "Options"
 msgstr "設定"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -16385,6 +16467,9 @@ msgid ""
 " are pruned"
 msgstr "高度與父高度的比例低於此值的分區將被修剪"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "密碼"
 
@@ -16446,6 +16531,9 @@ msgstr "若分頁未啟用則暫停自動重新整理"
 #, fuzzy
 msgid "Pause auto-refresh"
 msgstr "設定自動刷新"
+
+msgid "Paused: unit no longer available"
+msgstr ""
 
 #, fuzzy
 msgid "Pending"
@@ -17336,6 +17424,9 @@ msgstr "排名"
 
 msgid "Ratio"
 msgstr "比率"
+
+msgid "Ratio (%)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -18523,6 +18614,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "每頁行數，0 表示没有分頁"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -21716,6 +21810,13 @@ msgstr "資料表已存在。您可以將「若資料表已存在」的策略變
 msgid "Table cache timeout"
 msgstr "資料庫表缓存超時"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 #, fuzzy
 msgid "Table columns"
 msgstr "表的列"
@@ -21799,9 +21900,10 @@ msgstr "標籤参數無效。"
 msgid "Tag updated"
 msgstr "標籤已更新"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "%s %ss 做了標籤"
+msgid "Tagged %s"
+msgstr ""
 
 #, fuzzy
 msgid "Tagged Object could not be deleted."
@@ -21975,6 +22077,9 @@ msgstr "文字 / Markdown"
 
 msgid "Text align"
 msgstr "文本對齊"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "郵件中嵌入的文本"
@@ -22243,10 +22348,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -22451,6 +22577,11 @@ msgstr "該看板已成功保存。"
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -22616,6 +22747,15 @@ msgid ""
 "The dataset was changed by another user or browser tab after you opened "
 "it. Reopen it to pick up the latest version, then reapply your changes."
 msgstr "在您開啟資料集之後，其他使用者或瀏覽器分頁已變更該資料集。請重新開啟以取得最新版本，然後再重新套用您的變更。"
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "這個數據源無法被加载"
@@ -23797,6 +23937,9 @@ msgstr "%(mapped)s 上的值轉換未鏡像篩選器，因此查詢將掃描每�
 msgid "The values overlap other breakpoint values"
 msgstr "這些值與其他斷點值重疊"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 #, fuzzy
 msgid "The version of the service"
 msgstr "選擇圖例的位置"
@@ -24912,6 +25055,9 @@ msgid "This filter needs a value before the changes can be applied: %s"
 msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -25156,6 +25302,12 @@ msgstr ""
 msgid ""
 "This query asks for more rows than this semantic provider can return. "
 "Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -26578,6 +26730,9 @@ msgstr "未知使用者"
 
 msgid "Unknown value"
 msgstr "未知值"
+
+msgid "Unnamed filter"
+msgstr ""
 
 #, fuzzy
 msgid "Unpin"
@@ -28257,8 +28412,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "你給 %s %ss 增加了標籤"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -28758,6 +28913,12 @@ msgid ""
 "match this new dataset have been retained."
 msgstr "您已變更資料集。任何與此新資料集相符的資料控制項（欄位、指標）均已保留。"
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
@@ -28998,6 +29159,9 @@ msgid ""
 "against the primary metric. When omitted, the color is categorical and "
 "based on labels"
 msgstr "次計量指標用來定義颜色與主度量的比率。如果兩個度量匹配，则將颜色映射到級别組"
+
+msgid "[unknown error]"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -29319,6 +29483,9 @@ msgstr "css"
 
 msgid "css_template"
 msgstr "css 模板"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "累積求和"
@@ -29977,6 +30144,9 @@ msgstr "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s' 在儀表板上不
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId 必須是非空字串"
 
+msgid "new label"
+msgstr ""
+
 #, fuzzy
 msgid "no SQL validator is configured"
 msgstr "没有配置 SQL 驗證器"
@@ -30540,3 +30710,6 @@ msgstr[0] "…以及另外 %s 個圖表"
 #, fuzzy
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""

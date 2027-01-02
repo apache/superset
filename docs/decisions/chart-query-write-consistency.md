@@ -34,7 +34,8 @@ can combine settings from one request with a saved query from another.
 ## Decision
 
 - Updates supplying a datasource or query context acquire a conditional write
-  fence after validation. The fence compares the loaded datasource identity;
+  fence after validation. The fence compares the loaded datasource identity
+  (and, for a query-context backfill, the empty stored query context);
   a mismatch uses the existing reload-and-retry error. The command owns the
   transaction and retains the fence through its ORM write and commit.
 - The fence is a Core no-op UPDATE. It acquires a write lock on SQLite as well
@@ -57,12 +58,17 @@ can combine settings from one request with a saved query from another.
   restore that cleared the saved context, cannot land after that change and
   store the replaced query again. The value is a precondition only, never
   written, and a backfill carrying it still counts as a query-context-only
-  update. Callers that omit it keep the datasource-only fence.
+  update. Callers that omit it keep the fence without `changed_on`.
 - Concurrent backfills refuse each other: storing one moves `changed_on`, so
   when two sessions open the same chart without a saved context, the second
   save gets the 422. That is expected, so the refusal has its own exception,
   carries `"reason": "query_context_basis_changed"` in the response, and is
   logged at info rather than error.
+- A query-context-only update fills in a missing query context; replacing a
+  stored one needs editorship like any other edit. Such a backfill also fences
+  on the stored `query_context` still being the empty value it was validated
+  against, with or without a basis, so it cannot replace a context saved in
+  the meantime. Losing that race is reported like a stale basis.
 - Retain the stronger expected-basis fence for callers that prepared a chart
   update from a certified snapshot. It runs before normal validation and
   refreshes the locked row, including under MySQL REPEATABLE READ.
@@ -81,7 +87,9 @@ nor infer a caller's intended omitted fields.
 The basis fence uses `changed_on`, so any later save refuses a pending backfill,
 not only a query change; the backfill is best-effort and runs again the next
 time the chart opens without a saved context. Two saves within the database's
-timestamp resolution (whole seconds on MySQL `DATETIME`) are not told apart. The fence does not replace access
+timestamp resolution (whole seconds on MySQL `DATETIME`) are not told apart by
+`changed_on`; a backfill is still refused if the other save stored a query
+context, through its empty-context precondition. The fence does not replace access
 checks or the caller's responsibility to send a matching complete definition.
 
 ## Implementation and regression coverage

@@ -472,7 +472,7 @@ holidays==0.109
     #   prophet
 httpcore==1.0.9
     # via httpx
-httpcore2==2.15.1
+httpcore2==2.18.4
     # via httpx2
 httpx==0.28.1
     # via
@@ -480,8 +480,9 @@ httpx==0.28.1
     #   microsoft-teams-common
     #   sqlalchemy-cf-analytics-engine
     #   testcontainers
-httpx2==2.15.1
+httpx2==2.18.4
     # via
+    #   apache-superset
     #   fastmcp-slim
     #   mcp
 humanize==4.12.3
@@ -771,7 +772,7 @@ pluggy==1.5.0
     # via pytest
 polib==1.2.0
     # via apache-superset
-prek==0.6.0
+prek==0.6.2
     # via apache-superset
 prison==0.2.1
     # via
@@ -799,7 +800,7 @@ protobuf==5.29.6
     #   grpcio-status
     #   proto-plus
     #   ydb
-psutil==6.1.0
+psutil==7.2.2
     # via
     #   apache-superset
     #   pandas-gbq
@@ -807,7 +808,7 @@ psycopg2-binary==2.9.13
     # via apache-superset
 py-key-value-aio==0.5.0
     # via fastmcp-slim
-pyarrow==26.0.1
+pyarrow==27.0.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1077,7 +1078,7 @@ six==1.17.0
     #   python-dateutil
     #   rfc3339-validator
     #   wtforms-json
-slack-sdk==3.46.0
+slack-sdk==3.53.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1139,7 +1140,7 @@ sqlalchemy-utils==0.43.0
     #   apache-superset
     #   apache-superset-core
     #   flask-appbuilder
-sqlglot==30.31.0
+sqlglot==30.38.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset

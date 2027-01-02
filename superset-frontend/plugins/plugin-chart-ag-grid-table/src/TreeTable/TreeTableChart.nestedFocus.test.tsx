@@ -123,7 +123,7 @@ test('keyboard, four levels: Tab enters and leaves every nested grid (headers, c
     '0 gridcell Q2',
   ]);
   expect(await walkDeep(2)).toEqual([
-    '0 combobox Page Size:',
+    '0 combobox Page Size: 50',
     '0 button Page 1',
   ]);
   parentCell(container, 'row-1', 'queue').focus();

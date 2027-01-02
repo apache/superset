@@ -22,6 +22,7 @@ from collections.abc import Callable
 from collections.abc import Iterator
 
 import yaml
+from superset.daos.base import BaseDAO
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.tag import TagDAO
@@ -54,7 +55,7 @@ class ExportTagsCommand(ExportModelsCommand):
         if not feature_flag_manager.is_feature_enabled("TAGGING_SYSTEM"):
             return
 
-        self.validate()
+        models = self._models_from_validate()
 
         dashboard_ids: list[Union[int, str]] = (
             [self.dashboard_ids]
@@ -68,7 +69,7 @@ class ExportTagsCommand(ExportModelsCommand):
         )
 
         if self.model_ids:
-            for tag in self._models:
+            for tag in models:
                 for tagged_object in tag.objects:
                     if tagged_object.object_type == ObjectType.dashboard:
                         dashboard_ids.append(tagged_object.object_id)
@@ -102,55 +103,38 @@ class ExportTagsCommand(ExportModelsCommand):
         return list(tags_dict.values())
 
     @staticmethod
+    def _collect_custom_tags(
+        dao: type[BaseDAO[Any]],
+        object_ids: Optional[Union[int, list[Union[int, str]]]],
+    ) -> list[dict[str, Any]]:
+        """Collect custom tags for the given model IDs using ``TagType.custom``."""
+        if not object_ids:
+            return []
+
+        ids = [object_ids] if isinstance(object_ids, int) else object_ids
+        models = (
+            model
+            for model in (dao.find_by_id(object_id) for object_id in ids)
+            if model is not None
+        )
+        return [
+            {"tag_name": tag.name, "description": tag.description}
+            for model in models
+            for tag in (getattr(model, "tags", None) or [])
+            if tag.type == TagType.custom
+        ]
+
+    @staticmethod
     def _file_content(
         dashboard_ids: Optional[Union[int, list[Union[int, str]]]] = None,
         chart_ids: Optional[Union[int, list[Union[int, str]]]] = None,
     ) -> str:
         payload: dict[str, list[dict[str, Any]]] = {"tags": []}
 
-        dashboard_tags = []
-        chart_tags = []
-
-        if dashboard_ids:
-            if isinstance(dashboard_ids, int):
-                dashboard_ids = [dashboard_ids]
-
-            dashboards = [
-                dashboard
-                for dashboard in (
-                    DashboardDAO.find_by_id(dashboard_id)
-                    for dashboard_id in dashboard_ids
-                )
-                if dashboard is not None
-            ]
-
-            for dashboard in dashboards:
-                tags = dashboard.tags if hasattr(dashboard, "tags") else []
-                filtered_tags = [
-                    {"tag_name": tag.name, "description": tag.description}
-                    for tag in tags
-                    if tag.type == TagType.custom
-                ]
-                dashboard_tags.extend(filtered_tags)
-
-        if chart_ids:
-            if isinstance(chart_ids, int):
-                chart_ids = [chart_ids]
-
-            charts = [
-                chart
-                for chart in (ChartDAO.find_by_id(chart_id) for chart_id in chart_ids)
-                if chart is not None
-            ]
-
-            for chart in charts:
-                tags = chart.tags if hasattr(chart, "tags") else []
-                filtered_tags = [
-                    {"tag_name": tag.name, "description": tag.description}
-                    for tag in tags
-                    if "type:" not in tag.name and "editor:" not in tag.name
-                ]
-                chart_tags.extend(filtered_tags)
+        dashboard_tags = ExportTagsCommand._collect_custom_tags(
+            DashboardDAO, dashboard_ids
+        )
+        chart_tags = ExportTagsCommand._collect_custom_tags(ChartDAO, chart_ids)
 
         merged_tags = ExportTagsCommand._merge_tags(dashboard_tags, chart_tags)
         payload["tags"].extend(merged_tags)
