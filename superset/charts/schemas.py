@@ -1372,11 +1372,22 @@ class AnnotationLayerSchema(Schema):
         keys=fields.String(
             metadata={"description": "Name of property to be overridden"},
             validate=validate.OneOf(
-                choices=("granularity", "time_grain_sqla", "time_range", "time_shift"),
+                choices=(
+                    "filters",
+                    "granularity",
+                    "time_grain_sqla",
+                    "time_range",
+                    "time_shift",
+                ),
             ),
         ),
         values=fields.Raw(allow_none=True),
-        metadata={"description": "which properties should be overridable"},
+        metadata={
+            "description": "Properties of the source chart to override. A null "
+            "value inherits the property from the chart drawing the layer; "
+            "`filters` only accepts null, which applies that chart's dashboard "
+            "filters to the source chart."
+        },
         allow_none=True,
     )
     show = fields.Boolean(
@@ -1439,6 +1450,19 @@ class AnnotationLayerSchema(Schema):
         },
         required=True,
     )
+
+    @validates_schema
+    def validate_filters_override(self, data: dict[str, Any], **kwargs: Any) -> None:
+        """Reject a ``filters`` override that carries filters of its own.
+
+        The key only opts the layer in to the dashboard filters of the chart
+        drawing it, so the filters a layer runs with stay the ones that chart
+        was given.
+        """
+        if (data.get("overrides") or {}).get("filters") is not None:
+            raise ValidationError(
+                {"overrides": [_("The `filters` override only accepts null")]}
+            )
 
 
 class ChartDataDatasourceSchema(Schema):
@@ -1885,15 +1909,26 @@ class ChartDataQueryContextSchema(Schema):
 class AnnotationDataSchema(Schema):
     columns = fields.List(
         fields.String(),
-        metadata={"description": "columns available in the annotation result"},
-        required=True,
+        metadata={
+            "description": "Columns available in the annotation result. Only "
+            "present on a native (Superset) annotation layer."
+        },
     )
     records = fields.List(
         fields.Dict(
             keys=fields.String(),
         ),
-        metadata={"description": "records mapping the column name to it's value"},
+        metadata={"description": "Records mapping each column name to its value"},
         required=True,
+    )
+    rejected_filter_columns = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Columns of filters the layer's source chart could "
+            "not apply because its dataset lacks them. Only present on a "
+            "chart-sourced layer whose `overrides` inherit the dashboard "
+            "filters of the chart drawing it."
+        },
     )
 
 
@@ -1918,12 +1953,10 @@ class ChartDataTimingSchema(Schema):
 
 
 class ChartDataResponseResult(Schema):
-    annotation_data = fields.List(
-        fields.Dict(
-            keys=fields.String(metadata={"description": "Annotation layer name"}),
-            values=fields.String(),
-        ),
-        metadata={"description": "All requested annotation data"},
+    annotation_data = fields.Dict(
+        keys=fields.String(metadata={"description": "Annotation layer name"}),
+        values=fields.Nested(AnnotationDataSchema),
+        metadata={"description": "All requested annotation data, by layer name"},
         allow_none=True,
     )
     cache_key = fields.String(

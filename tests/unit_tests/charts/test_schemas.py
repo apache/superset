@@ -17,6 +17,7 @@
 
 import inspect
 from datetime import datetime
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -29,6 +30,7 @@ from pytest_mock import MockerFixture
 
 from superset.charts import schemas as chart_schemas
 from superset.charts.schemas import (
+    AnnotationLayerSchema,
     chart_get_list_schema,
     ChartDataAdhocMetricSchema,
     ChartDataAggregateOptionsSchema,
@@ -996,6 +998,29 @@ def test_aggregate_accepts_an_empty_groupby(app_context: None) -> None:
     )
 
 
+def test_annotation_layer_schema_filters_override(app_context: None) -> None:
+    """The ``filters`` override is an opt-in marker and only accepts null."""
+    schema = AnnotationLayerSchema()
+    layer: dict[str, Any] = {
+        "name": "Problem orders",
+        "show": True,
+        "showMarkers": False,
+        "sourceType": "table",
+        "value": 1,
+    }
+
+    loaded = schema.load({**layer, "overrides": {"filters": None}})
+    assert loaded["overrides"] == {"filters": None}
+    assert schema.load({**layer, "overrides": None})["overrides"] is None
+    assert "overrides" not in schema.load(layer)
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(
+            {**layer, "overrides": {"filters": [{"col": "a", "op": "==", "val": 1}]}}
+        )
+    assert "overrides" in exc_info.value.messages
+
+
 def test_filter_grain_null_selects_the_native_value(app_context: None) -> None:
     """`grain: null` asks for the native value; an omitted grain uses the default."""
     explicit: dict[str, object] = ChartDataFilterSchema().load(
@@ -1023,3 +1048,14 @@ def test_put_schema_takes_only_a_naive_basis_changed_on(app_context: None) -> No
                 {"query_context_basis_changed_on": f"{changed_on}{offset}"}
             )
         assert "query_context_basis_changed_on" in error.value.messages
+
+
+def test_chart_data_response_documents_annotation_data_by_layer() -> None:
+    """Annotation data is keyed by layer name; only native layers carry columns."""
+    annotation_data = ChartDataResponseResult().fields["annotation_data"]
+    assert isinstance(annotation_data, marshmallow_fields.Dict)
+    assert isinstance(annotation_data.value_field, marshmallow_fields.Nested)
+    layer_schema = annotation_data.value_field.schema
+    assert layer_schema.validate({"records": [], "rejected_filter_columns": []}) == {}
+    assert layer_schema.validate({"columns": ["start_dttm"], "records": []}) == {}
+    assert "records" in layer_schema.validate({"columns": []})
