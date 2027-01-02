@@ -627,7 +627,7 @@ test.each([true, false])(
         expect(fetchMock.callHistory.calls('refreshed-layers')).toHaveLength(1),
       );
       const layerPicker = await screen.findByRole('combobox', {
-        name: 'Semantic layer',
+        name: /^Semantic layer(: |$)/,
       });
       await waitFor(() =>
         expect(layerPicker.closest('.ant-select')).toHaveTextContent(
@@ -642,7 +642,7 @@ test.each([true, false])(
     } else {
       await waitFor(() => expect(create).toBeEnabled());
       expect(
-        screen.queryByRole('combobox', { name: 'Semantic layer' }),
+        screen.queryByRole('combobox', { name: /^Semantic layer(: |$)/ }),
       ).not.toBeInTheDocument();
       expect(fetchMock.callHistory.calls('refreshed-layers')).toHaveLength(0);
     }
@@ -710,7 +710,7 @@ test('late layer creation cannot replace a newer setup session', async () => {
     screen.queryByText('Semantic layer connected'),
   ).not.toBeInTheDocument();
   expect(
-    screen.queryByRole('combobox', { name: 'Semantic layer' }),
+    screen.queryByRole('combobox', { name: /^Semantic layer(: |$)/ }),
   ).not.toBeInTheDocument();
   expect(fetchMock.callHistory.calls('setup-layers')).toHaveLength(2);
 });
@@ -768,7 +768,7 @@ test('late layer creation refreshes the view picker after cancel without stale U
     expect(fetchMock.callHistory.calls('refreshed-layers')).toHaveLength(1),
   );
   const layerPicker = screen.getByRole('combobox', {
-    name: 'Semantic layer',
+    name: /^Semantic layer(: |$)/,
   });
   expect(layerPicker).toBeEnabled();
   fireEvent.mouseDown(layerPicker);

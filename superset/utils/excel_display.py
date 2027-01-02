@@ -37,6 +37,8 @@ from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
 from superset.utils.core import get_metric_names
+from superset.utils.excel import without_empty_decimals
+from superset.utils.number_format import AUTO_CURRENCY, LEGACY_FORMAT_SHIMS
 
 # Same grammar as ``superset.utils.number_format.D3_FORMAT_RE``.
 D3_FORMAT_RE = re.compile(
@@ -85,6 +87,21 @@ class ExcelColumnDisplay:
     alignment: str | None = None
 
 
+def _normalize_d3_format(
+    d3_format: str | None,
+    currency: Mapping[str, Any] | None,
+) -> str | None:
+    """Apply the frontend's legacy format shims to a d3-format specifier."""
+    # The frontend replaces deprecated or mistyped formats before rendering, so
+    # apply the same substitution to match what the chart shows.
+    if not d3_format:
+        return d3_format
+    if currency and currency.get("symbol"):
+        # The chart drops ``$`` before the lookup when a currency is set
+        d3_format = d3_format.replace("$", "")
+    return LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
+
+
 def d3_number_to_excel(
     d3_format: str | None,
     currency: Mapping[str, Any] | None = None,
@@ -97,6 +114,7 @@ def d3_number_to_excel(
     and ``g`` count significant digits, so they use General too, unless the
     format groups thousands, which General cannot do.
     """
+    d3_format = _normalize_d3_format(d3_format, currency)
     if not d3_format or d3_format in {SMART_NUMBER, SMART_NUMBER_SIGNED}:
         return _currency_excel_format("#,##0.00", currency) if currency else None
 
@@ -116,7 +134,11 @@ def d3_number_to_excel(
     digits = (
         int(precision) if precision is not None else (0 if ntype in {"d", "i"} else 2)
     )
-    decimals = "" if digits == 0 else "." + ("0" * digits)
+    # ``~`` trims trailing zeros in d3. ``#`` is Excel's optional digit, where
+    # ``0`` would force them back. Only for fixed-decimal types, where precision
+    # counts decimal places.
+    trim = bool(match.group(9)) and precision is not None and ntype in {"f", "%"}
+    decimals = "" if digits == 0 else "." + (("#" if trim else "0") * digits)
     grouped = "#,##0" if comma else "0"
     body = f"{grouped}{decimals}"
     if (match.group(10) is None or ntype == "g") and not comma:
@@ -199,6 +221,15 @@ def _resolved_currency(
     from superset.utils.number_format import resolve_auto_currency
 
     return resolve_auto_currency(dict(currency), detected_currency)
+
+
+def _drop_unresolved_auto(
+    currency: Mapping[str, Any] | None,
+) -> Mapping[str, Any] | None:
+    """Drop an unresolved ``AUTO`` currency: the chart then uses the plain formatter."""
+    if currency and currency.get("symbol") == AUTO_CURRENCY:
+        return None
+    return currency
 
 
 def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None) -> str:
@@ -392,6 +423,8 @@ def styles_from_table_form_data(
         if not isinstance(currency, dict) or not currency.get("symbol"):
             saved_currency = _first_mapped_value(currency_formats, aliases)
             currency = saved_currency if isinstance(saved_currency, dict) else None
+        # Table's CurrencyFormatter strips ``$`` even for an unresolved AUTO,
+        # so only Pivot falls back to the plain formatter.
         currency = _resolved_currency(currency, detected_currency)
         d3_number = config.get("d3NumberFormat") or _first_mapped_value(
             column_formats, aliases
@@ -445,7 +478,7 @@ def styles_from_pivot_form_data(
     column_formats = form_data.get("columnFormats") or {}
     currency = form_data.get("currencyFormat") or form_data.get("currency_format")
     currency = currency if isinstance(currency, dict) else None
-    currency = _resolved_currency(currency, detected_currency)
+    currency = _drop_unresolved_auto(_resolved_currency(currency, detected_currency))
 
     styles: dict[str, ExcelColumnDisplay] = {}
     for header in column_headers:
@@ -504,7 +537,9 @@ def stamp_column_display(
                 cell.data_type in _NUMERIC_CELL_TYPES
                 or isinstance(cell.value, (int, float, datetime, date))
             ):
-                cell.number_format = style.number_format
+                cell.number_format = without_empty_decimals(
+                    style.number_format, cell.value
+                )
             if alignment is not None:
                 cell.alignment = alignment
 
