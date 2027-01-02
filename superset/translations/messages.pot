@@ -3441,6 +3441,12 @@ msgstr ""
 msgid "CSS"
 msgstr ""
 
+msgid "CSS ID"
+msgstr ""
+
+msgid "CSS ID and classes"
+msgstr ""
+
 msgid "CSS Styles"
 msgstr ""
 
@@ -3448,6 +3454,9 @@ msgid "CSS Templates"
 msgstr ""
 
 msgid "CSS applied to the chart"
+msgstr ""
+
+msgid "CSS classes"
 msgstr ""
 
 msgid "CSS styles may be removed by server-side HTML sanitization. If styles are not applying, ask your Superset administrator to adjust the HTML sanitization configuration."
@@ -15222,6 +15231,9 @@ msgstr ""
 msgid "Send the failed report to all recipients after retries are exhausted"
 msgstr ""
 
+msgid "Separate class names with spaces. Use letters, numbers, hyphens and underscores, not starting with a number."
+msgstr ""
+
 msgid "Separate domains with commas. Leave empty to allow any domain."
 msgstr ""
 
@@ -18255,6 +18267,9 @@ msgstr ""
 msgid "This Google Sheets connection impersonates the logged-in user, who has no e-mail address."
 msgstr ""
 
+msgid "This ID is already used on this dashboard."
+msgstr ""
+
 msgid "This JSON object is generated dynamically when clicking the save or overwrite button in the dashboard view. It is exposed here for reference and for power users who may want to alter specific parameters."
 msgstr ""
 
@@ -19938,6 +19953,9 @@ msgstr ""
 
 #, python-format
 msgid "Use last %(limit)s"
+msgstr ""
+
+msgid "Use letters, numbers, hyphens and underscores, not starting with a number."
 msgstr ""
 
 #, python-format

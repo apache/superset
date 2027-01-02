@@ -332,6 +332,9 @@ export type LayoutItemMeta = {
   text?: string;
   uuid?: string;
   width?: number;
+  /** ID and space-separated classes for use in CSS */
+  cssId?: string;
+  cssClass?: string;
   headerSize?: string;
   /** Markdown source code for markdown components */
   code?: string;

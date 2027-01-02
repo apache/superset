@@ -28,7 +28,7 @@ import {
 import { usePrevious } from '@superset-ui/core';
 import { useTheme, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
-import { useSelector } from 'react-redux';
+import { shallowEqual, useSelector } from 'react-redux';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { LOG_ACTIONS_SELECT_DASHBOARD_TAB } from 'src/logger/LogUtils';
 import { Modal } from '@superset-ui/core/components';
@@ -478,11 +478,18 @@ const Tabs = (props: TabsProps): ReactElement => {
 
   const tabsToHighlight = useTabHighlighting();
 
+  const tabMetas = useSelector(
+    (state: RootState) =>
+      tabIds.map(tabId => state.dashboardLayout?.present?.[tabId]?.meta),
+    shallowEqual,
+  );
+
   // Extract tab items creation logic into a memoized value (not a hook inside hook)
   const tabItems = useMemo(
     () =>
       tabIds.map((tabId, tabIndex) => ({
         key: tabId,
+        cssHooks: tabMetas[tabIndex],
         label: (
           <>
             {showDropIndicators(tabIndex).left && (
@@ -535,6 +542,7 @@ const Tabs = (props: TabsProps): ReactElement => {
       })),
     [
       tabIds,
+      tabMetas,
       showDropIndicators,
       tabsComponent.id,
       depth,

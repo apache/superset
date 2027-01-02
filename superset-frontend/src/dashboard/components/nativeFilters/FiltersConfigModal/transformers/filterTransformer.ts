@@ -26,6 +26,7 @@ import {
   ChartCustomizationDivider,
 } from '@superset-ui/core';
 import { getInitialDataMask } from 'src/dataMask/reducer';
+import { normalizeCssHooks } from 'src/dashboard/util/cssHooks';
 import { DASHBOARD_ROOT_ID } from 'src/dashboard/util/constants';
 import {
   NativeFiltersFormItem,
@@ -150,6 +151,7 @@ function transformFormInput(
     name: formInputs.name,
     filterType: formInputs.filterType,
     description: (formInputs.description || '').trim(),
+    ...normalizeCssHooks(formInputs),
     targets: [buildFilterTarget(formInputs)],
     scope: formInputs.scope || defaultScope,
     controlValues: formInputs.controlValues ?? {},

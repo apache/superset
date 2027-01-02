@@ -712,6 +712,30 @@ in the **JSON Metadata** editor or through the API:
 template or write your own, targeting components by class name or element
 selector.
 
+To style or hide one chart, tab or filter, give it a CSS ID or one or more classes:
+
+- **Charts and tabs:** in edit mode, click the tag icon on the chart or tab.
+- **Filters:** open the filter's settings and fill in **CSS ID** or **CSS classes**.
+
+An ID can be used once per dashboard, a class on any number of items. For example,
+with the ID `sales-chart` on a chart and the class `internal` on a tab:
+
+```css
+#sales-chart {
+  border: 1px solid #ccc;
+}
+
+.ant-tabs-tab.internal,
+.ant-tabs-dropdown-menu-item:has([data-css-class~='internal']) {
+  display: none !important;
+}
+```
+
+The second selector covers tabs listed in the overflow menu when the tab bar is too
+narrow. CSS only changes what is displayed: a hidden chart or filter still runs its
+queries, and viewers can still access its data. Use
+[row-level security](/admin-docs/security/#row-level-security) to restrict data.
+
 Some constructs can't be saved in dashboard CSS: `@import` rules, `expression(...)`,
 and script URLs such as `javascript:`. If your CSS contains an `@import` (a Google
 Fonts stylesheet, for example), the editor shows a warning with a

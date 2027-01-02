@@ -273,3 +273,26 @@ test.each([
 ])('normalizeRequiredFirst(%s)', (_, value, expected) => {
   expect(normalizeRequiredFirst(value)).toBe(expected);
 });
+
+test('saves the CSS ID and classes trimmed and leaves out empty ones', () => {
+  const formItem: NativeFiltersFormItem = {
+    ...baseFormItem,
+    name: 'Region',
+    filterType: 'filter_select',
+  };
+
+  expect(
+    transformFilterForSave('NATIVE_FILTER-abc', {
+      ...formItem,
+      cssId: ' region ',
+      cssClass: ' a  b ',
+    }),
+  ).toMatchObject({ cssId: 'region', cssClass: 'a b' });
+
+  const withoutHooks = transformFilterForSave('NATIVE_FILTER-abc', {
+    ...formItem,
+    cssId: '',
+  });
+  expect(withoutHooks).not.toHaveProperty('cssId');
+  expect(withoutHooks).not.toHaveProperty('cssClass');
+});

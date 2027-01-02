@@ -1086,3 +1086,31 @@ test('should call deleteComponent when deleted', async () => {
   );
   expect(deleteComponent).toHaveBeenCalledTimes(1);
 });
+
+test('puts the CSS ID and well-formed classes on the chart holder', () => {
+  const { component } = defaultProps;
+  renderWrapper(createMockStore(), {
+    component: {
+      ...component,
+      meta: { ...component.meta, cssId: 'sales', cssClass: 'region bad;}name' },
+    },
+  });
+
+  const holder = screen.getByTestId('dashboard-component-chart-holder');
+  expect(holder).toHaveAttribute('id', 'sales');
+  expect(holder).toHaveClass('region', `dashboard-chart-id-${chartId}`);
+  expect(holder).not.toHaveClass('bad;}name');
+});
+
+test('offers the CSS settings in edit mode only', () => {
+  const { unmount } = renderWrapper();
+  expect(
+    screen.queryByRole('button', { name: 'CSS ID and classes' }),
+  ).not.toBeInTheDocument();
+  unmount();
+
+  renderWrapper(createMockStore(), { editMode: true });
+  expect(
+    screen.getByRole('button', { name: 'CSS ID and classes' }),
+  ).toBeInTheDocument();
+});
