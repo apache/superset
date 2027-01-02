@@ -19,11 +19,65 @@
 import copy
 from unittest.mock import MagicMock, patch
 
+import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.commands.importers.v1.examples import transpile_virtual_dataset_sql
 from superset.examples.utils import _normalize_dataset_schema
 from superset.utils import json as utils_json
+
+
+@pytest.mark.parametrize("source_engine", [None, "postgresql"])
+def test_transpile_virtual_dataset_sql_timestamp_to_ase(
+    mocker: MockerFixture, source_engine: str | None
+) -> None:
+    """Import date-time casts into ASE without converting them to row versions."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "sybase"
+    config = {
+        "table_name": "t",
+        "sql": "SELECT CAST(x AS TIMESTAMP) FROM t",
+        "source_db_engine": source_engine,
+    }
+
+    transpile_virtual_dataset_sql(config, 1)
+
+    assert config["sql"] == "SELECT CAST(x AS DATETIME) FROM t"
+
+
+def test_legacy_sql_anywhere_timestamp_to_postgres(mocker: MockerFixture) -> None:
+    """The shared legacy Sybase marker must not turn date-times into BYTEA."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "postgresql"
+    config = {
+        "table_name": "t",
+        "sql": "SELECT CAST(x AS TIMESTAMP) FROM t",
+        "source_db_engine": "sybase",
+    }
+
+    transpile_virtual_dataset_sql(config, 1)
+
+    assert config["sql"] == "SELECT CAST(x AS TIMESTAMP) FROM t"
+
+
+@pytest.mark.parametrize("target_engine", ["sybase", "sybase_sqlany"])
+def test_legacy_sybase_bundle_keeps_sql_on_sybase_targets(
+    mocker: MockerFixture, target_engine: str
+) -> None:
+    """A legacy same-family import must not reinterpret double-quoted strings."""
+    from superset.commands.importers.v1 import examples
+
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = target_engine
+    transpile = mocker.spy(examples, "transpile_to_dialect")
+    sql = 'SELECT a FROM t WHERE b = "x"'
+    config = {"table_name": "t", "sql": sql, "source_db_engine": "sybase"}
+
+    transpile_virtual_dataset_sql(config, 1)
+
+    assert config["sql"] == sql
+    transpile.assert_not_called()
 
 
 def test_transpile_virtual_dataset_sql_no_sql():
@@ -529,3 +583,38 @@ def test_normalize_dataset_schema_preserves_null_schema():
     content = "table_name: test\nschema: null\nuuid: abc-123"
     result = _normalize_dataset_schema(content)
     assert "schema: null" in result
+
+
+@pytest.mark.parametrize(
+    "source_engine, sql",
+    [
+        ("postgresql", "SELECT CAST(x AS TIMESTAMP(3)) FROM t"),
+        ("snowflake", "SELECT CAST(x AS TIMESTAMP_NTZ) FROM t"),
+    ],
+)
+def test_transpile_virtual_dataset_precision_timestamp_to_ase(
+    mocker: MockerFixture, source_engine: str, sql: str
+) -> None:
+    """The importer shares the ASE generator's precision-aware mapping."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "sybase"
+    config = {
+        "table_name": "t",
+        "sql": sql,
+        "source_db_engine": source_engine,
+    }
+    transpile_virtual_dataset_sql(config, 1)
+    assert config["sql"] == "SELECT CAST(x AS BIGDATETIME) FROM t"
+
+
+def test_transpile_virtual_dataset_ase_timezone_failure_keeps_original(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Unsupported zones follow the importer's existing warning/fallback policy."""
+    mock_db = mocker.patch("superset.commands.importers.v1.examples.db")
+    mock_db.session.get.return_value.db_engine_spec.engine = "sybase"
+    sql = "SELECT CAST(x AS TIMESTAMPTZ) FROM t"
+    config = {"table_name": "t", "sql": sql, "source_db_engine": "postgresql"}
+    transpile_virtual_dataset_sql(config, 1)
+    assert config["sql"] == sql
+    assert "Could not transpile SQL" in caplog.text
