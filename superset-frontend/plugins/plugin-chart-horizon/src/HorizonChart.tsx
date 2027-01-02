@@ -23,7 +23,7 @@ import { styled } from '@apache-superset/core/theme';
 import HorizonRow, { DEFAULT_COLORS } from './HorizonRow';
 
 interface DataValue {
-  y: number;
+  y: number | null;
 }
 
 interface DataSeries {

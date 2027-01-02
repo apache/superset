@@ -100,3 +100,47 @@ test('memo bailout skips redraw when props are unchanged', () => {
 
   expect(mockContext.clearRect.mock.calls.length).toBe(drawsAfterMount);
 });
+
+// Each value is 10px wide, so x / 10 is the index of the value a band is for.
+const getDrawnIndexes = () => [
+  ...new Set(mockContext.fillRect.mock.calls.map(([x]) => x / 10)),
+];
+
+test('compares each value with the first one in change mode', () => {
+  render(
+    <HorizonRow
+      data={[{ y: 100 }, { y: 101 }, { y: 100 }]}
+      colorScale="change"
+      width={30}
+      height={20}
+    />,
+  );
+
+  expect(getDrawnIndexes()).toEqual([1]);
+});
+
+test('draws nothing for a missing value in change mode', () => {
+  render(
+    <HorizonRow
+      data={[{ y: 100 }, { y: 101 }, { y: null }, { y: 103 }]}
+      colorScale="change"
+      width={40}
+      height={20}
+    />,
+  );
+
+  expect(getDrawnIndexes()).toEqual([1, 3]);
+});
+
+test('compares with the first observed value when the series starts with a gap', () => {
+  render(
+    <HorizonRow
+      data={[{ y: null }, { y: 100 }, { y: 100 }, { y: 103 }]}
+      colorScale="change"
+      width={40}
+      height={20}
+    />,
+  );
+
+  expect(getDrawnIndexes()).toEqual([3]);
+});

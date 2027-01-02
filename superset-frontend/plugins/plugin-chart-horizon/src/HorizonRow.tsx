@@ -33,7 +33,7 @@ export const DEFAULT_COLORS = [
 ];
 
 interface DataPoint {
-  y: number;
+  y: number | null;
 }
 
 interface HorizonRowProps {
@@ -48,6 +48,15 @@ interface HorizonRowProps {
   offsetX?: number;
   title?: string;
   yDomain?: [number, number];
+}
+
+/**
+ * Changes from the first observed value. Missing values stay null, since
+ * arithmetic would treat them as 0 and draw them as a large drop.
+ */
+function getChanges(data: DataPoint[]): DataPoint[] {
+  const first = data.find(d => d.y !== null)?.y ?? 0;
+  return data.map(d => ({ ...d, y: d.y === null ? null : d.y - first }));
 }
 
 function HorizonRow({
@@ -69,10 +78,7 @@ function HorizonRow({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const data =
-      colorScale === 'change' && rawData.length > 0
-        ? rawData.map(d => ({ ...d, y: d.y - rawData[0].y }))
-        : rawData;
+    const data = colorScale === 'change' ? getChanges(rawData) : rawData;
 
     const context = canvas.getContext('2d');
     if (!context) return;
@@ -105,7 +111,7 @@ function HorizonRow({
     // http://www.html5rocks.com/en/tutorials/canvas/performance/
     let hasNegative = false;
     // draw positive bands
-    let value: number;
+    let value: number | null;
     let bExtents: number;
     for (let b = 0; b < bands; b += 1) {
       context.fillStyle = colors[bands + b];
@@ -117,6 +123,9 @@ function HorizonRow({
       // only the current data frame is being drawn i.e. what's visible:
       for (let i = startIndex; i < endIndex; i += 1) {
         value = data[i].y;
+        if (value === null) {
+          continue;
+        }
         if (value <= 0) {
           hasNegative = true;
           continue;
@@ -150,7 +159,7 @@ function HorizonRow({
         // only the current data frame is being drawn i.e. what's visible:
         for (let ii = startIndex; ii < endIndex; ii += 1) {
           value = data[ii].y;
-          if (value >= 0) {
+          if (value === null || value >= 0) {
             continue;
           }
           context.fillRect(
