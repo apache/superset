@@ -7487,20 +7487,22 @@ class ChartData(BaseModel):
     row_count: RowCount = Field(description="Rows returned in data")
     total_rows: OptionalRowCount = Field(
         description=(
-            "Matching rows of the first query if known: row_count unless "
-            "truncated; null when unknown"
+            "Matching rows of the first query before output slicing when known; "
+            "null when input coverage is unknown"
         )
     )
     row_limit: int | None = Field(
-        None, description="Row limit the query ran with (saved or requested)"
+        None,
+        description=(
+            "Effective row limit: the smaller of the query and output slice limits"
+        ),
     )
     truncated: bool | None = Field(
         None,
         description=(
             "True: more rows matched than any query returned. False: every "
-            "query returned all matching rows. Null: unknown (a query reached "
-            "its limit and post-processing or the server row cap prevented a "
-            "check)."
+            "query returned all matching rows. Null: unknown (input counts are "
+            "unavailable or a row cap prevented a completeness check)."
         ),
     )
     limit_reached: bool = Field(

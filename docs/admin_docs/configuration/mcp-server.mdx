@@ -2349,7 +2349,12 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   by it (no pivot, aggregation, sorting, ranking, contribution or time
   comparison); otherwise a result that fills its limit reports `truncated:
   null`. Multi-query charts report `truncated` per query in `query_results` and
-  overall at the top level. The extra row changes the cache key, so reading a
+  overall at the top level. Missing input counts after collapsing
+  post-processing also produce `truncated: null`, but do not assert
+  `limit_reached` without evidence that a limit was reached. The response
+  `row_limit` is the smaller of the query limit and any output slice limit;
+  slicing a known-complete result preserves its pre-slice `total_rows`.
+  The extra row changes the cache key, so reading a
   chart after rendering its dashboard can trigger a fresh warehouse query.
 - `get_dashboard_data` reports `fetch_row_limit` and `sample_rows_limit` per
   chart. Its `truncated` flag is also true when input coverage is unverified.

@@ -661,6 +661,11 @@ def _with_query_post_processing(
     limits = response._query_row_limits
     operations = response._query_post_processing
     verdicts: list[bool | None] = []
+    reached: list[bool] = []
+    effective_limits = [
+        min(lim, slice_limit) if lim and slice_limit else lim or slice_limit
+        for lim in limits
+    ]
     for index, query_result in enumerate(query_results or []):
         total, truncated = _query_coverage(
             query_result,
@@ -670,35 +675,73 @@ def _with_query_post_processing(
             probes.get(index),
         )
         verdicts.append(truncated)
+        reached.append(
+            _query_limit_reached(
+                query_result,
+                limits[index] if index < len(limits) else None,
+                operations[index] if index < len(operations) else [],
+                truncated,
+            )
+        )
         for layer in response.query_results or []:
             if layer.query_index == index:
                 layer.truncated = truncated
-                layer.limit_reached = truncated is not False
+                layer.limit_reached = reached[-1]
                 layer.total_rows = total
         if index == 0:
             response.total_rows = total
-    response.row_limit = limits[0] if limits else None
+    response.row_limit = effective_limits[0] if effective_limits else slice_limit
     if not verdicts:
         return response
     response.truncated = combine_truncation(verdicts)
-    if response.truncated is not False:
-        response.limit_reached = True
+    response.limit_reached = any(reached)
+    response.insights.extend(
+        _coverage_insights(response.truncated, reached, effective_limits)
+    )
+    return response
+
+
+def _coverage_insights(
+    truncated: bool | None, reached: list[bool], limits: list[int | None]
+) -> list[str]:
+    """Distinguish proven limit hits from missing completeness evidence."""
+    if any(reached):
         hit_limits = sorted(
-            {
-                lim
-                for lim, verdict in zip(limits, verdicts, strict=False)
-                if verdict is not False and lim
-            }
+            {lim for lim, hit in zip(limits, reached, strict=False) if hit and lim}
         )
         shown = ", ".join(map(str, hit_limits)) or "unverified"
-        response.insights.append(
+        return [
             f"Result reached the row limit ({shown}); more rows may exist. "
             "Re-read with a higher limit before ranking or narrowing."
-            if response.truncated is None
+            if truncated is None
             else f"More rows matched than the row limit ({shown}); the result "
             "is cut. Re-read with a higher limit before ranking or narrowing."
-        )
-    return response
+        ]
+    elif truncated is None:
+        return [
+            "Result completeness is unknown: input row counts are unavailable "
+            "after post-processing. Do not assume all matching rows were used."
+        ]
+    return []
+
+
+def _query_limit_reached(
+    result: dict[str, Any],
+    limit: int | None,
+    operations: list[str],
+    truncated: bool | None,
+) -> bool:
+    """Require observed counts, rather than uncertainty, to claim a limit hit."""
+    raw = result.get("sql_rowcount")
+    if type(raw) is not int and not _may_collapse_rows(operations):
+        raw = len(result.get("data") or [])
+    return truncated is True or (
+        truncated is None
+        and type(raw) is int
+        and limit is not None
+        and limit > 0
+        and raw >= limit
+    )
 
 
 def _as_bound(value: Any) -> dt.datetime | None:
@@ -845,8 +888,9 @@ def _query_coverage(
     ``truncated`` is ``True`` when more rows matched than were returned, proved
     by the probe row, by output sliced to ``slice_limit``, or by an engine row
     count above the rows the payload carries; ``False`` when every matching
-    row was used; ``None`` when the raw rows reached the limit and nothing
-    could probe past it. ``total_rows`` is set only when the count is known.
+    row was used; ``None`` when input coverage cannot be established, including when
+    the raw rows reached the limit and nothing could probe past it.
+    ``total_rows`` is set only when the count is known.
     """
     output_rows = len(query_result.get("data") or [])
     rowcount = query_result.get("rowcount")
@@ -855,7 +899,8 @@ def _query_coverage(
     # Post-processed output says nothing about how many input rows exist.
     dropped = not collapses and rowcount is not None and rowcount > output_rows
     if slice_limit and output_rows > slice_limit:
-        return None, True
+        total, _ = _query_coverage(query_result, limit, operations, probe=probe)
+        return total, True
     if probe is not None:
         truncated = resolve_truncation(
             probe.hit, probe.probe_limit, probe.row_limit, output_rows

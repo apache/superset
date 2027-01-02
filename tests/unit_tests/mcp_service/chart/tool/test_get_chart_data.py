@@ -4246,6 +4246,76 @@ class TestSavedChartExtraFormDataFilters:
         assert any("more rows may exist" in insight for insight in data["insights"])
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("multiple", [False, True])
+    async def test_unknown_collapsed_coverage_does_not_claim_limit_reached(
+        self, mcp_server: Any, mock_auth: Any, multiple: bool
+    ) -> None:
+        """Missing input counts cannot prove that a collapsed query hit its cap."""
+        command_result = chart_data_command_result(
+            [{"country": "A"}], columns=["country"], coltypes=[GenericDataType.STRING]
+        )
+        command_result["queries"][0].pop("sql_rowcount", None)
+        query = {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "filters": [],
+            "row_limit": 100,
+            "post_processing": [{"operation": "aggregate"}],
+        }
+        if multiple:
+            command_result["queries"].append(dict(command_result["queries"][0]))
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[query] * (2 if multiple else 1),
+        )
+        data = json.loads(result.content[0].text)
+        assert data["truncated"] is None
+        assert data["total_rows"] is None
+        assert data["limit_reached"] is False
+        assert not any("reached the row limit" in item for item in data["insights"])
+        assert any("unknown" in item.lower() for item in data["insights"])
+        for layer in data["query_results"] or []:
+            assert layer["truncated"] is None
+            assert layer["limit_reached"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("export_format", ["json", "csv", "excel"])
+    async def test_request_slice_preserves_known_total_and_reports_effective_limit(
+        self, mcp_server: Any, mock_auth: Any, export_format: str
+    ) -> None:
+        """A smaller output slice does not imply the SQL query hit its cap."""
+        command_result = chart_data_command_result(
+            [{"country": str(index)} for index in range(5)],
+            columns=["country"],
+            coltypes=[GenericDataType.STRING],
+        )
+        command_result["queries"][0]["sql_rowcount"] = 2
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            request_overrides={"limit": 3, "format": export_format},
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "filters": [],
+                    "row_limit": 100,
+                    "post_processing": [{"operation": "resample"}],
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+        assert data["truncated"] is True
+        assert data["limit_reached"] is True
+        assert data["row_limit"] == 3
+        assert data["total_rows"] == 5
+        assert any("row limit (3)" in item for item in data["insights"])
+        assert not any("row limit (100)" in item for item in data["insights"])
+
+    @pytest.mark.asyncio
     async def test_result_under_row_limit_is_complete(
         self, mcp_server: Any, mock_auth: Any
     ) -> None:
@@ -4316,7 +4386,7 @@ class TestSavedChartExtraFormDataFilters:
         data = json.loads(result.content[0].text)
 
         assert data["limit_reached"] is True
-        assert data["total_rows"] is None
+        assert data["total_rows"] == 5
 
     @pytest.mark.asyncio
     async def test_rows_added_by_post_processing_without_request_limit_are_complete(
@@ -8508,3 +8578,24 @@ async def test_csv_size_cut_preserves_chart_data_schema(
     assert validated.row_limit == wire["row_limit"]
     assert validated.limit_reached is False
     assert get_response_size_bytes(bounded) <= 15000
+
+
+def test_smaller_output_slice_keeps_query_total() -> None:
+    """Output limits and query limits have independent evidence."""
+    from superset.mcp_service.chart.schemas import ChartData
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[{}] * 3, insights=[])
+    context = SimpleNamespace(queries=[SimpleNamespace(row_limit=100)])
+    _with_query_post_processing(
+        response,
+        context,
+        [{"data": [{}] * 5, "rowcount": 5, "sql_rowcount": 5}],
+        slice_limit=3,
+    )
+    assert response.total_rows == 5
+    assert response.row_limit == 3
+    assert response.truncated is True
+    assert any("row limit (3)" in item for item in response.insights)
