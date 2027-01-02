@@ -309,6 +309,7 @@ module.exports = (env, argv) => {
     "moduleResolution": "node10",
     "jsx": "react",
     "strict": true,
+    "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
