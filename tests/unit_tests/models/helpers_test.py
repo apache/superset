@@ -1040,12 +1040,14 @@ def test_apply_series_others_grouping_sql_compilation(database: Database) -> Non
     assert "ELSE " in groupby_sql
 
     # The key test is that GROUP BY expression doesn't have a label
-    # while SELECT might or might not have one depending on the database
-    # What matters is that GROUP BY should NOT have label
-    assert " AS " not in groupby_sql  # GROUP BY should NOT have label
+    # while SELECT might or might not have one depending on the database.
+    # The bare column here is untyped, so it is cast to string for the
+    # 'Others' CASE and "CAST(name AS VARCHAR)" legitimately contains AS;
+    # what must not appear is a label alias after the CASE.
+    assert " END AS " not in groupby_sql  # GROUP BY should NOT have label
 
     # Also verify that if SELECT has a label, it's different from GROUP BY
-    if " AS " in select_sql:
+    if " END AS " in select_sql:
         # If labeled, SELECT and GROUP BY should be different
         assert select_sql != groupby_sql
 
@@ -4109,6 +4111,138 @@ def test_series_limit_others_keeps_top_null_group_with_limit_one(
         (None, 5),
         ("Others", 4),
     }
+
+
+def test_series_limit_others_casts_numeric_series_to_string(
+    database: Database,
+) -> None:
+    """
+    "Group remaining as Others" on a numeric dimension must not put the
+    integer column and the text literal 'Others' in one CASE: strict
+    engines such as PostgreSQL reject that query outright ("invalid input
+    syntax for type integer"). The kept series values are cast to string in
+    both the SELECT and the GROUP BY CASE, so the two stay identical and
+    the top series come back as text labels next to "Others".
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="others_numeric_t",
+        columns=[TableColumn(column_name="store_id", type="INTEGER")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    sqla_query = table.get_sqla_query(
+        groupby=["store_id"],
+        metrics=["count"],
+        series_columns=["store_id"],
+        series_limit=2,
+        group_others_when_limit_reached=True,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    # One cast in the SELECT CASE and one in the GROUP BY CASE.
+    assert sql.count("CAST(store_id AS VARCHAR)") == 2, sql
+    assert "ELSE 'Others'" in sql, sql
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE others_numeric_t (store_id INTEGER)")
+    connection.executemany(
+        "INSERT INTO others_numeric_t VALUES (?)",
+        [(1,)] * 3 + [(2,)] * 2 + [(3,), (4,)],
+    )
+    assert set(connection.execute(sql).fetchall()) == {
+        ("1", 3),
+        ("2", 2),
+        ("Others", 2),
+    }, sql
+
+
+@pytest.mark.parametrize("column_type", ["DATE", "BOOLEAN"])
+def test_series_limit_others_casts_non_string_series_types(
+    database: Database,
+    column_type: str,
+) -> None:
+    """Date and boolean dimensions get the same string cast as numeric ones."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="others_typed_t",
+        columns=[TableColumn(column_name="dimension", type=column_type)],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    sqla_query = table.get_sqla_query(
+        groupby=["dimension"],
+        metrics=["count"],
+        series_columns=["dimension"],
+        series_limit=2,
+        group_others_when_limit_reached=True,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert sql.count("CAST(dimension AS VARCHAR)") == 2, sql
+
+
+def test_series_limit_others_casts_adhoc_series_expression(
+    database: Database,
+) -> None:
+    """
+    An adhoc series expression carries no declared type, so it is cast too:
+    PostgreSQL still infers the CASE branch type from the expression itself
+    and rejects an integer expression next to 'Others'.
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="others_adhoc_t",
+        columns=[TableColumn(column_name="store_id", type="INTEGER")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    adhoc_column = {"label": "store_plus", "sqlExpression": "store_id + 1"}
+    sqla_query = table.get_sqla_query(
+        groupby=[adhoc_column],
+        metrics=["count"],
+        series_columns=[adhoc_column],
+        series_limit=2,
+        group_others_when_limit_reached=True,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert sql.count("AS VARCHAR)") == 2, sql
+    assert "ELSE 'Others'" in sql, sql
+
+
+def test_series_limit_others_leaves_string_series_uncast(
+    database: Database,
+) -> None:
+    """A text dimension already matches 'Others', so no cast is added."""
+    table = _series_limit_null_table(database)
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=2,
+        group_others_when_limit_reached=True,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "CAST(category" not in sql, sql
+    assert "ELSE 'Others'" in sql, sql
 
 
 def test_series_limit_join_keeps_plain_equality(database: Database) -> None:
