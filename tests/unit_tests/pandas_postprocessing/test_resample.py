@@ -1218,3 +1218,81 @@ def test_resample_linear_repeated_label_keeps_datetime_column() -> None:
 
     assert result.iloc[1, 0] == 2.5
     assert result.dtypes.iloc[1].kind == "M"
+
+
+def test_resample_sum_all_null_bin_stays_null() -> None:
+    """
+    A bin whose rows are all NULL sums to null, not 0: SQL SUM over only
+    NULLs is NULL. A bin with no rows at all keeps resample's zero-fill,
+    and a measured zero stays zero.
+    """
+    df = pd.DataFrame(
+        {"y": [np.nan, np.nan, np.nan, 10.0, 0.0]},
+        index=to_datetime(
+            ["2024-01-01", "2024-01-01", "2024-01-03", "2024-01-03", "2024-01-04"]
+        ),
+    )
+
+    result = pp.resample(df=df, rule="1D", method="sum")
+
+    values = result["y"].tolist()
+    assert pd.isna(values[0])  # rows exist, every value NULL
+    assert values[1] == 0.0  # gap bin: no rows, zero-filled as before
+    assert values[2] == 10.0  # NULL alongside a value still sums the value
+    assert values[3] == 0.0  # measured zero
+
+
+def test_resample_sum_all_null_bin_is_per_column() -> None:
+    """One series being all-NULL in a bin must not blank its neighbour."""
+    df = pd.DataFrame(
+        {"y": [np.nan, 2.0], "z": [3.0, np.nan]},
+        index=to_datetime(["2024-01-01", "2024-01-02"]),
+    )
+
+    result = pp.resample(df=df, rule="1D", method="sum")
+
+    assert pd.isna(result["y"].iloc[0])
+    assert result["z"].iloc[0] == 3.0
+    assert result["y"].iloc[1] == 2.0
+    assert pd.isna(result["z"].iloc[1])
+
+
+def test_resample_sum_all_null_bin_with_time_range_padding() -> None:
+    """
+    Padding anchors are synthetic rows, so padded bins keep their zero-fill
+    while a real all-NULL bin inside the range stays null.
+    """
+    df = pd.DataFrame(
+        {"y": [np.nan, 5.0]},
+        index=to_datetime(["2024-01-02", "2024-01-04"]),
+    )
+
+    result = pp.resample(
+        df=df,
+        rule="1D",
+        method="sum",
+        time_range_start=datetime(2024, 1, 1),
+        time_range_end=datetime(2024, 1, 6),
+    )
+
+    values = result["y"].tolist()
+    assert values[0] == 0.0  # padded bin before the data
+    assert pd.isna(values[1])  # real rows, all NULL
+    assert values[2] == 0.0  # gap bin
+    assert values[3] == 5.0
+    assert values[4] == 0.0  # padded bin after the data
+
+
+def test_resample_sum_all_null_bin_nullable_integer() -> None:
+    """Nullable integer columns blank to <NA>, keeping their dtype."""
+    df = pd.DataFrame(
+        {"y": pd.array([None, 0, 3], dtype="Int64")},
+        index=to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"]),
+    )
+
+    result = pp.resample(df=df, rule="1D", method="sum")
+
+    assert str(result["y"].dtype) == "Int64"
+    assert pd.isna(result["y"].iloc[0])
+    assert result["y"].iloc[1] == 0
+    assert result["y"].iloc[2] == 3
