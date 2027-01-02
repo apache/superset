@@ -114,6 +114,11 @@ export default styled.div`
       padding-bottom: 0.65em;
     }
 
+    .dt-total-records {
+      margin-left: auto;
+      color: ${theme.colorTextTertiary};
+    }
+
     .dt-metric {
       text-align: right;
     }

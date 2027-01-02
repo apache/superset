@@ -124,6 +124,12 @@ export interface QueryObject
   is_rowcount?: boolean;
 
   /**
+   * With `is_rowcount`, also return `total_rowcount`: the matching rows beyond
+   * the row limit.
+   */
+  is_total_rowcount?: boolean;
+
+  /**
    * Return each metric summed over the first `row_limit` rows: the
    * denominators of "Row limit" percentages on a paged table.
    */

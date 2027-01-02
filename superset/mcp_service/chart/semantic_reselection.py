@@ -190,6 +190,7 @@ def _neutral_control(
         "align_pn",
         "json_in_cell",
         "show_numbered_column",
+        "show_total_records",
         "zebra_striping",
     }:
         return type(value) is bool

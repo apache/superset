@@ -195,6 +195,8 @@ class QueryObjectDict(TypedDict, total=False):
         inner_from_dttm: Inner start datetime for nested queries
         inner_to_dttm: Inner end datetime for nested queries
         is_rowcount: Whether this is a row count query
+        is_total_rowcount: Whether a row count also returns the total beyond the
+            row limit (set only when true)
         is_window_totals: Whether this sums the first row_limit rows (set only
             when true)
         is_timeseries: Whether this is a timeseries query
@@ -236,6 +238,7 @@ class QueryObjectDict(TypedDict, total=False):
     inner_to_dttm: datetime | None
     is_rowcount: bool
     is_timeseries: bool
+    is_total_rowcount: NotRequired[bool]
     is_window_totals: NotRequired[bool]
     metrics: list[Metric] | None
     order_desc: bool

@@ -62,6 +62,7 @@ export type TableChartFormData = QueryFormData & {
   color_pn?: boolean;
   include_time?: boolean;
   include_search?: boolean;
+  show_total_records?: boolean;
   query_mode?: QueryMode;
   page_length?: string | number | null; // null means auto-paginate
   metrics?: QueryFormMetric[] | null;
@@ -97,6 +98,8 @@ export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
   height: number;
   width: number;
   rowCount?: number;
+  totalRecords?: number;
+  showTotalRecords?: boolean;
   serverPagination: boolean;
   serverPaginationData: ServerPaginationData;
   setDataMask: SetDataMaskHook;

@@ -451,6 +451,7 @@ def _candidate(
         "align_pn",
         "json_in_cell",
         "show_numbered_column",
+        "show_total_records",
         "zebra_striping",
     ],
 )
