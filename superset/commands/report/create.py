@@ -242,6 +242,8 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
             report_type, self._properties.get("report_format"), exceptions
         )
         self.validate_teams_recipients(exceptions)
+        self.validate_sftp_content(exceptions)
+        self.validate_sftp_recipients(exceptions)
         self.validate_recipients_policy(exceptions)
         self._validate_executors(report_type, exceptions)
         self.validate_executor_target_access(exceptions)

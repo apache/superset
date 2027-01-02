@@ -18,6 +18,7 @@
  */
 import {
   getNotificationMethodOptions,
+  supportsSftpRecipients,
   supportsTeamsRecipients,
 } from './notificationMethods';
 import {
@@ -73,6 +74,26 @@ test.each([
   'Teams eligibility: report=%s attachments=%s format=%s',
   (isReport, attachmentsEnabled, format, expected) => {
     expect(supportsTeamsRecipients(isReport, attachmentsEnabled, format)).toBe(
+      expected,
+    );
+  },
+);
+
+test.each([
+  [true, true, 'PNG', true],
+  [true, true, 'PDF', true],
+  [true, true, 'CSV', true],
+  [true, true, 'XLSX', true],
+  [true, true, 'TEXT', false],
+  [true, false, 'PNG', true],
+  [true, false, 'PDF', true],
+  [true, false, 'CSV', false],
+  [true, false, 'XLSX', false],
+  [false, true, 'CSV', false],
+])(
+  'SFTP eligibility: report=%s chart=%s format=%s',
+  (isReport, isChart, reportFormat, expected) => {
+    expect(supportsSftpRecipients(isReport, isChart, reportFormat)).toBe(
       expected,
     );
   },

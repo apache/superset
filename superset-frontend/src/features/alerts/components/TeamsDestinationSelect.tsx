@@ -16,11 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
-import { SupersetClient } from '@superset-ui/core';
 import { Select } from '@superset-ui/core/components';
+import { useConfiguredDestinations } from '../hooks/useConfiguredDestinations';
 import { TeamsDestination } from '../types';
 
 interface TeamsDestinationSelectProps {
@@ -34,54 +33,21 @@ export default function TeamsDestinationSelect({
   onChange,
   disabled = false,
 }: TeamsDestinationSelectProps) {
-  const [destinations, setDestinations] = useState<TeamsDestination[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    SupersetClient.get({ endpoint: '/api/v1/report/teams_destinations/' })
-      .then(({ json }) => {
-        if (!cancelled) setDestinations(json.result);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const selectedDestination = destinations.find(item => item.key === value);
-  const savedDestinationUnavailable =
-    Boolean(value) && !loading && !loadFailed && !selectedDestination;
-  const installationRequired =
-    selectedDestination !== undefined && !selectedDestination.available;
-  const options = destinations.map(destination => ({
-    value: destination.key,
-    label: destination.available
-      ? destination.label
-      : t('%s (Bot installation required)', destination.label),
-  }));
-  if (value && !selectedDestination) {
-    options.push({
+  const { destinations, selected, options, loading, loadFailed, unavailable } =
+    useConfiguredDestinations<TeamsDestination>(
+      '/api/v1/report/teams_destinations/',
       value,
-      label: loading || loadFailed ? value : t('%s (Unavailable)', value),
-    });
-  }
+      ({ label, available }) =>
+        available ? label : t('%s (Bot installation required)', label),
+    );
+  const installationRequired = selected !== undefined && !selected.available;
 
   return (
     <>
       <Select
         ariaLabel={t('Teams destination')}
         placeholder={t('Select an approved Teams channel')}
-        options={options.map(option => ({
-          ...option,
-          disabled: savedDestinationUnavailable && option.value === value,
-        }))}
+        options={options}
         value={value || undefined}
         onChange={onChange}
         loading={loading}
@@ -96,7 +62,7 @@ export default function TeamsDestinationSelect({
           )}
         />
       )}
-      {savedDestinationUnavailable && (
+      {unavailable && (
         <Alert
           type="warning"
           message={t(

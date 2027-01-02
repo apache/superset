@@ -58,6 +58,7 @@ from superset.daos.report import ReportConfigDAO
 from superset.databases.filters import DatabaseFilter
 from superset.exceptions import SupersetException
 from superset.extensions import event_logger
+from superset.integrations.sftp.config import list_sftp_servers
 from superset.integrations.teams.destinations import list_teams_destinations
 from superset.reports.filters import (
     ReportScheduleAllTextFilter,
@@ -124,6 +125,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
         RouteMethod.RELATED,
         "bulk_delete",
         "teams_destinations",
+        "sftp_servers",
         "slack_channels",  # not using RouteMethod since locally defined
         "subscribe",
         "execute",  # not using RouteMethod since locally defined
@@ -136,6 +138,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "get_configuration": "read",
         "teams_destinations": "read",
+        "sftp_servers": "read",
         "rendered_charts": "read",
         "put_configuration": "write",
     }
@@ -911,6 +914,39 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
         """
         return self.response(200, result=list_teams_destinations())
+
+    @expose("/sftp_servers/", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    def sftp_servers(self) -> Response:
+        """List the SFTP servers reports can be delivered to.
+        ---
+        get:
+          summary: List the SFTP servers reports can be delivered to
+          responses:
+            200:
+              description: Keys and labels of the configured SFTP servers
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            label:
+                              type: string
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+        """
+        return self.response(200, result=list_sftp_servers())
 
     @expose("/rendered_charts/", methods=("GET",))
     @validate_feature_flags([FEATURE_FLAG])

@@ -54,6 +54,7 @@ export enum NotificationMethodOption {
   SlackV2 = 'SlackV2',
   Webhook = 'Webhook',
   Teams = 'Teams',
+  Sftp = 'SFTP',
 }
 
 export type SelectValue = {
@@ -66,6 +67,7 @@ export type NotificationSetting = {
   recipients: string;
   cc?: string;
   bcc?: string;
+  path?: string;
   options: NotificationMethodOption[];
 };
 
@@ -73,6 +75,11 @@ export type TeamsDestination = {
   key: string;
   label: string;
   available: boolean;
+};
+
+export type SftpServer = {
+  key: string;
+  label: string;
 };
 
 export type SlackChannel = {
@@ -93,6 +100,7 @@ export type Recipient = {
     target: string;
     ccTarget?: string;
     bccTarget?: string;
+    path?: string;
   };
   type: NotificationMethodOption;
 };
@@ -208,6 +216,7 @@ export enum RecipientIconName {
   SlackV2 = 'SlackV2',
   Webhook = 'Webhook',
   Teams = 'Teams',
+  Sftp = 'SFTP',
 }
 export interface AlertsReportsConfig {
   ALERT_REPORTS_DEFAULT_WORKING_TIMEOUT: number;

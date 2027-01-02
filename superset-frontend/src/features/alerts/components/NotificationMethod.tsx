@@ -50,6 +50,7 @@ import {
   SlackChannel,
 } from '../types';
 import { StyledInputContainer } from '../AlertReportModal';
+import SftpRecipient from './SftpRecipient';
 import TeamsDestinationSelect from './TeamsDestinationSelect';
 
 const StyledNotificationMethod = styled.div`
@@ -147,9 +148,14 @@ const TRANSLATIONS = {
 interface NotificationMethodProps {
   teamsSupported?: boolean;
   teamsIntegrationAvailable?: boolean;
+  sftpSupported?: boolean;
+  sftpAvailable?: boolean;
   setting?: NotificationSetting | null;
   index: number;
-  onUpdate?: (index: number, updatedSetting: NotificationSetting) => void;
+  onUpdate?: (
+    index: number,
+    updatedSetting: Partial<NotificationSetting>,
+  ) => void;
   onRemove?: (index: number) => void;
   onInputChange?: (
     event: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>,
@@ -262,6 +268,8 @@ const fetchEmailRecipientOptions = async (
 export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
   teamsSupported = true,
   teamsIntegrationAvailable = true,
+  sftpSupported = true,
+  sftpAvailable = true,
   setting = null,
   index,
   onUpdate,
@@ -319,6 +327,7 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
         recipients: '',
         cc: '',
         bcc: '',
+        path: '',
       };
 
       onUpdate(index, updatedSetting);
@@ -487,7 +496,8 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
             (isFeatureEnabled(FeatureFlag.AlertReportWebhook) &&
               method === NotificationMethodOption.Webhook) ||
             method === NotificationMethodOption.Email ||
-            method === NotificationMethodOption.Teams,
+            method === NotificationMethodOption.Teams ||
+            method === NotificationMethodOption.Sftp,
         )
         .map(method => ({
           label:
@@ -653,7 +663,15 @@ export const NotificationMethod: FunctionComponent<NotificationMethodProps> = ({
                 )}
               />
             )}
-          {method !== NotificationMethodOption.Webhook ? (
+          {method === NotificationMethodOption.Sftp ? (
+            <SftpRecipient
+              server={recipients || ''}
+              folder={setting.path || ''}
+              supported={sftpSupported}
+              available={sftpAvailable}
+              onChange={changes => onUpdate?.(index, changes)}
+            />
+          ) : method !== NotificationMethodOption.Webhook ? (
             <div className="inline-container">
               <StyledInputContainer>
                 <div className="control-label">
