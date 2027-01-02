@@ -2357,7 +2357,11 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   Warm chart results are reused without a probe, including UI-cached results;
   a full cached page reports `truncated: null`. On a cache miss, eligible
   queries use a separate probe cache key (limit + 1). A successful forced probe
-  invalidates the original-limit entry so later reads cannot return stale rows.
+  invalidates both the original-limit and probe entries after trimming and
+  chart-specific validation. The probe entry is retired even when the fresh
+  cache write was skipped, so the next read queries fresh data. If a cache
+  deletion fails, the fresh rows are still returned with a warning that cache
+  invalidation was incomplete and later cached reads may be stale.
 - `get_dashboard_data` reports `fetch_row_limit` and `sample_rows_limit` per
   chart. Its `truncated` flag is also true when input coverage is unverified.
   Collapsing operations can still have verified coverage when the engine reports

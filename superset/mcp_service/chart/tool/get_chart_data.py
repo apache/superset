@@ -885,19 +885,6 @@ def _drop_chart_probe_rows(
     payloads = dict.get(result, "queries") if type(result) is dict else None
     if type(payloads) is not list:
         return probes
-    if (
-        probes
-        and getattr(query_context, "force", False) is True
-        and query_result_failure(result, temporal_json_numbers=True) is None
-    ):
-        # A forced probe refreshes a different key. Retire the original key only
-        # after success, so the next ordinary read cannot resurrect stale rows.
-        for index in probes:
-            if index < len(queries):
-                QueryCacheManager.delete(
-                    query_context.query_cache_key(queries[index]),
-                    region=CacheRegion.DATA,
-                )
     return {
         index: probe._replace(
             hit=index < len(payloads)
@@ -905,6 +892,40 @@ def _drop_chart_probe_rows(
         )
         for index, probe in probes.items()
     }
+
+
+def _invalidate_refreshed_probe_caches(
+    query_context: Any, probes: dict[int, _RowProbe]
+) -> bool:
+    """Retire both cache variants after chart-specific result validation.
+
+    The command payload does not attest that the fresh result was persisted:
+    cache writes can be skipped (including oversized values) or fail silently.
+    Retire the probe key as well as the original key rather than exposing an
+    older probe entry. This deliberately trades a subsequent cache hit for a
+    fresh query. Each deletion is best-effort so an outage cannot hide valid rows.
+    """
+    if getattr(query_context, "force", False) is not True:
+        return True
+    complete = True
+    queries = getattr(query_context, "queries", None) or []
+    for index, probe in probes.items():
+        if index >= len(queries):
+            continue
+        query = queries[index]
+        for limit in (probe.row_limit, probe.probe_limit):
+            try:
+                query.row_limit = limit
+                QueryCacheManager.delete(
+                    query_context.query_cache_key(query), region=CacheRegion.DATA
+                )
+            except Exception:  # noqa: BLE001  pylint: disable=broad-except
+                complete = False
+                # Backend exceptions can contain connection credentials.
+                logger.warning("Chart refresh cache invalidation was incomplete")
+            finally:
+                query.row_limit = probe.row_limit
+    return complete
 
 
 def _query_coverage(
@@ -1667,6 +1688,11 @@ async def _get_chart_data(  # noqa: C901
                     return result
             if query_failure := query_result_failure(result):
                 return query_failure
+            if not _invalidate_refreshed_probe_caches(query_context, probes):
+                await ctx.warning(
+                    "Fresh rows returned, but cache invalidation was incomplete; "
+                    "later cached reads may be stale. Retry with force_refresh=True."
+                )
 
             if rejected := rejected_requested_filter_columns(
                 result, request.extra_form_data
@@ -2092,6 +2118,11 @@ async def _query_from_form_data(  # noqa: C901
                 return result
         if query_failure := query_result_failure(result):
             return query_failure
+        if not _invalidate_refreshed_probe_caches(query_context, probes):
+            await ctx.warning(
+                "Fresh rows returned, but cache invalidation was incomplete; "
+                "later cached reads may be stale. Retry with force_refresh=True."
+            )
 
         if rejected := rejected_requested_filter_columns(
             result, request.extra_form_data

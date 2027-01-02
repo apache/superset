@@ -8641,6 +8641,7 @@ def test_probe_refresh_does_not_resurrect_warm_rows(force: bool) -> None:
     from superset.mcp_service.chart.tool.get_chart_data import (
         _drop_chart_probe_rows,
         _install_row_probes,
+        _invalidate_refreshed_probe_caches,
     )
 
     cache = {"limit-3": [{"value": "old"}] * 3}
@@ -8663,6 +8664,7 @@ def test_probe_refresh_does_not_resurrect_warm_rows(force: bool) -> None:
             cache[key] = fresh[: query.row_limit]
         result = {"queries": [{"data": list(cache[key])}]}
         _drop_chart_probe_rows(context, result, probes)
+        _invalidate_refreshed_probe_caches(context, probes)
         return result["queries"][0]["data"]
 
     def delete(key: str, region: CacheRegion) -> None:
@@ -8703,24 +8705,236 @@ def test_mixed_coverage_insights_name_only_confirmed_cut() -> None:
     assert any("row limit (3); more rows may exist" in s for s in response.insights)
 
 
-def test_failed_probe_preserves_original_cache_entry() -> None:
-    """A failed refresh must not discard the last successful cached page."""
-    from unittest.mock import patch
+@pytest.fixture
+def refresh_reader(
+    app: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> Any:
+    """Exercise either tool path with real cache writes and controllable source rows."""
+    from copy import deepcopy
+    from unittest.mock import AsyncMock
 
+    from flask_caching import Cache
+
+    from superset.common.utils import query_cache_manager
+    from superset.constants import CacheRegion
+
+    cache = Cache(config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(app)
+    monkeypatch.setitem(query_cache_manager._cache, CacheRegion.DATA, cache)
+    state = SimpleNamespace(
+        rows=[{"value": "old"}] * 4, writes=[], contexts=[], error=None
+    )
+    ctx = AsyncMock()
+
+    def build_context(*_args: Any, **kwargs: Any) -> Any:
+        """Use row-limit-dependent keys, as the query context processor does."""
+        limit = kwargs.get("row_limit", 3)
+        if kwargs.get("queries"):
+            limit = kwargs["queries"][0]["row_limit"]
+        context = SimpleNamespace(
+            queries=[SimpleNamespace(row_limit=limit)],
+            form_data={},
+            force=kwargs.get("force", False),
+            query_cache_key=lambda query: f"limit-{query.row_limit}",
+        )
+        context.is_result_cached = lambda query: (
+            not context.force and cache.get(context.query_cache_key(query)) is not None
+        )
+        state.contexts.append(context)
+        return context
+
+    class Command:
+        def __init__(self, context: Any) -> None:
+            """Keep the actual probed query context."""
+            self.context = context
+
+        def validate(self) -> None:
+            """Allow the isolated source fixture."""
+
+        def run(self) -> dict[str, Any]:
+            """Model a cache hit or a query whose cache write can be rejected."""
+            query = self.context.queries[0]
+            key = self.context.query_cache_key(query)
+            cached = cache.get(key)
+            if cached is not None and not self.context.force:
+                return deepcopy(cached["result"])
+            result = chart_data_command_result(
+                state.rows[: query.row_limit],
+                columns=["value"],
+                coltypes=[GenericDataType.STRING],
+            )
+            result.pop("query_context", None)
+            if state.error:
+                result["queries"][0]["error"] = state.error
+            state.writes.append(
+                query_cache_manager.QueryCacheManager.set(
+                    key, {"result": result}, region=CacheRegion.DATA
+                )
+            )
+            return deepcopy(result)
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    if request.param == "saved":
+        _patch_saved_chart_data(monkeypatch, Command)
+        monkeypatch.setattr(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            build_context,
+        )
+        selector = {"identifier": "201"}
+    else:
+        _patch_unsaved_get_data(monkeypatch, Command)
+        monkeypatch.setattr(module, "build_query_context_from_form_data", build_context)
+        selector = {"form_data_key": "refresh-fixture"}
+
+    async def read(*, force: bool = False) -> ChartData | ChartError:
+        """Read through the tool's validation, normalization and response path."""
+        with app.test_request_context():
+            return await module.execute_chart_data(
+                GetChartDataRequest(**selector, limit=3, force_refresh=force), ctx
+            )
+
+    state.read = read
+    state.cache = cache
+    state.ctx = ctx
+    return state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_ignores_oversized_discarded_probe_cell(
+    refresh_reader: Any,
+) -> None:
+    """An invalid discarded row cannot leave a successful refresh's old page alive."""
+    reader = refresh_reader
+    reader.cache.set(
+        "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    )
+    warm = await reader.read()
+    assert isinstance(warm, ChartData)
+    assert warm.data == [{"value": "old"}] * 3
+    reader.rows = [{"value": "fresh"}] * 3 + [{"value": "x" * 65537}]
+    fresh = await reader.read(force=True)
+    ordinary = await reader.read()
+    assert isinstance(fresh, ChartData)
+    assert isinstance(ordinary, ChartData)
+    assert fresh.data == ordinary.data == [{"value": "fresh"}] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_preserves_table_date_format(refresh_reader: Any) -> None:
+    """Forced and ordinary table reads use the same temporal canonicalization."""
+    reader = refresh_reader
+    reader.rows = [{"value": datetime(2025, 1, 2).date()}] * 4
+    ordinary = await reader.read()
+    fresh = await reader.read(force=True)
+    assert isinstance(ordinary, ChartData)
+    assert isinstance(fresh, ChartData)
+    assert ordinary.data == [{"value": "2025-01-02"}] * 3
+    assert fresh.data == ordinary.data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_retires_probe_when_cache_write_exceeds_cap(
+    refresh_reader: Any, app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejected fresh write cannot expose an older probe after key removal."""
+    reader = refresh_reader
+    for limit, value in ((4, "A"), (3, "B")):
+        reader.cache.set(
+            f"limit-{limit}",
+            {"result": chart_data_command_result([{"value": value}] * limit)},
+        )
+    monkeypatch.setitem(app.config, "DATA_CACHE_MAX_VALUE_SIZE", 1)
+    reader.rows = [{"value": "C"}] * 4
+    fresh = await reader.read(force=True)
+    assert reader.writes == [False]
+    ordinary = await reader.read()
+    assert isinstance(fresh, ChartData)
+    assert isinstance(ordinary, ChartData)
+    assert fresh.data == ordinary.data == [{"value": "C"}] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_cache_delete_failure_returns_rows_and_warns(
+    refresh_reader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed key deletion does not suppress fresh rows or the other deletion."""
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+
+    reader = refresh_reader
+    attempted: list[str] = []
+
+    def delete(key: str, **_kwargs: Any) -> None:
+        """Make the original key fail while permitting the probe-key attempt."""
+        attempted.append(key)
+        if key == "limit-3":
+            raise RuntimeError("cache unavailable")
+        reader.cache.delete(key)
+
+    monkeypatch.setattr(QueryCacheManager, "delete", delete)
+    reader.rows = [{"value": "fresh"}] * 4
+    fresh = await reader.read(force=True)
+    assert isinstance(fresh, ChartData)
+    assert fresh.data == [{"value": "fresh"}] * 3
+    assert set(attempted) == {"limit-3", "limit-4"}
+    assert any(
+        "cache invalidation was incomplete" in str(call)
+        for call in reader.ctx.warning.call_args_list
+    )
+    assert reader.contexts[-1].queries[0].row_limit == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+@pytest.mark.parametrize("failure", ["query", "returned-cell"])
+async def test_failed_probe_preserves_original_cache_entry(
+    refresh_reader: Any, failure: str
+) -> None:
+    """Neither a failed query nor invalid returned rows retire the warm page."""
+    reader = refresh_reader
+    original = {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    original["result"].pop("query_context", None)
+    reader.cache.set("limit-3", original)
+    if failure == "query":
+        reader.error = "query failed"
+    else:
+        reader.rows = [{"value": "x" * 65537}] * 4
+    result = await reader.read(force=True)
+    assert isinstance(result, ChartError)
+    assert reader.cache.get("limit-3") == original
+
+
+@pytest.mark.parametrize("failed_key", ["3", "4", "5", "6"])
+def test_probe_invalidation_attempts_every_key(failed_key: str) -> None:
+    """Each key in a multi-query result is attempted even after an earlier failure."""
     from superset.common.utils.query_cache_manager import QueryCacheManager
     from superset.mcp_service.chart.tool.get_chart_data import (
-        _drop_chart_probe_rows,
-        _install_row_probes,
+        _invalidate_refreshed_probe_caches,
+        _RowProbe,
     )
 
-    query = SimpleNamespace(row_limit=3)
     context = SimpleNamespace(
-        queries=[query], force=True, is_result_cached=lambda q: False
+        queries=[SimpleNamespace(row_limit=3), SimpleNamespace(row_limit=5)],
+        force=True,
+        query_cache_key=lambda query: str(query.row_limit),
     )
-    probes = _install_row_probes(context)
-    with patch.object(QueryCacheManager, "delete") as delete:
-        _drop_chart_probe_rows(
-            context, {"queries": [{"error": "query failed", "data": []}]}, probes
+    attempted: list[str] = []
+
+    def delete(key: str, **_kwargs: Any) -> None:
+        """Raise for just one variant of one query."""
+        attempted.append(key)
+        if key == failed_key:
+            raise RuntimeError("cache unavailable")
+
+    with patch.object(QueryCacheManager, "delete", side_effect=delete):
+        assert not _invalidate_refreshed_probe_caches(
+            context, {0: _RowProbe(3, 4), 1: _RowProbe(5, 6)}
         )
-    delete.assert_not_called()
-    assert query.row_limit == 3
+    assert attempted == ["3", "4", "5", "6"]
+    assert [query.row_limit for query in context.queries] == [3, 5]
