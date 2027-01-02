@@ -211,7 +211,7 @@ excel-export = ["boto3"]
 # superset.utils.gcs, so this extra is an alternative to excel-export, not an
 # addition to it -- pick whichever matches your bucket's provider.
 # >=1.37 for ``Blob.open``, which superset.utils.gcs streams downloads through.
-excel-export-gcs = ["google-cloud-storage>=3.18.1"]
+excel-export-gcs = ["google-cloud-storage>=3.18.2"]
 fastmcp = [
     "fastmcp>=4.2.6,<5.0",
     # JWT verification imports authlib.jose directly; fastmcp 4.2.6 dropped
@@ -220,7 +220,7 @@ fastmcp = [
     "authlib>=1.9.5,<2.0",
     # JWT verification handles transport errors from both HTTP clients.
     "httpx>=0.28.1,<1.0",
-    "httpx2>=2.5.0,<3.0",
+    "httpx2>=2.18.2,<3.0",
     # fastmcp 3.x requires mcp<2.0 and fastmcp 4.x (via fastmcp-slim[client])
     # requires mcp>=2.0,<3.0, so the mcp ceiling tracks the fastmcp ceiling
     # (#43876, #44200). The floors stay at fastmcp 3.4.7 / mcp 1.29.1 so
