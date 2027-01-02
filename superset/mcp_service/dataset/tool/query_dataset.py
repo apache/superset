@@ -24,6 +24,7 @@ dimensions without requiring a saved chart.
 
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any, cast, Literal
 
 from fastmcp import Context
@@ -63,6 +64,10 @@ from superset.mcp_service.chart.validation.dataset_validator import (
 from superset.mcp_service.common.temporal_filter_values import (
     invalid_temporal_filter_value,
 )
+from superset.mcp_service.dashboard_scope import (
+    MCPDashboardScopeError,
+    raise_for_unapplied_scope,
+)
 from superset.mcp_service.dataset.dataset_utils import (
     resolve_dataset,
     SQL_DATASET_SOURCE_GUIDANCE,
@@ -83,6 +88,7 @@ from superset.mcp_service.privacy import (
     requires_data_model_metadata_access,
     user_can_view_data_model_metadata,
 )
+from superset.mcp_service.semantic_layer.schemas import GetTableFilter
 from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
@@ -128,6 +134,15 @@ def _string_list(value: Any) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
+def _removed_template_filters(query_result: dict[str, Any]) -> list[str]:
+    """Distinguish template reads from removal, failing closed for older caches."""
+    removed = query_result.get("removed_filters")
+    if removed is None:
+        # Old query-cache entries cannot distinguish reads from removals.
+        removed = query_result.get("applied_template_filters")
+    return _string_list(removed)
+
+
 _NON_DATETIME_TIME_COLUMN_REASON = (
     "the time column is not marked as a datetime column, so the engine compares "
     "the range bounds as the column's stored type and cannot confirm the rows "
@@ -154,7 +169,7 @@ def _time_range_status(
             "No effective time column is configured, so the engine does not "
             "apply the time range"
         )
-    if column in _string_list(query_result.get("applied_template_filters")):
+    if column in _removed_template_filters(query_result):
         return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
     if column not in datetime_columns:
         # The bounds are rendered as datetime literals and compared with the
@@ -167,7 +182,7 @@ def _time_range_status(
 
 
 def _filter_status(
-    filters: list[QueryDatasetFilter],
+    filters: Sequence[QueryDatasetFilter | GetTableFilter],
     query_result: dict[str, Any],
     *,
     time_column: str | None,
@@ -178,8 +193,9 @@ def _filter_status(
 
     The engine reports filter columns it put in the query (``applied_filters``),
     columns it dropped (``rejected_filters``) and columns a Jinja template
-    consumed (``applied_template_filters``). A template-consumed column is not
-    proof the rows were constrained, so it is unresolved, not applied. The time
+    removed from the outer query (``removed_filters``). Reading a value alone
+    leaves its outer predicate intact. A removed column is not proof the rows
+    were constrained, so it is unresolved, not applied. The time
     range on ``time_column`` is checked against the engine's time bounds.
     """
     applied = {
@@ -194,7 +210,7 @@ def _filter_status(
     }
     for column in _string_list(query_result.get("rejected_filter_columns")):
         rejected.setdefault(column, "not_in_datasource")
-    template = set(_string_list(query_result.get("applied_template_filters")))
+    template = set(_removed_template_filters(query_result))
 
     statuses = []
     for filter_ in filters:
@@ -734,9 +750,7 @@ async def _query_dataset(  # noqa: C901
                 or query_result.get("to_dttm") is not None
             )
         ):
-            if main_dttm_col in _string_list(
-                query_result.get("applied_template_filters")
-            ):
+            if main_dttm_col in _removed_template_filters(query_result):
                 warnings.append(
                     "Dataset setting always_filter_main_dttm requests additional "
                     f"time bounds on main datetime column '{main_dttm_col}', but "
@@ -747,6 +761,13 @@ async def _query_dataset(  # noqa: C901
                     "Dataset setting always_filter_main_dttm also applies the "
                     f"primary time bounds to main datetime column '{main_dttm_col}'."
                 )
+        # Dashboard-scope filters are strict whatever the caller asked for.
+        raise_for_unapplied_scope(
+            effective_filters,
+            filter_status,
+            request=request,
+            time_column=granularity,
+        )
         unapplied = _describe_unapplied(filter_status)
         if unapplied and request.strict_filters:
             await ctx.warning("Strict filter check failed")
@@ -990,6 +1011,9 @@ async def _finalized_query_dataset(
     try:
         with limit_path("mcp"):
             response = await _query_dataset(request, ctx)
+    except MCPDashboardScopeError:
+        # A deliberate refusal reaches the caller as an error result.
+        raise
     except Exception:
         _log_dataset_failure("Unhandled exception while querying a dataset")
         response = _dataset_internal_error()

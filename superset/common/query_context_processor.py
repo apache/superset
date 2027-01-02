@@ -958,6 +958,7 @@ class QueryContextProcessor:
             ),
             "df": cache.df,
             "applied_template_filters": cache.applied_template_filters,
+            "removed_filters": cache.removed_filters,
             "applied_filter_columns": cache.applied_filter_columns,
             "rejected_filter_columns": cache.rejected_filter_columns,
             "annotation_data": cache.annotation_data,

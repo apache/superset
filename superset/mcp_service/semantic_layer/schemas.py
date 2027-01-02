@@ -23,7 +23,14 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+    PrivateAttr,
+)
 
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
@@ -276,6 +283,9 @@ class GetTableFilter(BaseModel):
             "(>, >=, <, <=, TEMPORAL_RANGE), which compare raw values."
         ),
     )
+    # Set by the dashboard-scope rewrite, never by a caller: the engine must
+    # report such a filter as applied or the call is refused.
+    _from_dashboard_scope: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def _validate_temporal_range_val(self) -> "GetTableFilter":
@@ -395,6 +405,8 @@ class GetTableRequest(BaseModel):
         default=False,
         description="Force a cache refresh even when cached results exist.",
     )
+    # Set by the dashboard-scope rewrite when it narrowed time_range.
+    _dashboard_scope_time_range: bool = PrivateAttr(default=False)
 
     @field_validator("time_range")
     @classmethod

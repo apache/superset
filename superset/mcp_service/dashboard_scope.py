@@ -49,7 +49,7 @@ import base64
 import binascii
 import logging
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -68,6 +68,15 @@ from superset.utils.dates import normalize_time_bound
 if TYPE_CHECKING:
     import inspect
 
+    from superset.mcp_service.dataset.schemas import (
+        QueryDatasetFilter,
+        QueryDatasetFilterStatus,
+        QueryDatasetRequest,
+    )
+    from superset.mcp_service.semantic_layer.schemas import (
+        GetTableFilter,
+        GetTableRequest,
+    )
     from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
@@ -81,6 +90,7 @@ MAX_PAYLOAD_BYTES = 1024 * 1024
 
 REFUSAL_PREFIX = "Dashboard filter scope refused this call:"
 _NO_QUERY = "No query was run."
+_NO_ROWS = "No rows are returned."
 
 # extra_form_data keys whose value decides which rows a query includes. A model
 # may repeat the scope's value but never replace it.
@@ -128,11 +138,37 @@ class MCPDashboardScopeError(ToolError):
     model can explain the limitation instead of retrying blindly.
     """
 
-    def __init__(self, reason: str, guidance: str = "") -> None:
-        message = f"{REFUSAL_PREFIX} {reason} {_NO_QUERY}"
+    def __init__(
+        self, reason: str, guidance: str = "", *, query_ran: bool = False
+    ) -> None:
+        outcome = _NO_ROWS if query_ran else _NO_QUERY
+        message = f"{REFUSAL_PREFIX} {reason} {outcome}"
         if guidance:
             message = f"{message} {guidance}"
         super().__init__(message)
+
+
+class MCPDashboardFilterNotAppliedError(MCPDashboardScopeError):
+    """A dashboard filter the query engine did not report as applied.
+
+    The rows were withheld because they could include data the dashboard
+    excludes. Carries the stable code ``filter_not_applied`` in its text.
+    """
+
+    ERROR_CODE = "filter_not_applied"
+
+    def __init__(self, unapplied: list[str]) -> None:
+        super().__init__(
+            f"[{self.ERROR_CODE}] the query engine did not confirm that the "
+            f"dashboard filter was applied: {'; '.join(unapplied)}. A dataset "
+            "Jinja template that reads a filter value can drop the filter "
+            "from the query, so the rows might include data the dashboard "
+            "excludes.",
+            "Use the dashboard's charts (get_chart_data or get_dashboard_data), "
+            "which apply the filters each chart shows, and do not present these "
+            "rows as the filtered answer.",
+            query_ran=True,
+        )
 
 
 _USE_CHART_TOOLS = (
@@ -1215,12 +1251,55 @@ def _rewrite_dataset_request(
                 "the dashboard's charts.",
             )
     scope_filters = [make_filter(clause) for clause in filters[len(request_filters) :]]
-    return _with_fields(
+    for scope_filter in scope_filters:
+        # Filters the caller sent stay opt-in strict; these never are.
+        scope_filter._from_dashboard_scope = True
+    rewritten = _with_fields(
         request,
         filters=[*request_filters, *scope_filters],
         time_range=time_range,
         time_column=time_column,
     )
+    if constraints.time_range is not None and not isinstance(rewritten, Mapping):
+        rewritten._dashboard_scope_time_range = True
+    return rewritten
+
+
+def raise_for_unapplied_scope(
+    filters: Sequence[QueryDatasetFilter | GetTableFilter],
+    statuses: Sequence[QueryDatasetFilterStatus],
+    *,
+    request: QueryDatasetRequest | GetTableRequest,
+    time_column: str | None,
+) -> None:
+    """Refuse rows whose dashboard filters the engine did not report applied.
+
+    ``filters`` and ``statuses`` are parallel: each status is the engine's
+    verdict (``applied``, ``rejected`` or ``unresolved``) for the filter at the
+    same position. Only filters the scope rewrite added, and the time range it
+    narrowed, are checked; caller filters retain their tool's existing behavior.
+    A dataset Jinja template that removes an outer filter reports it as
+    unresolved, even when the template applies it internally. Read-only template
+    access leaves the outer filter applied.
+    Calls without a scope never carry the markers and are untouched.
+    """
+    time_scoped = bool(getattr(request, "_dashboard_scope_time_range", False))
+    unapplied = [
+        f"{status.col} {status.op} was {status.status}"
+        + (f" ({status.reason})" if status.reason else "")
+        for filter_, status in zip(filters, statuses, strict=True)
+        if status.status != "applied"
+        and (
+            getattr(filter_, "_from_dashboard_scope", False)
+            or (
+                time_scoped
+                and filter_.op == TEMPORAL_RANGE
+                and filter_.col == time_column
+            )
+        )
+    ]
+    if unapplied:
+        raise MCPDashboardFilterNotAppliedError(unapplied)
 
 
 def _as_clause(query_filter: Any) -> dict[str, Any]:

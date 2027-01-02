@@ -50,12 +50,17 @@ from superset.mcp_service.chart.response_preflight import (
     finalize_get_table_response,
 )
 from superset.mcp_service.chart.schemas import PerformanceMetadata
+from superset.mcp_service.dashboard_scope import (
+    MCPDashboardScopeError,
+    raise_for_unapplied_scope,
+)
 from superset.mcp_service.privacy import (
     DATA_MODEL_METADATA_ERROR_TYPE,
     requires_data_model_metadata_access,
     user_can_view_data_model_metadata,
 )
 from superset.mcp_service.semantic_layer.schemas import (
+    GetTableFilter,
     GetTableRequest,
     GetTableResponse,
     SemanticLayerError,
@@ -736,6 +741,43 @@ def _build_response(
     )
 
 
+def _refuse_unapplied_scope(
+    request: GetTableRequest,
+    query_result: dict[str, Any],
+    time_col: str | None,
+    datetime_columns: set[str],
+) -> None:
+    """Refuse rows when the engine did not apply a dashboard-scope filter.
+
+    Only a request the dashboard scope rewrote carries the markers checked
+    here; every other call returns without classifying anything.
+    """
+    from superset.mcp_service.dataset.tool.query_dataset import _filter_status
+
+    time_scoped = bool(getattr(request, "_dashboard_scope_time_range", False))
+    if not time_scoped and not any(
+        getattr(item, "_from_dashboard_scope", False) for item in request.filters
+    ):
+        return
+    effective = list(request.filters)
+    if request.time_range and time_col:
+        effective.append(
+            GetTableFilter(col=time_col, op="TEMPORAL_RANGE", val=request.time_range)
+        )
+    raise_for_unapplied_scope(
+        effective,
+        _filter_status(
+            effective,
+            query_result,
+            time_column=time_col,
+            effective_time_column=time_col,
+            datetime_columns=datetime_columns,
+        ),
+        request=request,
+        time_column=time_col,
+    )
+
+
 async def _run_get_table_query(
     request: GetTableRequest,
     ctx: Context,
@@ -839,6 +881,10 @@ async def _run_get_table_query(
 
     await ctx.report_progress(5, 5, "Formatting results")
     query_result = result["queries"][0]
+    if is_builtin:
+        _refuse_unapplied_scope(
+            request, query_result, resolved.time_col, resolved.temporal_columns
+        )
     response = _build_response(
         request,
         is_builtin,
@@ -1069,6 +1115,9 @@ async def _finalized_get_table(
     try:
         with limit_path("mcp"):
             response = await _get_table(request, ctx)
+    except MCPDashboardScopeError:
+        # A deliberate refusal reaches the caller as an error result.
+        raise
     except Exception:
         _log_semantic_table_failure(
             "Unhandled exception while querying a semantic table"

@@ -2234,11 +2234,13 @@ class QueryResult:  # pylint: disable=too-few-public-methods
         to_dttm: Optional[datetime] = None,
         sql_shifted_temporal_labels: set[str] | None = None,
         semantic_cache_status: Optional[str] = None,
+        removed_filters: Optional[list[str]] = None,
     ) -> None:
         self.df = df
         self.query = query
         self.duration = duration
         self.applied_template_filters = applied_template_filters or []
+        self.removed_filters = removed_filters
         self.applied_filter_columns = applied_filter_columns or []
         self.rejected_filter_columns = rejected_filter_columns or []
         self.status = status
@@ -2403,6 +2405,7 @@ class QueryStringExtended(NamedTuple):
     prequeries: list[str]
     sql: str
     sql_shifted_temporal_labels: set[str]
+    removed_filters: Optional[list[str]] = None
 
     @property
     def full_sql(self) -> str:
@@ -2420,6 +2423,7 @@ class SqlaQuery(NamedTuple):
     prequeries: list[str]
     sqla_query: Select
     sql_shifted_temporal_labels: set[str]
+    removed_filters: Optional[list[str]] = None
 
 
 WEEK_GRAINS = (
@@ -2935,6 +2939,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             sql = self.database.mutate_sql_based_on_config(sql)
         return QueryStringExtended(
             applied_template_filters=sqlaq.applied_template_filters,
+            removed_filters=sqlaq.removed_filters,
             applied_filter_columns=sqlaq.applied_filter_columns,
             rejected_filter_columns=sqlaq.rejected_filter_columns,
             labels_expected=sqlaq.labels_expected,
@@ -3220,6 +3225,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         return QueryResult(
             applied_template_filters=query_str_ext.applied_template_filters,
+            removed_filters=query_str_ext.removed_filters,
             applied_filter_columns=query_str_ext.applied_filter_columns,
             rejected_filter_columns=query_str_ext.rejected_filter_columns,
             status=status,
@@ -9665,6 +9671,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         return SqlaQuery(
             applied_template_filters=applied_template_filters,
+            removed_filters=removed_filters,
             cte=cte,
             applied_filter_columns=applied_filter_columns,
             rejected_filter_columns=rejected_filter_columns,

@@ -33,6 +33,7 @@ from pydantic import (
     field_validator,
     model_serializer,
     model_validator,
+    PrivateAttr,
     StrictBool,
 )
 from pydantic_core import PydanticCustomError
@@ -1632,6 +1633,9 @@ class QueryDatasetFilter(BaseModel):
         default=None,
         description="Filter value (omit for IS NULL/IS NOT NULL)",
     )
+    # Set by the dashboard-scope rewrite, never by a caller: the engine must
+    # report such a filter as applied or the call is refused.
+    _from_dashboard_scope: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def _validate_temporal_range_val(self) -> "QueryDatasetFilter":
@@ -1740,6 +1744,8 @@ class QueryDatasetRequest(QueryCacheControl):
             "the engine applied every filter. Use for reporting."
         ),
     )
+    # Set by the dashboard-scope rewrite when it narrowed time_range.
+    _dashboard_scope_time_range: bool = PrivateAttr(default=False)
 
     @field_validator("time_range")
     @classmethod

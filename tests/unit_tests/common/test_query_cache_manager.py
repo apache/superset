@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+import pytest
 from flask_caching import Cache
 
 from superset.app import SupersetApp
@@ -158,3 +159,34 @@ def test_cache_hit_written_before_the_timeout_was_stored() -> None:
 
     assert result.is_cached is True
     assert result.cache_timeout is None
+
+
+@pytest.mark.parametrize("removed_filters", [None, [], ["region"]])
+def test_removed_filters_survive_query_cache_round_trip(
+    app: SupersetApp, tmp_path: Path, removed_filters: list[str] | None
+) -> None:
+    """Cache hits preserve removal evidence, including unknown legacy evidence."""
+    cache = Cache(
+        config={"CACHE_TYPE": "FileSystemCache", "CACHE_DIR": str(tmp_path / "cache")}
+    )
+    cache.init_app(app)
+    with patch(
+        "superset.common.utils.query_cache_manager._cache",
+        {CacheRegion.DEFAULT: cache, CacheRegion.DATA: cache},
+    ):
+        QueryCacheManager().set_query_result(
+            key="template-filters",
+            query_result=QueryResult(
+                df=pd.DataFrame({"region": ["east"]}),
+                query="",
+                duration=timedelta(0),
+                applied_template_filters=["region"],
+                removed_filters=removed_filters,
+            ),
+            timeout=300,
+            region=CacheRegion.DATA,
+        )
+        loaded = QueryCacheManager.get(key="template-filters", region=CacheRegion.DATA)
+    assert loaded.is_cached
+    assert loaded.applied_template_filters == ["region"]
+    assert loaded.removed_filters == removed_filters

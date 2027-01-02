@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With a dashboard filter scope active (`X-Superset-Dashboard-Scope`), the MCP
+  `query_dataset` and `get_table` tools now refuse to return rows unless the
+  query engine reports each dashboard filter as applied. A virtual dataset whose
+  Jinja template removes an outer filter previously returned rows without that
+  filter; it now fails with a `filter_not_applied` tool error. Read-only template
+  access that keeps the outer predicate is allowed. Filters the
+  caller sends to `query_dataset` keep `strict_filters` as an opt-in.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
@@ -97,6 +105,7 @@ assists people when migrating to a new version.
   numbers, which clients using `JSON.parse` rounded and which SQL Lab failed to
   display. API clients that read these nested values as numbers should accept
   strings for out-of-range integers.
+
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
