@@ -41,6 +41,8 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException
+from superset.common.utils.query_cache_manager import QueryCacheManager
+from superset.constants import CacheRegion
 from superset.exceptions import (
     OAuth2Error,
     OAuth2RedirectError,
@@ -704,34 +706,41 @@ def _with_query_post_processing(
         return response
     response.truncated = combine_truncation(verdicts)
     response.limit_reached = any(reached)
-    response.insights.extend(
-        _coverage_insights(response.truncated, reached, insight_limits)
-    )
+    response.insights.extend(_coverage_insights(verdicts, reached, insight_limits))
     return response
 
 
 def _coverage_insights(
-    truncated: bool | None, reached: list[bool], limits: list[int | None]
+    verdicts: list[bool | None], reached: list[bool], limits: list[int | None]
 ) -> list[str]:
-    """Distinguish proven limit hits from missing completeness evidence."""
-    if any(reached):
+    """Keep each layer's confirmed cut separate from an unverified full page."""
+    insights: list[str] = []
+    for verdict in (True, None):
         hit_limits = sorted(
-            {lim for lim, hit in zip(limits, reached, strict=False) if hit and lim}
+            {
+                lim
+                for lim, hit, truncated in zip(limits, reached, verdicts, strict=False)
+                if hit and truncated is verdict and lim
+            }
         )
-        shown = ", ".join(map(str, hit_limits)) or "unverified"
-        return [
-            f"Result reached the row limit ({shown}); more rows may exist. "
-            "Re-read with a higher limit before ranking or narrowing."
-            if truncated is None
-            else f"More rows matched than the row limit ({shown}); the result "
-            "is cut. Re-read with a higher limit before ranking or narrowing."
-        ]
-    elif truncated is None:
-        return [
+        if any(
+            hit and truncated is verdict
+            for hit, truncated in zip(reached, verdicts, strict=False)
+        ):
+            shown = ", ".join(map(str, hit_limits)) or "unverified"
+            insights.append(
+                f"Result reached the row limit ({shown}); more rows may exist. "
+                "Re-read with a higher limit before ranking or narrowing."
+                if verdict is None
+                else f"More rows matched than the row limit ({shown}); the result "
+                "is cut. Re-read with a higher limit before ranking or narrowing."
+            )
+    if not any(reached) and None in verdicts:
+        insights.append(
             "Result completeness is unknown: input row counts are unavailable "
             "after post-processing. Do not assume all matching rows were used."
-        ]
-    return []
+        )
+    return insights
 
 
 def _query_limit_reached(
@@ -876,6 +885,19 @@ def _drop_chart_probe_rows(
     payloads = dict.get(result, "queries") if type(result) is dict else None
     if type(payloads) is not list:
         return probes
+    if (
+        probes
+        and getattr(query_context, "force", False) is True
+        and query_result_failure(result, temporal_json_numbers=True) is None
+    ):
+        # A forced probe refreshes a different key. Retire the original key only
+        # after success, so the next ordinary read cannot resurrect stale rows.
+        for index in probes:
+            if index < len(queries):
+                QueryCacheManager.delete(
+                    query_context.query_cache_key(queries[index]),
+                    region=CacheRegion.DATA,
+                )
     return {
         index: probe._replace(
             hit=index < len(payloads)

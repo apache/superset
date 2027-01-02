@@ -32,8 +32,10 @@ assists people when migrating to a new version.
   `get_chart_data` `row_count` now counts the
   rows it returns. `execute_sql` runs an explicit `limit` as `limit + 1` (the
   extra row is never returned), so query history shows that limit. A probed
-  chart or table query is cached under its own key (limit + 1), so MCP reads no
-  longer reuse a result the UI cached for the same chart, and the reverse.
+  chart or table query is cached under its own key (limit + 1).
+  Warm chart results are reused without a probe, including UI-cached results;
+  a full cached page reports `truncated: null`. A successful forced probe
+  invalidates the original-limit entry so later reads cannot return stale rows.
 - MCP `get_table`, `get_chart_data`, `get_chart_preview` and
   `get_dashboard_data` report `filter_status` per requested filter from the
   engine payload and accept `strict_filters`; `get_dashboard_data` applies

@@ -2354,8 +2354,10 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   `limit_reached` without evidence that a limit was reached. The response
   `row_limit` is the smaller of the query limit and any output slice limit;
   slicing a known-complete result preserves its pre-slice `total_rows`.
-  The extra row changes the cache key, so reading a
-  chart after rendering its dashboard can trigger a fresh warehouse query.
+  Warm chart results are reused without a probe, including UI-cached results;
+  a full cached page reports `truncated: null`. On a cache miss, eligible
+  queries use a separate probe cache key (limit + 1). A successful forced probe
+  invalidates the original-limit entry so later reads cannot return stale rows.
 - `get_dashboard_data` reports `fetch_row_limit` and `sample_rows_limit` per
   chart. Its `truncated` flag is also true when input coverage is unverified.
   Collapsing operations can still have verified coverage when the engine reports

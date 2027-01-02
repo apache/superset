@@ -8629,3 +8629,97 @@ def test_collapsed_query_insight_reports_input_limit_not_output_slice(
     assert response.total_rows is None
     assert any("row limit (100)" in item for item in response.insights)
     assert not any("row limit (3)" in item for item in response.insights)
+
+
+@pytest.mark.parametrize("force", [True, False])
+def test_probe_refresh_does_not_resurrect_warm_rows(force: bool) -> None:
+    """A warm -> forced probe -> ordinary read never returns the old page."""
+    from unittest.mock import patch
+
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+    from superset.constants import CacheRegion
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _drop_chart_probe_rows,
+        _install_row_probes,
+    )
+
+    cache = {"limit-3": [{"value": "old"}] * 3}
+    fresh = [{"value": "new"}] * 4
+    query = SimpleNamespace(row_limit=3)
+    context: SimpleNamespace = SimpleNamespace(
+        queries=[query],
+        force=False,
+        query_cache_key=lambda q: f"limit-{q.row_limit}",
+        is_result_cached=lambda q: not context.force
+        and context.query_cache_key(q) in cache,
+    )
+
+    def read() -> list[dict[str, str]]:
+        """Run the probe lifecycle around a keyed result cache."""
+        probes = _install_row_probes(context)
+        key = context.query_cache_key(query)
+        if context.force or key not in cache:
+            cache[key] = fresh[: query.row_limit]
+        result = {"queries": [{"data": list(cache[key])}]}
+        _drop_chart_probe_rows(context, result, probes)
+        return result["queries"][0]["data"]
+
+    def delete(key: str, region: CacheRegion) -> None:
+        """Delete only from the chart data region."""
+        assert region == CacheRegion.DATA
+        cache.pop(key, None)
+
+    with patch.object(QueryCacheManager, "delete", side_effect=delete):
+        assert read() == [{"value": "old"}] * 3
+        context.force = force
+        expected = [{"value": "new" if force else "old"}] * 3
+        assert read() == expected
+        context.force = False
+        assert read() == expected
+
+
+def test_mixed_coverage_insights_name_only_confirmed_cut() -> None:
+    """A full warm layer is not evidence that it dropped matching rows."""
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _RowProbe,
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[{}] * 3, insights=[])
+    context = SimpleNamespace(
+        queries=[SimpleNamespace(row_limit=3), SimpleNamespace(row_limit=5)]
+    )
+    _with_query_post_processing(
+        response,
+        context,
+        [{"data": [{}] * 3}, {"data": [{}] * 5}],
+        probes={1: _RowProbe(5, 6, True)},
+    )
+    assert response.truncated is True
+    confirmed = [s for s in response.insights if "More rows matched" in s]
+    assert len(confirmed) == 1
+    assert "row limit (5)" in confirmed[0]
+    assert any("row limit (3); more rows may exist" in s for s in response.insights)
+
+
+def test_failed_probe_preserves_original_cache_entry() -> None:
+    """A failed refresh must not discard the last successful cached page."""
+    from unittest.mock import patch
+
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _drop_chart_probe_rows,
+        _install_row_probes,
+    )
+
+    query = SimpleNamespace(row_limit=3)
+    context = SimpleNamespace(
+        queries=[query], force=True, is_result_cached=lambda q: False
+    )
+    probes = _install_row_probes(context)
+    with patch.object(QueryCacheManager, "delete") as delete:
+        _drop_chart_probe_rows(
+            context, {"queries": [{"error": "query failed", "data": []}]}, probes
+        )
+    delete.assert_not_called()
+    assert query.row_limit == 3

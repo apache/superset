@@ -362,8 +362,9 @@ async def test_cancellation_kills_the_browser_and_releases_the_slot(
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await wait_until(lambda: process.poll() is not None)
-        await wait_until(lambda: png_capture.admission._active == 0)
+        # Exit must precede the capture timeout; startup keeps its longer allowance.
+        await wait_until(lambda: process.poll() is not None, timeout=5)
+        await wait_until(lambda: png_capture.admission._active == 0, timeout=5)
 
 
 def test_kill_before_launch_registers_still_kills_the_browser() -> None:
@@ -753,8 +754,9 @@ async def test_client_cancel_through_the_tool_wrapper_kills_the_browser(
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await wait_until(lambda: process.poll() is not None)
-        await wait_until(lambda: png_capture.admission._active == 0)
+        # Exit must precede the capture timeout; startup keeps its longer allowance.
+        await wait_until(lambda: process.poll() is not None, timeout=5)
+        await wait_until(lambda: png_capture.admission._active == 0, timeout=5)
 
 
 @pytest.mark.parametrize("launch_stall", [0, 0.6])
