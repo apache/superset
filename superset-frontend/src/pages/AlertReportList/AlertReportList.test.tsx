@@ -545,6 +545,9 @@ test('read-only users do not see delete and bulk select controls', async () => {
   // No delete action buttons
   expect(screen.queryAllByTestId('delete-action')).toHaveLength(0);
 
+  // No duplicate action buttons
+  expect(screen.queryAllByTestId('duplicate-action')).toHaveLength(0);
+
   // No bulk select toggle
   expect(screen.queryByTestId('bulk-select-toggle')).not.toBeInTheDocument();
 
@@ -562,6 +565,44 @@ test('empty API result shows empty state', async () => {
   renderAlertList();
 
   expect(await screen.findByText(/no alerts yet/i)).toBeInTheDocument();
+});
+
+test('duplicate action calls duplicate API and shows success toast', async () => {
+  fetchMock.post(
+    'glob:*/api/v1/report/*/duplicate',
+    {
+      id: 99,
+      result: {
+        id: 99,
+        name: 'Weekly Sales Alert (copy)',
+        type: 'Alert',
+        active: false,
+      },
+    },
+    { name: 'duplicate-report' },
+  );
+  const addSuccessToast = jest.fn();
+
+  renderAlertList({ addSuccessToast });
+  await screen.findByText('Weekly Sales Alert');
+
+  // Duplicate is offered for alerts the user can edit.
+  const duplicateButtons = screen.getAllByTestId('duplicate-action');
+  expect(duplicateButtons.length).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(duplicateButtons[0]);
+
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls('duplicate-report')).toHaveLength(1);
+  });
+  expect(fetchMock.callHistory.calls('duplicate-report')[0].url).toMatch(
+    /\/report\/\d+\/duplicate/,
+  );
+  await waitFor(() => {
+    expect(addSuccessToast).toHaveBeenCalledWith(
+      expect.stringContaining('Weekly Sales Alert (copy)'),
+    );
+  });
 });
 
 test('trigger-now action calls execute API for owned alert', async () => {

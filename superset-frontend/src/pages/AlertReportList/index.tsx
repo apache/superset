@@ -201,6 +201,7 @@ function AlertActionsCell({
   user,
   onEdit,
   onDelete,
+  onDuplicate,
   onExecute,
 }: {
   alert: AlertObject;
@@ -210,6 +211,7 @@ function AlertActionsCell({
   user: AlertListProps['user'];
   onEdit: (alert: AlertObject) => void;
   onDelete: (alert: AlertObject) => void;
+  onDuplicate: (alert: AlertObject) => void;
   onExecute: (alert: AlertObject) => void;
 }) {
   const history = useHistory();
@@ -249,6 +251,15 @@ function AlertActionsCell({
           placement: 'bottom',
           icon: 'ThunderboltOutlined',
           onClick: () => onExecute(alert),
+        }
+      : null,
+    allowEdit && canEdit
+      ? {
+          label: 'duplicate-action',
+          tooltip: t('Duplicate'),
+          placement: 'bottom',
+          icon: 'CopyOutlined',
+          onClick: () => onDuplicate(alert),
         }
       : null,
     allowEdit && canDelete
@@ -414,6 +425,27 @@ function AlertList({
     );
   };
 
+  const handleAlertDuplicate = useCallback(
+    ({ id, name }: AlertObject) => {
+      SupersetClient.post({
+        endpoint: `/api/v1/report/${id}/duplicate`,
+      }).then(
+        ({ json }) => {
+          refreshData();
+          addSuccessToast(
+            t('Duplicated: %s (created inactive)', json?.result?.name ?? name),
+          );
+        },
+        createErrorHandler(errMsg =>
+          addDangerToast(
+            t('There was an issue duplicating %s: %s', name, errMsg),
+          ),
+        ),
+      );
+    },
+    [addDangerToast, addSuccessToast, refreshData],
+  );
+
   const handleBulkAlertDelete = async (alertsToDelete: AlertObject[]) => {
     try {
       const { message } = await deleteAlerts(
@@ -496,6 +528,7 @@ function AlertList({
         user={user}
         onEdit={handleAlertEdit}
         onDelete={setCurrentAlertDeleting}
+        onDuplicate={handleAlertDuplicate}
         onExecute={handleExecuteReport}
       />
     ),
@@ -505,6 +538,7 @@ function AlertList({
       userSubjects,
       user,
       handleAlertEdit,
+      handleAlertDuplicate,
       handleExecuteReport,
     ],
   );

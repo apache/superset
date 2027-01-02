@@ -7016,6 +7016,10 @@ msgstr ""
 msgid "Duplicate tab"
 msgstr ""
 
+#, python-format
+msgid "Duplicated: %s (created inactive)"
+msgstr ""
+
 msgid "Duration"
 msgstr ""
 
@@ -13581,6 +13585,9 @@ msgid "Report Schedule could not be updated."
 msgstr ""
 
 msgid "Report Schedule delete failed."
+msgstr ""
+
+msgid "Report Schedule duplicate failed."
 msgstr ""
 
 msgid "Report Schedule execute now failed."

@@ -55,6 +55,7 @@ from superset.reports.models import (
 )
 from superset.reports.logs.api import ReportExecutionLogRestApi
 from superset.tasks.types import ExecutorType, FixedExecutor
+from superset.tasks.utils import get_executor
 from superset.utils.database import get_example_database
 from superset.utils import json
 from tests.integration_tests.base_tests import SupersetTestCase
@@ -3422,6 +3423,298 @@ class TestReportSchedulesApi(SupersetTestCase):
         data = json.loads(rv.data.decode("utf-8"))
         assert "Celery" in data["message"]
         assert "broker" in data["message"].lower()
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_duplicate_alert_schedule(self) -> None:
+        """
+        ReportSchedule Api: Test duplicating an alert copies its
+        configuration, recipients and editors, resets execution state and
+        creates the copy inactive
+        """
+        admin_user = self.get_user(ADMIN_USERNAME)
+        alpha_user = self.get_user("alpha")
+        chart = db.session.query(Slice).first()
+        original = insert_report_schedule(
+            type=ReportScheduleType.ALERT,
+            name="dup_alert",
+            crontab="0 9 * * *",
+            timezone="Asia/Kolkata",
+            sql="SELECT 1",
+            description="duplicate me",
+            chart=chart,
+            database=get_example_database(),
+            editors=_subjects_for_users([admin_user, alpha_user]),
+            validator_type="operator",
+            validator_config_json='{"op": ">", "threshold": 1}',
+            recipients=[
+                ReportRecipients(
+                    type=ReportRecipientType.EMAIL,
+                    recipient_config_json='{"target": "a@example.com"}',
+                ),
+                ReportRecipients(
+                    type=ReportRecipientType.SLACKV2,
+                    recipient_config_json='{"target": "#alerts"}',
+                ),
+            ],
+            logs=[
+                ReportExecutionLog(
+                    scheduled_dttm=datetime(2026, 1, 1),
+                    state=ReportState.ERROR,
+                    error_message="boom",
+                )
+            ],
+            extra={"dashboard": {"anchor": "tab1"}},
+            retry_on_failure=True,
+            retry_max_attempts=5,
+        )
+        original.active = True
+        original.context_markdown = "context"
+        original.email_subject = "subject"
+        original.last_state = ReportState.ERROR
+        original.last_eval_dttm = datetime(2026, 1, 1)
+        original.last_value = 42.0
+        original.last_value_row_json = '{"value": 42}'
+        original.retry_attempt = 2
+        original.retry_scheduled_dttm = datetime(2026, 1, 2)
+        original.execution_owner = "owner-token"
+        original.execution_window = datetime(2026, 1, 1)
+        db.session.commit()
+
+        self.login(ADMIN_USERNAME)
+        rv = self.client.post(f"api/v1/report/{original.id}/duplicate")
+        assert rv.status_code == 201
+        data = json.loads(rv.data.decode("utf-8"))
+        assert data["result"]["name"] == "dup_alert (copy)"
+        assert data["result"]["active"] is False
+
+        duplicate = db.session.get(ReportSchedule, data["id"])
+        assert duplicate is not None
+        assert duplicate.id != original.id
+        assert duplicate.type == ReportScheduleType.ALERT
+        assert duplicate.active is False
+        assert duplicate.crontab == original.crontab
+        assert duplicate.timezone == "Asia/Kolkata"
+        assert duplicate.sql == "SELECT 1"
+        assert duplicate.description == "duplicate me"
+        assert duplicate.context_markdown == "context"
+        assert duplicate.email_subject == "subject"
+        assert duplicate.chart_id == original.chart_id
+        assert duplicate.database_id == original.database_id
+        assert duplicate.validator_type == "operator"
+        assert duplicate.validator_config_json == '{"op": ">", "threshold": 1}'
+        assert duplicate.extra == {"dashboard": {"anchor": "tab1"}}
+        assert duplicate.retry_on_failure is True
+        assert duplicate.retry_max_attempts == 5
+        assert duplicate.creation_method == ReportCreationMethod.ALERTS_REPORTS
+        # Recipients and editors are copied, recipients as new rows.
+        assert {r.type for r in duplicate.recipients} == {
+            ReportRecipientType.EMAIL,
+            ReportRecipientType.SLACKV2,
+        }
+        assert {r.recipient_config_json for r in duplicate.recipients} == {
+            '{"target": "a@example.com"}',
+            '{"target": "#alerts"}',
+        }
+        assert {r.id for r in duplicate.recipients}.isdisjoint(
+            {r.id for r in original.recipients}
+        )
+        assert {e.id for e in duplicate.editors} == {e.id for e in original.editors}
+        # Execution state and logs do not carry over.
+        assert duplicate.last_state == ReportState.NOOP
+        assert duplicate.last_eval_dttm is None
+        assert duplicate.last_value is None
+        assert duplicate.last_value_row_json is None
+        assert duplicate.retry_attempt == 0
+        assert duplicate.retry_scheduled_dttm is None
+        assert duplicate.execution_owner is None
+        assert duplicate.execution_window is None
+        assert duplicate.logs == []
+        # The original is untouched.
+        db.session.refresh(original)
+        assert original.active is True
+        assert original.last_state == ReportState.ERROR
+
+        # A second duplicate of the same schedule gets a numbered name.
+        rv = self.client.post(f"api/v1/report/{original.id}/duplicate")
+        assert rv.status_code == 201
+        data = json.loads(rv.data.decode("utf-8"))
+        assert data["result"]["name"] == "dup_alert (copy 2)"
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_duplicate_report_schedule_same_name_other_type(self) -> None:
+        """
+        ReportSchedule Api: Test duplicating a report whose name matches an
+        alert (uniqueness is per name + type)
+        """
+        admin_user = self.get_user(ADMIN_USERNAME)
+        chart = db.session.query(Slice).first()
+        alert = insert_report_schedule(
+            type=ReportScheduleType.ALERT,
+            name="dup_same_name",
+            crontab="0 9 * * *",
+            editors=_subjects_for_users([admin_user]),
+        )
+        report = insert_report_schedule(
+            type=ReportScheduleType.REPORT,
+            name="dup_same_name",
+            crontab="0 10 * * *",
+            chart=chart,
+            editors=_subjects_for_users([admin_user]),
+            report_format=ReportDataFormat.CSV,
+        )
+        report.active = True
+        db.session.commit()
+
+        self.login(ADMIN_USERNAME)
+        rv = self.client.post(f"api/v1/report/{alert.id}/duplicate")
+        assert rv.status_code == 201
+        rv = self.client.post(f"api/v1/report/{report.id}/duplicate")
+        assert rv.status_code == 201
+        data = json.loads(rv.data.decode("utf-8"))
+        assert data["result"]["name"] == "dup_same_name (copy)"
+        duplicate = db.session.get(ReportSchedule, data["id"])
+        assert duplicate.type == ReportScheduleType.REPORT
+        assert duplicate.active is False
+        assert duplicate.report_format == ReportDataFormat.CSV
+        assert duplicate.chart_id == chart.id
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    @pytest.mark.usefixtures("create_alpha_users")
+    def test_duplicate_report_schedule_not_editor(self) -> None:
+        """
+        ReportSchedule Api: Test duplicate forbidden for a non-editor who
+        otherwise has write permission
+        """
+        report_schedule = (
+            db.session.query(ReportSchedule)
+            .filter(ReportSchedule.name == "name2")
+            .one_or_none()
+        )
+        assert report_schedule is not None
+
+        self.login(username="alpha2", password="password")  # noqa: S106
+        rv = self.client.post(f"api/v1/report/{report_schedule.id}/duplicate")
+        assert rv.status_code == 403
+        assert (
+            db.session.query(ReportSchedule)
+            .filter(ReportSchedule.name == "name2 (copy)")
+            .one_or_none()
+            is None
+        )
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_duplicate_report_schedule_not_found(self) -> None:
+        """
+        ReportSchedule Api: Test duplicate report schedule not found
+        """
+        self.login(ADMIN_USERNAME)
+        rv = self.client.post("api/v1/report/9999999/duplicate")
+        assert rv.status_code == 404
+
+    @with_feature_flags(ALERT_REPORT_DYNAMIC_EXECUTOR=True)
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_duplicate_report_schedule_executor(self) -> None:
+        """
+        ReportSchedule Api: Test an admin duplicate preserves the executor
+        while a non-admin editor's duplicate runs as that editor instead of
+        another user
+        """
+        admin_user = self.get_user(ADMIN_USERNAME)
+        alpha_user = self.get_user("alpha")
+        original = insert_report_schedule(
+            type=ReportScheduleType.ALERT,
+            name="dup_executor",
+            crontab="0 9 * * *",
+            sql="SELECT 1",
+            database=get_example_database(),
+            editors=_subjects_for_users([admin_user, alpha_user]),
+        )
+        original.run_as_type = ExecutorType.FIXED_USER
+        original.run_as_fk = admin_user.id
+        original.run_alert_query_as_type = ExecutorType.FIXED_USER
+        original.run_alert_query_as_fk = admin_user.id
+        db.session.commit()
+
+        # Admin duplicating preserves the configured executor exactly.
+        self.login(ADMIN_USERNAME)
+        rv = self.client.post(f"api/v1/report/{original.id}/duplicate")
+        assert rv.status_code == 201
+        admin_copy = db.session.get(
+            ReportSchedule, json.loads(rv.data.decode("utf-8"))["id"]
+        )
+        assert admin_copy.run_as_type == ExecutorType.FIXED_USER
+        assert admin_copy.run_as_fk == admin_user.id
+        assert admin_copy.run_alert_query_as_fk == admin_user.id
+
+        # A non-admin editor cannot mint a schedule running as the admin:
+        # the copy runs as the editor and the query executor inherits it.
+        self.logout()
+        self.login(username="alpha")
+        rv = self.client.post(f"api/v1/report/{original.id}/duplicate")
+        assert rv.status_code == 201
+        alpha_copy = db.session.get(
+            ReportSchedule, json.loads(rv.data.decode("utf-8"))["id"]
+        )
+        assert alpha_copy.run_as_type == ExecutorType.FIXED_USER
+        assert alpha_copy.run_as_fk == alpha_user.id
+        assert alpha_copy.run_alert_query_as_type is None
+        assert alpha_copy.run_alert_query_as_fk is None
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_duplicate_by_admin_not_an_editor_subject(self) -> None:
+        """
+        ReportSchedule Api: Test an admin who is not an editor subject of
+        the original is added as an editor of the copy, so the typed
+        EDITOR executor (the ALERT_REPORTS_EXECUTORS default) resolves to
+        the copy's creator/modifier once it is activated
+        """
+        admin_user = self.get_user(ADMIN_USERNAME)
+        alpha_user = self.get_user("alpha")
+        original = insert_report_schedule(
+            type=ReportScheduleType.ALERT,
+            name="dup_admin_not_editor",
+            crontab="0 9 * * *",
+            sql="SELECT 1",
+            database=get_example_database(),
+            editors=_subjects_for_users([alpha_user]),
+        )
+        db.session.commit()
+
+        self.login(ADMIN_USERNAME)
+        rv = self.client.post(f"api/v1/report/{original.id}/duplicate")
+        assert rv.status_code == 201
+        duplicate = db.session.get(
+            ReportSchedule, json.loads(rv.data.decode("utf-8"))["id"]
+        )
+        assert duplicate is not None
+        assert {e.id for e in duplicate.editors} == {
+            e.id for e in _subjects_for_users([alpha_user, admin_user])
+        }
+        assert get_executor(executors=[ExecutorType.EDITOR], model=duplicate) == (
+            ExecutorType.EDITOR,
+            ADMIN_USERNAME,
+        )
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_duplicate_report_schedule_long_name(self) -> None:
+        """
+        ReportSchedule Api: Test duplicating a schedule with a maximum
+        length name truncates the base so the copy name fits the column
+        """
+        admin_user = self.get_user(ADMIN_USERNAME)
+        original = insert_report_schedule(
+            type=ReportScheduleType.REPORT,
+            name="x" * 150,
+            crontab="0 9 * * *",
+            editors=_subjects_for_users([admin_user]),
+        )
+
+        self.login(ADMIN_USERNAME)
+        rv = self.client.post(f"api/v1/report/{original.id}/duplicate")
+        assert rv.status_code == 201
+        data = json.loads(rv.data.decode("utf-8"))
+        assert len(data["result"]["name"]) == 150
+        assert data["result"]["name"].endswith(" (copy)")
 
     @pytest.fixture
     def executor_access_dashboards(self) -> Iterator[None]:
