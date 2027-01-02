@@ -665,6 +665,10 @@ def _is_select_into_variable(select: exp.Select, dialect: Dialect) -> bool:
     )
 
 
+# Join sides whose joined table keeps its rows when the ON clause is false.
+PRESERVING_JOIN_SIDES = frozenset({"RIGHT", "FULL"})
+
+
 class RLSMethod(enum.Enum):
     """
     Methods for enforcing RLS.
@@ -772,17 +776,9 @@ class RLSAsPredicateTransformer(RLSTransformer):
             column.set("table", qualifier.copy())
 
         if isinstance(target.parent, exp.From):
-            select = target.parent.parent
-            if where := select.args.get("where"):
-                predicate = exp.And(
-                    this=predicate,
-                    expression=exp.Paren(this=where.this),
-                )
-            select.set("where", exp.Where(this=predicate))
-
+            self._add_to_where(target.parent.parent, predicate)
         elif isinstance(target.parent, exp.Join):
-            self._add_predicate_to_join(target.parent, predicate)
-
+            self._apply_to_join(target.parent, predicate)
         else:
             raise ValueError(
                 "Cannot apply a predicate to a table read outside FROM or JOIN"
@@ -791,21 +787,46 @@ class RLSAsPredicateTransformer(RLSTransformer):
         return node
 
     @staticmethod
-    def _add_predicate_to_join(join: exp.Join, predicate: exp.Expression) -> None:
-        """
-        AND the RLS predicate into a join's ON condition.
-        """
-        if on := join.args.get("on"):
-            predicate = exp.And(
-                this=predicate,
-                expression=exp.Paren(this=on),
+    def _add_to_where(query: exp.Expression, predicate: exp.Expression) -> None:
+        """AND ``predicate`` onto ``query``'s WHERE, or add one if absent."""
+        if not isinstance(query, (exp.Select, exp.Update, exp.Delete)):
+            raise ValueError(
+                "Cannot apply a predicate to a node without a WHERE clause"
             )
-        # A join with no condition parses as a CROSS JOIN, which cannot take
-        # an ON clause in most dialects. Filtering a cross join on the
-        # predicate is the same as an inner join on it.
-        if (join.args.get("kind") or "").upper() == "CROSS":
-            join.set("kind", None)
-        join.set("on", predicate)
+        if where := query.args.get("where"):
+            predicate = exp.And(this=predicate, expression=exp.Paren(this=where.this))
+        query.set("where", exp.Where(this=predicate))
+
+    def _apply_to_join(self, join: exp.Join, predicate: exp.Expression) -> None:
+        """Attach ``predicate`` to a joined table, honouring the join side.
+
+        INNER and LEFT joins keep the predicate in ON. A RIGHT join preserves the
+        joined table's rows whatever ON evaluates to, so the predicate goes to the
+        query's WHERE, which matches filtering the table first only while no later
+        RIGHT or FULL join can null-extend those rows. FULL joins and those later
+        joins are refused rather than given a predicate that changes results.
+        """
+        if join.side not in PRESERVING_JOIN_SIDES:
+            if on := join.args.get("on"):
+                predicate = exp.And(this=predicate, expression=exp.Paren(this=on))
+            # A join with no condition parses as a CROSS JOIN, which cannot take
+            # an ON clause in most dialects. Filtering a cross join on the
+            # predicate is the same as an inner join on it.
+            if (join.args.get("kind") or "").upper() == "CROSS":
+                join.set("kind", None)
+            join.set("on", predicate)
+            return
+
+        owner = join.parent
+        if join.side == "FULL" or any(
+            later.side in PRESERVING_JOIN_SIDES
+            for later in owner.args.get("joins", [])[join.index + 1 :]
+        ):
+            raise ValueError(
+                "Cannot apply a predicate to a table on the preserved side of "
+                "this outer join"
+            )
+        self._add_to_where(owner, predicate)
 
 
 class RLSAsSubqueryTransformer(RLSTransformer):

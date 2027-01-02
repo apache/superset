@@ -8515,6 +8515,72 @@ WHERE
   1 = 1
             """.strip(),
         ),
+        # On a RIGHT join the joined table is on the preserved side, so its rows
+        # survive an ON clause that evaluates false. The predicate must go to the
+        # enclosing WHERE to actually constrain those rows.
+        (
+            "SELECT * FROM table RIGHT JOIN other_table ON table.id = other_table.id",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+RIGHT JOIN other_table
+  ON table.id = other_table.id
+WHERE
+  other_table.id = 42
+            """.strip(),
+        ),
+        # A later LEFT join cannot null-extend the RIGHT-joined table, so the
+        # predicate still goes to the WHERE.
+        (
+            "SELECT * FROM table RIGHT JOIN other_table "
+            "ON table.id = other_table.id LEFT JOIN third ON third.id = table.id",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+RIGHT JOIN other_table
+  ON table.id = other_table.id
+LEFT JOIN third
+  ON third.id = table.id
+WHERE
+  other_table.id = 42
+            """.strip(),
+        ),
+        # A RIGHT join with an existing WHERE: the predicate is ANDed onto it.
+        (
+            "SELECT * FROM table RIGHT JOIN other_table "
+            "ON table.id = other_table.id WHERE table.x > 0",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+RIGHT JOIN other_table
+  ON table.id = other_table.id
+WHERE
+  other_table.id = 42 AND (
+    table.x > 0
+  )
+            """.strip(),
+        ),
+        # A LEFT join already constrains the joined (right-hand) table through ON,
+        # so placement is unchanged: the predicate stays on the ON clause.
+        (
+            "SELECT * FROM table LEFT JOIN other_table ON table.id = other_table.id",
+            {Table("other_table", "schema1", "catalog1"): "id = 42"},
+            """
+SELECT
+  *
+FROM table
+LEFT JOIN other_table
+  ON other_table.id = 42 AND (
+    table.id = other_table.id
+  )
+            """.strip(),
+        ),
         (
             "SELECT * FROM (SELECT * FROM other_table)",
             {Table("other_table", "schema1", "catalog1"): "id = 42"},
@@ -8766,6 +8832,68 @@ def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) ->
     """
     statement = SQLStatement(sql, engine)
     with pytest.raises(ValueError, match=message):
+        statement.apply_rls(
+            None,
+            None,
+            {Table("a"): [parse_one("r = 1")]},
+            RLSMethod.AS_PREDICATE,
+        )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "SELECT * FROM t1 FULL JOIN a ON t1.id = a.id",
+            id="full-join",
+        ),
+        pytest.param(
+            "SELECT count(*) FROM t1 FULL OUTER JOIN a ON t1.id = a.id",
+            id="full-join-aggregate",
+        ),
+        pytest.param(
+            "SELECT * FROM t1 RIGHT JOIN a ON t1.id = a.id RIGHT JOIN c ON c.id = a.id",
+            id="right-then-right",
+        ),
+        pytest.param(
+            "SELECT * FROM t1 RIGHT JOIN a ON t1.id = a.id FULL JOIN c ON c.id = a.id",
+            id="right-then-full",
+        ),
+        pytest.param(
+            "SELECT * FROM (t1 RIGHT JOIN a ON t1.id = a.id)",
+            id="parenthesised-right",
+        ),
+        pytest.param(
+            "SELECT * FROM (t1 FULL JOIN a ON t1.id = a.id)",
+            id="parenthesised-full",
+        ),
+        pytest.param(
+            "SELECT * FROM t1 JOIN (c RIGHT JOIN a ON c.id = a.id) ON t1.id = c.id",
+            id="nested-right",
+        ),
+        pytest.param(
+            "UPDATE t1 SET x = a.y FROM c RIGHT JOIN a ON c.id = a.id "
+            "WHERE t1.id = a.id",
+            id="update-from-right",
+        ),
+        pytest.param(
+            "DELETE FROM t1 USING c RIGHT JOIN a ON c.id = a.id WHERE t1.id = a.id",
+            id="delete-using-right",
+        ),
+        pytest.param(
+            "MERGE INTO t1 USING (c RIGHT JOIN a ON c.id = a.id) ON t1.id = a.id "
+            "WHEN MATCHED THEN UPDATE SET x = 1",
+            id="merge-using-right",
+        ),
+    ],
+)
+def test_rls_predicate_unplaceable_outer_join(sql: str) -> None:
+    """
+    A table on the preserved side of an outer join whose WHERE placement would be
+    dropped or would change results is an error rather than a mis-filtered read.
+    """
+    statement = SQLStatement(sql, "postgresql")
+    with pytest.raises(ValueError, match="preserved side|without a WHERE"):
         statement.apply_rls(
             None,
             None,
