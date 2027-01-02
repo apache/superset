@@ -99,6 +99,7 @@ from superset.common.grouping_sets import (
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
     get_dataset_now,
+    get_dataset_zone,
     get_offset_custom_or_inherit,
     get_since_until_from_query_object,
     get_since_until_from_temporal_filter,
@@ -3997,6 +3998,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 column=str(flt.get("col")),
                                 time_shift=offset,
                                 now=get_dataset_now(self),
+                                zone=get_dataset_zone(self),
                             )
                             flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
                 else:
@@ -9152,6 +9154,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 self, col_obj.column_name
                             ),
                             now=get_dataset_now(self),
+                            zone=get_dataset_zone(self),
                         )
                         _temporal_filter = self.get_time_filter(
                             time_col=col_obj,

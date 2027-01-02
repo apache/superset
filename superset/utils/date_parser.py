@@ -22,7 +22,7 @@ import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
 from time import struct_time
 
@@ -73,21 +73,32 @@ class DateArithmeticOutOfRangeError(ValueError):
 # covers that zone's current day rather than the server's.
 _reference_now: ContextVar[datetime | None] = ContextVar("reference_now", default=None)
 
+# The dataset timezone the reference wall-clock time belongs to, when known.
+# Sub-day arithmetic (``DATEADD(..., hour)`` and friends) resolves its operands
+# in this zone so a DST change runs on the real timeline instead of shifting
+# naive wall-clock fields.
+_reference_zone: ContextVar[tzinfo | None] = ContextVar("reference_zone", default=None)
+
 
 @contextmanager
-def reference_now(now: datetime | None) -> Iterator[None]:
+def reference_now(now: datetime | None, zone: tzinfo | None = None) -> Iterator[None]:
     """
     Resolve relative expressions against ``now`` instead of the server clock.
 
     ``now=None`` restores the server clock for the block, even inside an outer
     ``reference_now``, so a caller that does not pass the dataset's ``now`` gets
-    the server clock rather than whatever an outer caller set.
+    the server clock rather than whatever an outer caller set. ``zone`` is the
+    timezone ``now`` belongs to; sub-day arithmetic uses it to stay on the real
+    timeline across a DST transition.
     """
-    token = _reference_now.set(now)
+    now_token = _reference_now.set(now)
+    # A zone only describes ``now``; the server clock has no dataset zone.
+    zone_token = _reference_zone.set(zone if now is not None else None)
     try:
         yield
     finally:
-        _reference_now.reset(token)
+        _reference_zone.reset(zone_token)
+        _reference_now.reset(now_token)
 
 
 def _now() -> datetime:
@@ -133,6 +144,10 @@ _NUMERIC_SHIFT_UNITS: tuple[str, ...] = (
 )
 
 _MONTHS_PER_UNIT: dict[str, int] = {"month": 1, "quarter": 3, "year": 12}
+
+# Units whose shifts count elapsed time and so cross a DST transition as a
+# whole number of hours/minutes/seconds rather than moving the wall clock.
+_SUBDAY_UNITS = frozenset({"second", "minute", "hour"})
 
 
 def _is_whitespace(char: str) -> bool:
@@ -324,6 +339,11 @@ def _numeric_shift_out_of_range(
 
 def parse_human_datetime(human_readable: str) -> datetime:
     """Returns ``datetime.datetime`` from human readable strings"""
+    if human_readable.strip().lower() == "now":
+        # Parsedatetime rebuilds the source time from a ``struct_time``, which
+        # has no ``fold``; returning the reference wall time directly keeps
+        # the ``fold`` of a repeated DST hour intact.
+        return _now().replace(microsecond=0)
     x_periods = r"^\s*([0-9]+)\s+(second|minute|hour|day|week|month|quarter|year)s?\s*$"
     if re.search(x_periods, human_readable, re.IGNORECASE):
         raise TimeRangeAmbiguousError(human_readable)
@@ -338,6 +358,21 @@ def parse_human_datetime(human_readable: str) -> datetime:
                 "Date arithmetic out of range: %(phrase)s",
                 phrase=human_readable,
             )
+        )
+    if (
+        shift
+        and shift[2] in _SUBDAY_UNITS
+        and (zone := _reference_zone.get()) is not None
+        and _reference_now.get() is not None
+    ):
+        # A sub-day shift counts elapsed time, so across a DST change the wall
+        # clock does not move by the same amount (or, in the skipped hour, at
+        # all). The parsers work on wall-clock fields; do the arithmetic on
+        # the dataset zone's timeline instead.
+        sign, digits, unit, direction = shift
+        count = -int(digits) if sign == "-" or direction == "ago" else int(digits)
+        return _shift_wall_by_elapsed(
+            _now().replace(microsecond=0), f"{count} {unit}s", zone
         )
     # Neither dateutil nor parsedatetime understands "N quarter(s)":
     # "1 quarter ago" fails to parse and "1 quarter from now" silently
@@ -1159,6 +1194,22 @@ class EvalDateTimeFunc:  # pylint: disable=too-few-public-methods
         return parse_human_datetime(self.value.eval())
 
 
+def _shift_wall_by_elapsed(dttm: datetime, phrase: str, zone: tzinfo) -> datetime:
+    """
+    Add a sub-day delta to a wall-clock time as elapsed time in ``zone``.
+
+    Naive ``dttm + delta`` walks the wall clock, which across a DST transition
+    is off by the amount of the change: repeated hour loses its ``fold`` and a
+    skipped hour does not exist. Resolving the wall time to an instant, adding
+    the delta there and converting back keeps the interval the user asked for.
+    """
+    delta = parse_human_timedelta(phrase, dttm)
+    offset = dttm.replace(tzinfo=zone).utcoffset() or timedelta(0)
+    utc_fields = dttm - offset
+    shifted = utc_fields + delta
+    return zone.fromutc(shifted.replace(tzinfo=zone)).replace(tzinfo=None)
+
+
 class EvalDateAddFunc:  # pylint: disable=too-few-public-methods
     def __init__(self, tokens: ParseResults) -> None:
         self.value = tokens[1]
@@ -1170,7 +1221,14 @@ class EvalDateAddFunc:  # pylint: disable=too-few-public-methods
         if unit.lower() == "quarter":
             delta = delta * 3
             unit = "month"
-        return dttm + parse_human_timedelta(f"{delta} {unit}s", dttm)
+        phrase = f"{delta} {unit}s"
+        if (
+            unit.lower() in _SUBDAY_UNITS
+            and (zone := _reference_zone.get()) is not None
+            and dttm.tzinfo is None
+        ):
+            return _shift_wall_by_elapsed(dttm, phrase, zone)
+        return dttm + parse_human_timedelta(phrase, dttm)
 
 
 class EvalDateDiffFunc:  # pylint: disable=too-few-public-methods

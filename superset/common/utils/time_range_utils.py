@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -73,15 +73,16 @@ def get_dataset_now(datasource: Any) -> datetime | None:
     the server clock when the dataset has no timezone or it does not resolve.
 
     Time filters read naive bounds as wall time in the dataset timezone, so
-    "today" and "now" have to be read on that same clock.
-
-    Arithmetic on the result happens on naive wall time, which is exact for days
-    and longer but not for a sub-day range such as "Last hour" across a DST
-    change: the repeated hour loses its ``fold`` and the skipped hour does not
-    exist.
+    "today" and "now" have to be read on that same clock. The wall time keeps
+    the ``fold`` of a repeated hour so sub-day arithmetic resolves it to the
+    right instant; ``fromutc`` is used instead of ``now(zone)`` so the ``fold``
+    survives the conversion.
     """
     zone = get_dataset_zone(datasource)
-    return datetime.now(zone).replace(tzinfo=None) if zone is not None else None
+    if zone is None:
+        return None
+    utc_now = datetime.now(timezone.utc).replace(tzinfo=zone)
+    return zone.fromutc(utc_now).replace(tzinfo=None)
 
 
 def get_dataset_zone(datasource: Any) -> ZoneInfo | None:
@@ -130,8 +131,9 @@ def get_since_until_from_time_range(
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
     now: datetime | None = None,
+    zone: ZoneInfo | None = None,
 ) -> tuple[datetime | None, datetime | None]:
-    with reference_now(now):
+    with reference_now(now, zone):
         return get_since_until(
             relative_start=(extras or {}).get(
                 "relative_start", current_app.config["DEFAULT_RELATIVE_START_TIME"]
@@ -256,6 +258,7 @@ def get_since_until_from_temporal_filter(
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
     now: datetime | None = None,
+    zone: ZoneInfo | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Parse one temporal filter's range, reporting a bad range as a bad request.
 
@@ -272,6 +275,7 @@ def get_since_until_from_temporal_filter(
     :param extras: Query extras holding the relative-date anchors.
     :param time_range_normalizer: Destination column's SQL time semantics.
     :param now: Wall-clock time to resolve relative dates against.
+    :param zone: The dataset timezone the wall-clock time belongs to.
     :return: The parsed bounds
     :raises QueryObjectValidationError: If the range is unusable
     """
@@ -282,6 +286,7 @@ def get_since_until_from_temporal_filter(
             extras=extras,
             time_range_normalizer=time_range_normalizer,
             now=now,
+            zone=zone,
         )
     except (ValidationError, ValueError) as ex:
         # ``TimeRangeParseFailError`` and ``TimeRangeAmbiguousError`` are
@@ -319,4 +324,5 @@ def get_since_until_from_query_object(
             filter_column=selected.get("col") if selected is not None else None,
         ),
         now=get_dataset_now(query_object.datasource),
+        zone=get_dataset_zone(query_object.datasource),
     )
