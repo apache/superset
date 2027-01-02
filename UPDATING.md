@@ -35,11 +35,11 @@ assists people when migrating to a new version.
   chart or table query is cached under its own key (limit + 1).
   Warm chart results are reused without a probe, including UI-cached results;
   a full cached page reports `truncated: null`. A successful forced probe
-  invalidates both the original-limit and probe entries after trimming and
-  chart-specific validation. The probe entry is retired even when the fresh
-  cache write was skipped, so the next read queries fresh data. If a cache
-  deletion fails, the fresh rows are still returned with a warning that cache
-  invalidation was incomplete and later cached reads may be stale.
+  invalidates the original-limit entry after trimming and chart-specific
+  validation. A processor-confirmed persisted probe is retained; otherwise the
+  probe entry is retired so an older probe cannot reappear. If deletion raises
+  or returns false with the key still present, fresh rows are returned with an
+  `insights` warning that later cached reads may be stale.
 - MCP `get_table`, `get_chart_data`, `get_chart_preview` and
   `get_dashboard_data` report `filter_status` per requested filter from the
   engine payload and accept `strict_filters`; `get_dashboard_data` applies

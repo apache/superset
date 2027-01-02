@@ -8725,7 +8725,11 @@ def refresh_reader(
     cache.init_app(app)
     monkeypatch.setitem(query_cache_manager._cache, CacheRegion.DATA, cache)
     state = SimpleNamespace(
-        rows=[{"value": "old"}] * 4, writes=[], contexts=[], error=None
+        rows=[{"value": "old"}] * 4,
+        writes=[],
+        contexts=[],
+        error=None,
+        semantic_rows=None,
     )
     ctx = AsyncMock()
 
@@ -8762,7 +8766,11 @@ def refresh_reader(
             if cached is not None and not self.context.force:
                 return deepcopy(cached["result"])
             result = chart_data_command_result(
-                state.rows[: query.row_limit],
+                (
+                    state.semantic_rows
+                    if state.semantic_rows is not None and not self.context.force
+                    else state.rows
+                )[: query.row_limit],
                 columns=["value"],
                 coltypes=[GenericDataType.STRING],
             )
@@ -8774,6 +8782,7 @@ def refresh_reader(
                     key, {"result": result}, region=CacheRegion.DATA
                 )
             )
+            result["queries"][0]["result_persisted"] = state.writes[-1]
             return deepcopy(result)
 
     module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
@@ -8864,14 +8873,17 @@ async def test_refresh_retires_probe_when_cache_write_exceeds_cap(
 async def test_refresh_cache_delete_failure_returns_rows_and_warns(
     refresh_reader: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed key deletion does not suppress fresh rows or the other deletion."""
+    """A failed invalidation warns in the response even though fresh rows succeed."""
     from superset.common.utils.query_cache_manager import QueryCacheManager
 
     reader = refresh_reader
+    reader.cache.set(
+        "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    )
     attempted: list[str] = []
 
     def delete(key: str, **_kwargs: Any) -> None:
-        """Make the original key fail while permitting the probe-key attempt."""
+        """Make the original key fail without exposing backend exception text."""
         attempted.append(key)
         if key == "limit-3":
             raise RuntimeError("cache unavailable")
@@ -8882,12 +8894,16 @@ async def test_refresh_cache_delete_failure_returns_rows_and_warns(
     fresh = await reader.read(force=True)
     assert isinstance(fresh, ChartData)
     assert fresh.data == [{"value": "fresh"}] * 3
-    assert set(attempted) == {"limit-3", "limit-4"}
+    assert any("cache invalidation was incomplete" in item for item in fresh.insights)
+    assert set(attempted) == {"limit-3"}
     assert any(
         "cache invalidation was incomplete" in str(call)
         for call in reader.ctx.warning.call_args_list
     )
     assert reader.contexts[-1].queries[0].row_limit == 3
+    ordinary = await reader.read()
+    assert isinstance(ordinary, ChartData)
+    assert ordinary.data == [{"value": "old"}] * 3
 
 
 @pytest.mark.asyncio
@@ -8938,3 +8954,46 @@ def test_probe_invalidation_attempts_every_key(failed_key: str) -> None:
         )
     assert attempted == ["3", "4", "5", "6"]
     assert [query.row_limit for query in context.queries] == [3, 5]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_keeps_persisted_probe_after_semantic_store_miss(
+    refresh_reader: Any,
+) -> None:
+    """A skipped semantic store must not undo a persisted chart refresh."""
+    reader = refresh_reader
+    reader.cache.set(
+        "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    )
+    reader.semantic_rows = [{"value": "old"}] * 4
+    reader.rows = [{"value": "fresh"}] * 4
+    fresh = await reader.read(force=True)
+    ordinary = await reader.read()
+    assert isinstance(fresh, ChartData)
+    assert isinstance(ordinary, ChartData)
+    assert fresh.data == ordinary.data == [{"value": "fresh"}] * 3
+    assert reader.writes == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+@pytest.mark.parametrize("survives", [True, False])
+async def test_refresh_false_delete_warns_only_for_surviving_key(
+    refresh_reader: Any, monkeypatch: pytest.MonkeyPatch, survives: bool
+) -> None:
+    """Backend False can mean either a missing key or failed removal."""
+    reader = refresh_reader
+    if survives:
+        reader.cache.set(
+            "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+        )
+    monkeypatch.setattr(reader.cache, "delete", lambda key: False)
+    reader.rows = [{"value": "fresh"}] * 4
+    fresh = await reader.read(force=True)
+    assert isinstance(fresh, ChartData)
+    assert fresh.data == [{"value": "fresh"}] * 3
+    assert (
+        any("cache invalidation was incomplete" in item for item in fresh.insights)
+        is survives
+    )

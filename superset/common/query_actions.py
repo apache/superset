@@ -344,6 +344,7 @@ def _materialize_full_payload(
             "sql_rowcount": payload.get("sql_rowcount"),
             "detected_currency": payload.get("detected_currency"),
             "semantic_cache_status": payload.get("semantic_cache_status"),
+            "result_persisted": payload.get("result_persisted", False),
             **({"warning": payload["warning"]} if payload.get("warning") else {}),
         }
     return payload

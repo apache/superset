@@ -650,3 +650,51 @@ def test_metric_tags_skips_slice_lookup_when_flag_off(app_context: None) -> None
     processor: QueryContextProcessor = _processor()
     processor._query_context = MagicMock(spec=[])  # any slice_ access would raise
     assert processor._metric_tags() is None
+
+
+@pytest.mark.parametrize("persisted", [True, False])
+@patch("superset.common.query_context_processor.QueryCacheManager")
+def test_dataframe_payload_reports_confirmed_persistence(
+    cache_manager: MagicMock,
+    persisted: bool,
+) -> None:
+    """The command payload distinguishes a fresh write from a skipped write."""
+    cache = MagicMock()
+    cache.result_persisted = persisted
+    cache.is_loaded = False
+    cache.df = pd.DataFrame({"col1": [1]})
+    cache.cache_dttm = None
+    cache.queried_dttm = "2026-01-01T00:00:00"
+    cache.applied_template_filters = []
+    cache.applied_filter_columns = []
+    cache.rejected_filter_columns = []
+    cache.annotation_data = {}
+    cache.error_message = None
+    cache.query = "SELECT 1"
+    cache.status = QueryStatus.SUCCESS
+    cache.stacktrace = None
+    cache.sql_rowcount = 1
+    cache.bq_memory_limited = False
+    cache.bq_memory_limited_row_count = 0
+    cache_manager.get.return_value = cache
+
+    processor = _processor()
+    with (
+        patch.object(processor, "query_cache_key", return_value="key"),
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "get_query_result", return_value=MagicMock()),
+        patch.object(processor, "get_annotation_data", return_value={}),
+        patch(
+            "superset.common.query_context_processor.time.perf_counter_ns",
+            side_effect=[100, 110, 120, 130, 140, 170, 180, 195],
+        ),
+    ):
+        result = processor.get_df_payload_result(_query_obj())
+
+    assert result.timing.query_planning_ns == 10
+    assert result.timing.cache_resolution_ns == 10
+    assert result.timing.data_acquisition_ns == 30
+    assert result.timing.payload_assembly_ns == 15
+    cache.set_query_result.assert_called_once()
+
+    assert result.payload["result_persisted"] is persisted

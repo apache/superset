@@ -620,6 +620,8 @@ def _with_query_post_processing(
     if not isinstance(response, ChartData):
         return response
     probes = probes or {}
+    if any(payload.get("_mcp_refresh_warning") for payload in query_results or []):
+        response.insights.append(_INCOMPLETE_REFRESH_WARNING)
     if evidence is not None:
         response.filter_status = list(evidence.filter_status)
         response.insights.extend(describe_unapplied(evidence.filter_status))
@@ -894,37 +896,57 @@ def _drop_chart_probe_rows(
     }
 
 
-def _invalidate_refreshed_probe_caches(
-    query_context: Any, probes: dict[int, _RowProbe]
-) -> bool:
-    """Retire both cache variants after chart-specific result validation.
+_INCOMPLETE_REFRESH_WARNING = (
+    "Fresh rows returned, but cache invalidation was incomplete; "
+    "later cached reads may be stale. Retry with force_refresh=True."
+)
 
-    The command payload does not attest that the fresh result was persisted:
-    cache writes can be skipped (including oversized values) or fail silently.
-    Retire the probe key as well as the original key rather than exposing an
-    older probe entry. This deliberately trades a subsequent cache hit for a
-    fresh query. Each deletion is best-effort so an outage cannot hide valid rows.
+
+def _invalidate_refreshed_probe_caches(
+    query_context: Any,
+    probes: dict[int, _RowProbe],
+    result: dict[str, Any] | None = None,
+) -> bool:
+    """Retire stale variants, retaining only processor-confirmed fresh writes.
+
+    Keeping a persisted probe prevents fallback to stale semantic containment
+    rows if the semantic store lease was missed. Missing persistence evidence
+    instead requires retiring the probe, which may still hold an older result.
+    Each deletion is best-effort so an outage cannot hide valid rows.
     """
     if getattr(query_context, "force", False) is not True:
         return True
     complete = True
     queries = getattr(query_context, "queries", None) or []
+    payloads = (result or {}).get("queries", [])
     for index, probe in probes.items():
         if index >= len(queries):
             continue
         query = queries[index]
-        for limit in (probe.row_limit, probe.probe_limit):
+        persisted = (
+            index < len(payloads) and payloads[index].get("result_persisted") is True
+        )
+        limits = (
+            (probe.row_limit,) if persisted else (probe.row_limit, probe.probe_limit)
+        )
+        for limit in limits:
             try:
                 query.row_limit = limit
-                QueryCacheManager.delete(
-                    query_context.query_cache_key(query), region=CacheRegion.DATA
-                )
+                key = query_context.query_cache_key(query)
+                deleted = QueryCacheManager.delete(key, region=CacheRegion.DATA)
+                if deleted is False and QueryCacheManager.has(
+                    key, region=CacheRegion.DATA
+                ):
+                    complete = False
             except Exception:  # noqa: BLE001  pylint: disable=broad-except
                 complete = False
                 # Backend exceptions can contain connection credentials.
                 logger.warning("Chart refresh cache invalidation was incomplete")
             finally:
                 query.row_limit = probe.row_limit
+    if not complete:
+        for payload in payloads:
+            payload["_mcp_refresh_warning"] = _INCOMPLETE_REFRESH_WARNING
     return complete
 
 
@@ -1688,11 +1710,8 @@ async def _get_chart_data(  # noqa: C901
                     return result
             if query_failure := query_result_failure(result):
                 return query_failure
-            if not _invalidate_refreshed_probe_caches(query_context, probes):
-                await ctx.warning(
-                    "Fresh rows returned, but cache invalidation was incomplete; "
-                    "later cached reads may be stale. Retry with force_refresh=True."
-                )
+            if not _invalidate_refreshed_probe_caches(query_context, probes, result):
+                await ctx.warning(_INCOMPLETE_REFRESH_WARNING)
 
             if rejected := rejected_requested_filter_columns(
                 result, request.extra_form_data
@@ -2118,11 +2137,8 @@ async def _query_from_form_data(  # noqa: C901
                 return result
         if query_failure := query_result_failure(result):
             return query_failure
-        if not _invalidate_refreshed_probe_caches(query_context, probes):
-            await ctx.warning(
-                "Fresh rows returned, but cache invalidation was incomplete; "
-                "later cached reads may be stale. Retry with force_refresh=True."
-            )
+        if not _invalidate_refreshed_probe_caches(query_context, probes, result):
+            await ctx.warning(_INCOMPLETE_REFRESH_WARNING)
 
         if rejected := rejected_requested_filter_columns(
             result, request.extra_form_data

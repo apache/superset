@@ -307,9 +307,11 @@ class QueryCacheManager:
     def delete(
         key: str | None,
         region: CacheRegion = CacheRegion.DEFAULT,
-    ) -> None:
+    ) -> bool | None:
+        """Delete a key, preserving the backend outcome for callers to verify."""
         if key:
-            _cache[region].delete(key)
+            return _cache[region].delete(key)
+        return None
 
     @staticmethod
     def has(
