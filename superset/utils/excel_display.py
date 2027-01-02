@@ -420,9 +420,9 @@ def styles_from_table_form_data(
         if not isinstance(currency, dict) or not currency.get("symbol"):
             saved_currency = _first_mapped_value(currency_formats, aliases)
             currency = saved_currency if isinstance(saved_currency, dict) else None
-        currency = _drop_unresolved_auto(
-            _resolved_currency(currency, detected_currency)
-        )
+        # Table's CurrencyFormatter strips ``$`` even for an unresolved AUTO,
+        # so only Pivot falls back to the plain formatter.
+        currency = _resolved_currency(currency, detected_currency)
         d3_number = config.get("d3NumberFormat") or _first_mapped_value(
             column_formats, aliases
         )

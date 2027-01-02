@@ -501,8 +501,8 @@ def test_styles_from_pivot_form_data_unresolved_auto_currency_keeps_dollar() -> 
     assert euro["SUM(revenue)"].number_format == '"€"#,##0'
 
 
-def test_styles_from_table_form_data_unresolved_auto_currency_keeps_dollar() -> None:
-    """The table path keeps ``$`` for an unresolved AUTO, as the pivot path does."""
+def test_styles_from_table_form_data_unresolved_auto_currency_drops_dollar() -> None:
+    """Table strips ``$`` before the shim lookup even for an unresolved AUTO."""
     form_data = {
         "column_config": {
             "revenue": {
@@ -512,7 +512,7 @@ def test_styles_from_table_form_data_unresolved_auto_currency_keeps_dollar() -> 
         }
     }
     styles = styles_from_table_form_data(["revenue"], form_data)
-    assert styles["revenue"].number_format == '"$"#,##0.0000'
+    assert styles["revenue"].number_format == "#,##0"
     euro = styles_from_table_form_data(["revenue"], form_data, detected_currency="EUR")
     assert euro["revenue"].number_format == '"€"#,##0'
 
