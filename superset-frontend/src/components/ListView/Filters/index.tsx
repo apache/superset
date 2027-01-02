@@ -339,9 +339,12 @@ function UIFilters(
       // can parse it regardless of storage type.
       const formatBound = (bound: unknown): string | null => {
         if (typeof bound === 'number') {
-          // A number from the URL can be outside the range a Date supports.
+          // A number from the URL can be outside the range a Date supports. It is
+          // still sent to the API, so keep it visible and clearable.
           const date = new Date(bound);
-          return Number.isNaN(date.getTime()) ? null : date.toISOString();
+          return Number.isNaN(date.getTime())
+            ? String(bound)
+            : date.toISOString();
         }
         if (typeof bound === 'string' && bound !== '') {
           return bound;

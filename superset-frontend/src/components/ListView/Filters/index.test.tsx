@@ -827,7 +827,7 @@ test('datetime_range applies an open-ended range without crashing', async () => 
   }
 });
 
-test('datetime_range does not crash on a number that is not a valid date', () => {
+test('datetime_range keeps a number that is not a valid date clearable', () => {
   const tooLarge = Number.MAX_SAFE_INTEGER;
   render(
     <UIFilters
@@ -851,5 +851,5 @@ test('datetime_range does not crash on a number that is not a valid date', () =>
     />,
     { useRedux: true },
   );
-  expect(screen.getByTestId('compact-filter-pill')).toBeInTheDocument();
+  expect(screen.getByTestId('compact-filter-clear')).toBeInTheDocument();
 });
