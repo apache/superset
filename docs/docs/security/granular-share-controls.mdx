@@ -1,0 +1,47 @@
+---
+title: Granular Share Controls
+sidebar_position: 5
+---
+
+# Granular Share Controls
+
+The **Share** submenu of a chart — in Explore's **...** menu and in a dashboard chart's menu — is offered to users holding `can_share_chart` on `Superset`. Granular share controls add one permission per item of that submenu, so a role can, for example, copy permalinks without being able to hand out embed code.
+
+## Feature Flag
+
+Granular share controls are gated behind the `GRANULAR_SHARE_CONTROLS` feature flag. When the flag is disabled, `can_share_chart` alone decides whether the Share submenu and all of its items are offered.
+
+```python
+FEATURE_FLAGS = {
+    "GRANULAR_SHARE_CONTROLS": True,
+}
+```
+
+## Permissions
+
+| Permission                 | Resource   | Controls                                                      |
+| -------------------------- | ---------- | ------------------------------------------------------------- |
+| `can_share_chart`          | `Superset` | The Share submenu as a whole (unchanged by the flag)          |
+| `can_copy_chart_permalink` | `Superset` | **Copy permalink to clipboard**                               |
+| `can_share_chart_email`    | `Superset` | **Share chart by email**                                      |
+| `can_embed_chart`          | `Superset` | **Embed code** (also requires the `EMBEDDABLE_CHARTS` flag)   |
+
+With the flag enabled, a user sees an item only when they hold both `can_share_chart` and that item's permission. If they hold none of the item permissions, the Share submenu is hidden instead of being shown empty.
+
+## Default Role Assignments
+
+- `superset init` grants the three new permissions to the built-in `Admin`, `Alpha` and `Gamma` roles, which already hold `can_share_chart`. `Public` and `sql_lab` do not get them.
+- The database migration grants all three to every existing role that holds `can_share_chart`, so turning the flag on changes nothing until an admin revokes one of them. A role that already holds any of the three is left as it is.
+
+To narrow a role, revoke the item permissions it should not have in **Settings > List Roles**. For example, to stop Gamma users from generating embed code while keeping permalinks and email sharing, revoke `can_embed_chart` from the Gamma role.
+
+## Configuration Steps
+
+1. **Enable the feature flag** in `superset_config.py` as shown above.
+2. **Run the database migration**: `superset db upgrade`.
+3. **Initialize permissions**: `superset init`.
+4. **Customize roles** in **Settings > List Roles**.
+
+## Scope
+
+These permissions control which Share items the UI offers. Every item works by creating a permalink (`POST /api/v1/explore/permalink` in Explore, `POST /api/v1/dashboard/{id}/permalink` from a dashboard chart menu), and those endpoints keep their existing permission checks; they are not tied to the item permissions, since all three items create the same kind of permalink.

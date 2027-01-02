@@ -1723,3 +1723,45 @@ test('Without granular export controls, can_export_image does not add a Download
   expect(screen.getByText('Force refresh')).toBeInTheDocument();
   expect(screen.queryByText('Download')).not.toBeInTheDocument();
 });
+
+const openShareSubmenu = async () => {
+  await openMenu();
+  await userEvent.hover(await screen.findByText('Share'));
+};
+
+test('Share offers every item while GranularShareControls is off', async () => {
+  window.featureFlags = {};
+  renderWrapper(createProps(), { Gamma: [['can_share_chart', 'Superset']] });
+  await openShareSubmenu();
+
+  expect(
+    await screen.findByText('Copy permalink to clipboard'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Share chart by email')).toBeInTheDocument();
+});
+
+test('Share offers only the granted items while GranularShareControls is on', async () => {
+  window.featureFlags = { [FeatureFlag.GranularShareControls]: true };
+  renderWrapper(createProps(), {
+    Gamma: [
+      ['can_share_chart', 'Superset'],
+      ['can_share_chart_email', 'Superset'],
+    ],
+  });
+  await openShareSubmenu();
+
+  expect(await screen.findByText('Share chart by email')).toBeInTheDocument();
+  expect(
+    screen.queryByText('Copy permalink to clipboard'),
+  ).not.toBeInTheDocument();
+  window.featureFlags = {};
+});
+
+test('Share is hidden when GranularShareControls leaves it no items', async () => {
+  window.featureFlags = { [FeatureFlag.GranularShareControls]: true };
+  renderWrapper(createProps(), { Gamma: [['can_share_chart', 'Superset']] });
+  await openMenu();
+
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
+  window.featureFlags = {};
+});

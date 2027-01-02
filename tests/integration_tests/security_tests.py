@@ -1428,6 +1428,9 @@ class TestRolePermission(SupersetTestCase):
         assert ("can_dashboard", "Superset") in perm_set
         assert ("can_explore", "Superset") in perm_set
         assert ("can_share_chart", "Superset") in perm_set
+        assert ("can_copy_chart_permalink", "Superset") in perm_set
+        assert ("can_share_chart_email", "Superset") in perm_set
+        assert ("can_embed_chart", "Superset") in perm_set
         assert ("can_share_dashboard", "Superset") in perm_set
         assert ("can_userinfo", "UserDBModelView") in perm_set
         assert ("can_view_chart_as_table", "Dashboard") in perm_set
@@ -1563,6 +1566,9 @@ class TestRolePermission(SupersetTestCase):
         # Should NOT have share permissions
         assert ("can_share_dashboard", "Superset") not in public_perm_set
         assert ("can_share_chart", "Superset") not in public_perm_set
+        assert ("can_copy_chart_permalink", "Superset") not in public_perm_set
+        assert ("can_share_chart_email", "Superset") not in public_perm_set
+        assert ("can_embed_chart", "Superset") not in public_perm_set
 
         # Should NOT have SQL Lab access
         assert ("can_sqllab", "Superset") not in public_perm_set
@@ -1694,6 +1700,9 @@ class TestRolePermission(SupersetTestCase):
         assert ("can_dashboard", "Superset") in gamma_perm_set
         assert ("can_explore", "Superset") in gamma_perm_set
         assert ("can_share_chart", "Superset") in gamma_perm_set
+        assert ("can_copy_chart_permalink", "Superset") in gamma_perm_set
+        assert ("can_share_chart_email", "Superset") in gamma_perm_set
+        assert ("can_embed_chart", "Superset") in gamma_perm_set
         assert ("can_share_dashboard", "Superset") in gamma_perm_set
         assert ("can_userinfo", "UserDBModelView") in gamma_perm_set
         assert ("can_view_chart_as_table", "Dashboard") in gamma_perm_set
