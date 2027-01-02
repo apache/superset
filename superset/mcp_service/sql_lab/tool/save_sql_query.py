@@ -71,29 +71,37 @@ async def save_sql_query(
         from flask import g
 
         from superset import db, security_manager
+        from superset.daos.database import DatabaseDAO
         from superset.daos.query import SavedQueryDAO
         from superset.mcp_service.utils.url_utils import get_superset_base_url
-        from superset.models.core import Database
 
-        # 1. Validate database exists and user has access
+        # 1. Validate database exists and user has access.
+        # Resolve through DatabaseDAO so the same DatabaseFilter scope
+        # applies as in SQL Lab's database dropdown and the REST
+        # saved-query endpoint: catalog, schema and datasource grants
+        # count, not only database_access. An inaccessible database
+        # resolves to None, so it is indistinguishable from a missing
+        # one and its name is not leaked in the error.
         with event_logger.log_context(action="mcp.save_sql_query.db_validation"):
-            database = (
-                db.session.query(Database).filter_by(id=request.database_id).first()
-            )
+            database = DatabaseDAO.find_by_id(request.database_id)
+            if not database and security_manager.can_access(
+                "all_datasource_access", "all_datasource_access"
+            ):
+                # DatabaseFilter does not count all_datasource_access, so a
+                # custom role holding only that permission resolves to
+                # None above even though can_access_database (the previous
+                # check, and the one execute_sql still uses) allows every
+                # database for them. Re-resolve without the base filter
+                # for exactly that permission so their access is preserved;
+                # everyone else keeps the not-found behaviour below.
+                database = DatabaseDAO.find_by_id(
+                    request.database_id, skip_base_filter=True
+                )
             if not database:
                 raise SupersetErrorException(
                     SupersetError(
                         message=(f"Database with ID {request.database_id} not found"),
                         error_type=SupersetErrorType.DATABASE_NOT_FOUND_ERROR,
-                        level=ErrorLevel.ERROR,
-                    )
-                )
-
-            if not security_manager.can_access_database(database):
-                raise SupersetSecurityException(
-                    SupersetError(
-                        message=(f"Access denied to database {database.database_name}"),
-                        error_type=(SupersetErrorType.DATABASE_SECURITY_ACCESS_ERROR),
                         level=ErrorLevel.ERROR,
                     )
                 )
