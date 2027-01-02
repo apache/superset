@@ -1,0 +1,12 @@
+{
+  "name": "@apache-superset/chat-assistant-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Federation build of the built-in chat assistant, so `superset-extensions build`/`bundle`/`dev` can package it as a .supx. Its tooling resolves from superset-frontend's node_modules, so it has no dependencies of its own.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "webpack --stats-error-details --mode production",
+    "dev": "webpack --watch --mode development"
+  }
+}

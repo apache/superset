@@ -1,0 +1,6 @@
+# Output of `superset-extensions build`/`bundle`/`dev`
+dist/
+frontend/dist/
+frontend/node_modules/
+frontend/package-lock.json
+*.supx

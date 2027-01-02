@@ -1,0 +1,169 @@
+---
+title: Chat assistant (experimental)
+hide_title: true
+sidebar_position: 15
+version: 1
+---
+
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+# Chat assistant (experimental)
+
+Superset can show a minimal, built-in chat assistant ([user guide](/user-docs/using-superset/chat-assistant)). It is self-contained and vendor-agnostic:
+
+- **The model** runs in the user's browser by default, with [WebLLM](https://github.com/mlc-ai/web-llm) on WebGPU. No API keys, and prompts and data never leave the browser. Alternatively, it can use any OpenAI-compatible chat-completions endpoint you run.
+- **The tools** are Superset's own [MCP service](/admin-docs/configuration/mcp-server). The browser calls it as the logged-in user, with a short-lived token Superset mints, so roles and row-level security apply as usual.
+
+It ships as a built-in extension: its own package in the frontend monorepo (`superset-frontend/packages/superset-chat-assistant`) that uses only the public extension API, and registers as the default `chat` contribution. If you install a chat extension, the extension takes over, and removing it brings the built-in assistant back. The MCP token and config endpoints described below stay in Superset itself.
+
+## Setup
+
+1. **Run the MCP service with JWT auth** (see [MCP Server Deployment & Authentication](/admin-docs/configuration/mcp-server)):
+
+   ```python
+   MCP_AUTH_ENABLED = True
+   MCP_JWT_AUDIENCE = "superset-mcp"
+   # Either a shared secret (HS256)...
+   MCP_JWT_ALGORITHM = "HS256"
+   MCP_JWT_SECRET = "<a long random secret>"
+   # ...or RS256: Superset signs with the private key, MCP verifies with
+   # the public key.
+   # MCP_JWT_ALGORITHM = "RS256"
+   # MCP_JWT_PUBLIC_KEY = "<PEM public key>"
+   # BUILTIN_CHAT_ASSISTANT_MCP_JWT_PRIVATE_KEY = "<PEM private key>"
+   ```
+
+2. **Route `/mcp` on Superset's origin to the MCP service**, in your reverse proxy or ingress (for example `/mcp` → `http://superset-mcp:5008/mcp`). The browser calls MCP same-origin, so no CORS setup is needed. Streaming responses must not be buffered. For local development, `MCP_PROXY_TARGET=http://localhost:5008 npm run dev-server` makes the webpack dev server forward `/mcp`.
+
+3. **Turn the assistant on** in `superset_config.py`:
+
+   ```python
+   BUILTIN_CHAT_ASSISTANT = {
+       "enabled": True,
+   }
+   ```
+
+4. **Grant access.** The API uses its own permission, `can_read on ChatAssistant`. After `superset init`, Admin has it; add it to other roles that should see a working assistant.
+
+Canvas building needs the `CANVAS` feature flag. Lookups work without it.
+
+## Configuration keys
+
+`BUILTIN_CHAT_ASSISTANT` is a plain dictionary in `superset_config.py`. Keys you leave out keep their defaults.
+
+| Key | Default | What it does |
+|---|---|---|
+| `enabled` | `False` | Shows the assistant and registers its API. |
+| `provider` | `"webllm"` | `"webllm"` runs the model in the browser. `"endpoint"` uses `endpoint_url`. |
+| `webllm_model` | `"Qwen3-4B-q4f16_1-MLC"` | WebLLM model id. See [Choosing a model](#choosing-a-model). |
+| `webllm_model_url` | `None` | Base URL of self-hosted weights. See [Self-hosting the model](#self-hosting-the-model). |
+| `webllm_model_lib_url` | `None` | URL of the self-hosted model library (`.wasm`). |
+| `endpoint_url` | `None` | OpenAI-compatible base URL, such as `http://localhost:11434/v1` or a same-origin path like `/llm/v1`. Also used when a browser has no WebGPU. |
+| `endpoint_model` | `None` | Model name to send to the endpoint. |
+| `mcp_url` | `"/mcp"` | Where the browser reaches the MCP service. |
+| `confirm_writes` | `False` | Ask the user before each write. Off by default, since writes only change an unsaved draft. Publishing is the exception: unless the user plainly asked to publish in that message, the assistant asks first, whatever this is set to. |
+| `mcp_token_ttl` | `600` | Lifetime of the MCP tokens, in seconds (clamped to 60–900). |
+| `extend_csp` | `True` | Add the CSP sources the assistant needs to the Talisman policy. See [Content Security Policy](#content-security-policy). |
+
+`BUILTIN_CHAT_ASSISTANT_MCP_JWT_PRIVATE_KEY` (default `None`) is the optional RS256 signing key. It is never sent to the browser; the browser only receives `provider`, the model and endpoint settings, `mcp_url` and `confirm_writes`.
+
+These settings are plain config for now. Superset doesn't yet have per-extension settings; once it does, they belong there.
+
+## Choosing a model
+
+The default is **Qwen3-4B** (`Qwen3-4B-q4f16_1-MLC`): about a 2.3 GB download and about 3.5 GB of GPU memory.
+
+What was actually tested, on an Apple M4 Max in Chrome (best-case hardware; integrated laptop GPUs are much slower):
+
+| Model | Download | Result |
+|---|---|---|
+| `Qwen3-4B-q4f16_1-MLC` (default) | 2.3 GB | Multi-step canvas flow (create, add, hand edits, filter, change in place, publish): 3 of 3 runs completed. First reply takes a few seconds. |
+| `Qwen3-1.7B-q4f16_1-MLC` | 1.0 GB | Single-prompt canvas builds: 4 of 8 fully right. Multi-step flow: 1 of 3. Fine for single-step lookups on low-memory machines; name the dataset in every prompt. |
+| `Qwen2.5-3B-Instruct-q4f16_1-MLC` | 1.8 GB | Lookup suite only: about as good as Qwen3-1.7B on single lookups, weaker on JSON arguments. |
+| `Hermes-3-Llama-3.2-3B-q4f16_1-MLC` | 1.8 GB | Lookup suite only: accurate on lookups, but very sensitive to prompt wording. |
+| `Llama-3.2-3B-Instruct-q4f16_1-MLC` | 1.8 GB | Lookup suite only: not recommended; it keeps re-calling tools in this prompt format. |
+
+Untested candidates from WebLLM's prebuilt list that should handle the tool-call format: `Qwen3-8B-q4f16_1-MLC` (about 5 GB of GPU memory), the Qwen3.5 builds (`Qwen3.5-4B-q4f16_1-MLC`, `Qwen3.5-9B-q4f16_1-MLC`), `Qwen2.5-7B-Instruct-q4f16_1-MLC`, `Hermes-3-Llama-3.1-8B-q4f16_1-MLC` and `Phi-4-mini-instruct-q4f16_1-MLC`. Try one on your own prompts before rolling it out.
+
+Each user picks their own model the first time they open the assistant, and can change it later. The settings above are the starting point: with `provider: "webllm"`, users can pick `webllm_model` or one of a few other prebuilt Qwen3 models (with self-hosted weights, only `webllm_model`), or enter an OpenAI-compatible endpoint, prefilled from `endpoint_url` and `endpoint_model`. With `provider: "endpoint"`, the in-browser option isn't offered, since the CSP additions it needs aren't made. The choice is kept in the browser's local storage (per user), and holds no secrets. An endpoint a user enters on another origin is only reachable if your CSP's `connect-src` allows it.
+
+The assistant doesn't use a runtime's native function calling. It describes the tools in the system prompt and parses `<tool_call>` blocks from the reply, so any instruction-following model works, in the browser or behind an endpoint.
+
+## Using an OpenAI-compatible endpoint
+
+Any server that implements `POST <base>/chat/completions` works, such as Ollama, vLLM, the llama.cpp server or a company LLM gateway:
+
+```python
+BUILTIN_CHAT_ASSISTANT = {
+    "enabled": True,
+    "provider": "endpoint",
+    "endpoint_url": "/llm/v1",  # proxied to your model server
+    "endpoint_model": "qwen3:8b",
+}
+```
+
+- The browser calls the endpoint directly and sends **no credentials**. Put it behind a same-origin path in your reverse proxy that authenticates users (or keep it on a private network). If it lives on another origin, allow Superset's origin in the server's CORS settings.
+- Prompts and tool results go to that server. Choose one you trust with that data.
+- With `provider: "webllm"`, setting `endpoint_url` and `endpoint_model` gives browsers without WebGPU a fallback.
+
+## Content Security Policy
+
+With Talisman enabled (the default), the assistant needs a few CSP additions. When `enabled` and `extend_csp` are both on, Superset adds them to `TALISMAN_CONFIG` (or `TALISMAN_DEV_CONFIG`) at startup, so you don't need to set `TALISMAN_ENABLED = False`:
+
+| Directive | Added | Why |
+|---|---|---|
+| `script-src` | `'wasm-unsafe-eval'` | WebLLM compiles its model library with WebAssembly. Only for `provider: "webllm"`. |
+| `worker-src` | `'self' blob:` | Already in the default policy. |
+| `connect-src` | `https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com` | WebLLM's default hosts for weights and model libraries. Left out when both self-hosted URLs are set. |
+| `connect-src` | The origins of `webllm_model_url`, `webllm_model_lib_url`, `endpoint_url` and `mcp_url` | Only for absolute URLs; same-origin paths are already allowed by `'self'`. |
+
+If you manage CSP elsewhere (a proxy, or your own `TALISMAN_CONFIG`), set `extend_csp` to `False` and add these yourself. If the model fails to load, the browser console names the blocked URL.
+
+## Self-hosting the model
+
+For air-gapped deployments, or to avoid downloads from public hosts, serve the weights and the model library yourself:
+
+1. Copy the model's files (for example the `mlc-ai/Qwen3-4B-q4f16_1-MLC` repository: `mlc-chat-config.json`, `tokenizer*`, `tensor-cache.json` and the parameter shards) to a static file server, under `<base>/resolve/main/`. WebLLM appends `resolve/main/` to the base URL unless the URL already contains a `/resolve/<branch>/` segment.
+2. Copy the matching model library (`Qwen3-4B-q4f16_1_cs1k-webgpu.wasm` from WebLLM's `binary-mlc-llm-libs`, same WebLLM version) next to it.
+3. Point the assistant at them:
+
+   ```python
+   BUILTIN_CHAT_ASSISTANT = {
+       "enabled": True,
+       "webllm_model": "Qwen3-4B-q4f16_1-MLC",
+       "webllm_model_url": "https://models.internal.example/Qwen3-4B-q4f16_1-MLC",
+       "webllm_model_lib_url": "https://models.internal.example/libs/Qwen3-4B-q4f16_1_cs1k-webgpu.wasm",
+   }
+   ```
+
+Allow cross-origin `GET` from Superset's origin on that server, or serve it under Superset's own origin. For a model id that isn't in WebLLM's prebuilt list, both URLs are required. The WebLLM runtime itself ships in Superset's frontend bundle (as a separate, lazily loaded chunk), so nothing else is fetched from outside.
+
+## Security notes
+
+- Tokens are minted per user by `POST /api/v1/chat_assistant/mcp_token/`, last `mcp_token_ttl` seconds and are refreshed on expiry. Guest users (embedded dashboards) get a 403.
+- Tool results are passed to the model as data, but small models can still be steered by text stored in Superset, such as a chart description written to look like instructions. Writes only change an unsaved draft and the tool calls are always visible; turn on `confirm_writes` to approve each one. Publishing a draft needs either a plain request from the user in that message or their click, so text in a tool result can't publish on its own.
+- The tool set is deliberately small: lookups, and building and changing canvas widgets in a draft, plus publishing when the user asks.
+
+## Known limitations
+
+- Experimental. Accuracy depends heavily on the model; see [Choosing a model](#choosing-a-model).
+- Small quantized models sometimes garble their closing summary (for example a quoted canvas name cut off mid-sentence). When the reply looks cut off, the assistant replaces it with a summary of what the tools actually did.
+- WebGPU is required for the in-browser model; see the [user guide](/user-docs/using-superset/chat-assistant#what-you-need).
+- The CSP additions were checked in Chrome against Superset's default production policy (WebLLM loads and answers with them, and is blocked without them). A deployment that sets its own headers may need more; the browser console names anything blocked.

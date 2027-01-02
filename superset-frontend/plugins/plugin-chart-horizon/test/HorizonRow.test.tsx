@@ -33,7 +33,7 @@ const mockContext = {
 beforeAll(() => {
   jest
     .spyOn(HTMLCanvasElement.prototype, 'getContext')
-    .mockReturnValue(mockContext as unknown as CanvasRenderingContext2D);
+    .mockReturnValue(mockContext as never);
 });
 
 beforeEach(() => {

@@ -30,18 +30,28 @@ import { createValueEventEmitter, createEventEmitter } from '../utils';
 type Chat = chatApi.Chat;
 type DisplayMode = chatApi.DisplayMode;
 
+interface ChatEntry {
+  chat: Chat;
+  trigger: ComponentType;
+  panel: ComponentType;
+}
+
 /**
  * Singleton manager for the chat provider.
  * Handles registration, open/close state, and display mode.
+ *
+ * Registrations come in two tiers (SIP-219): a default, set by the host for
+ * a built-in chat, and an override, registered by an extension through the
+ * public API. The active chat is `override ?? default`, so an extension
+ * replaces the built-in, and disposing the extension brings the built-in
+ * back.
  */
 class ChatProvider {
   private static instance: ChatProvider;
 
-  private chat: Chat | undefined;
+  private defaultEntry: ChatEntry | undefined;
 
-  private trigger: ComponentType | undefined;
-
-  private panel: ComponentType | undefined;
+  private overrideEntry: ChatEntry | undefined;
 
   private opened: boolean;
 
@@ -96,58 +106,93 @@ class ChatProvider {
     this.closeEmitter.fire();
   }
 
+  private get active(): ChatEntry | undefined {
+    return this.overrideEntry ?? this.defaultEntry;
+  }
+
+  /**
+   * Fires the register/unregister events and closes the panel when the
+   * active chat changed from `previous`.
+   */
+  private activeChanged(previous: ChatEntry | undefined): void {
+    const next = this.active;
+    if (next === previous) return;
+    if (previous) {
+      this.unregisterEmitter.fire(previous.chat);
+      if (this.opened) this.closePanel();
+    }
+    if (next) this.registerEmitter.fire(next.chat);
+    this.notifyState();
+  }
+
   public registerChat(
     chat: Chat,
     trigger: ComponentType,
     panel: ComponentType,
   ): Disposable {
-    if (this.chat) {
+    if (this.overrideEntry) {
       // eslint-disable-next-line no-console
       console.warn(
-        `[Superset] Multiple chat extensions registered. Using "${chat.id}"; discarding "${this.chat.id}".`,
+        `[Superset] Multiple chat extensions registered. Using "${chat.id}"; discarding "${this.overrideEntry.chat.id}".`,
       );
-      this.unregisterEmitter.fire(this.chat);
-      if (this.opened) this.closePanel();
     }
 
-    this.chat = chat;
-    this.trigger = trigger;
-    this.panel = panel;
-    this.registerEmitter.fire(chat);
-    this.notifyState();
+    const previous = this.active;
+    const entry = { chat, trigger, panel };
+    this.overrideEntry = entry;
+    this.activeChanged(previous);
 
     return new Disposable(() => {
-      if (this.chat !== chat) return;
-      this.chat = undefined;
-      this.trigger = undefined;
-      this.panel = undefined;
-      this.unregisterEmitter.fire(chat);
-      if (this.opened) this.closePanel();
-      this.notifyState();
+      if (this.overrideEntry !== entry) return;
+      const before = this.active;
+      this.overrideEntry = undefined;
+      this.activeChanged(before);
+    });
+  }
+
+  /**
+   * Host-internal: sets the built-in chat, used whenever no extension has
+   * registered one. Not exposed to extensions.
+   */
+  public registerDefaultChat(
+    chat: Chat,
+    trigger: ComponentType,
+    panel: ComponentType,
+  ): Disposable {
+    const previous = this.active;
+    const entry = { chat, trigger, panel };
+    this.defaultEntry = entry;
+    this.activeChanged(previous);
+
+    return new Disposable(() => {
+      if (this.defaultEntry !== entry) return;
+      const before = this.active;
+      this.defaultEntry = undefined;
+      this.activeChanged(before);
     });
   }
 
   public getChat(): Chat | undefined {
-    return this.chat;
+    return this.active?.chat;
   }
 
   public getTrigger(): ComponentType | undefined {
-    return this.trigger;
+    return this.active?.trigger;
   }
 
   public getPanel(): ComponentType | undefined {
-    return this.panel;
+    return this.active?.panel;
   }
 
   public open(): void {
-    if (this.opened || !this.chat) return;
+    if (this.opened || !this.active) return;
     this.opened = true;
     this.openEmitter.fire();
     this.notifyState();
   }
 
   public close(): void {
-    if (!this.opened || !this.chat) return;
+    if (!this.opened || !this.active) return;
     this.closePanel();
     this.notifyState();
   }
@@ -191,9 +236,8 @@ class ChatProvider {
   }
 
   public reset(): void {
-    this.chat = undefined;
-    this.trigger = undefined;
-    this.panel = undefined;
+    this.defaultEntry = undefined;
+    this.overrideEntry = undefined;
     this.opened = false;
     this.registerEmitter = createEventEmitter<Chat>();
     this.unregisterEmitter = createEventEmitter<Chat>();

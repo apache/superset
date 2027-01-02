@@ -255,3 +255,67 @@ test('reset clears all state', () => {
   expect(provider.isOpen()).toBe(false);
   expect(provider.getDisplayMode()).toBe('floating');
 });
+
+test('a default chat is active until an extension registers one', () => {
+  const provider = ChatProvider.getInstance();
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const registered: string[] = [];
+  const unregistered: string[] = [];
+  provider.onDidRegisterChat(c => registered.push(c.id));
+  provider.onDidUnregisterChat(c => unregistered.push(c.id));
+
+  provider.registerDefaultChat(
+    { id: 'superset.chat', name: 'Built-in' },
+    trigger,
+    panel,
+  );
+  expect(provider.getChat()?.id).toBe('superset.chat');
+
+  const extension = provider.registerChat(
+    { id: 'acme.chat', name: 'Acme' },
+    trigger,
+    panel,
+  );
+  expect(provider.getChat()?.id).toBe('acme.chat');
+  // Overriding the default is expected, not a conflict.
+  expect(warn).not.toHaveBeenCalled();
+
+  extension.dispose();
+  expect(provider.getChat()?.id).toBe('superset.chat');
+  expect(registered).toEqual(['superset.chat', 'acme.chat', 'superset.chat']);
+  expect(unregistered).toEqual(['superset.chat', 'acme.chat']);
+  warn.mockRestore();
+});
+
+test('a default chat registered after an extension does not displace it', () => {
+  const provider = ChatProvider.getInstance();
+  const registered: string[] = [];
+  provider.onDidRegisterChat(c => registered.push(c.id));
+
+  provider.registerChat({ id: 'acme.chat', name: 'Acme' }, trigger, panel);
+  const builtin = provider.registerDefaultChat(
+    { id: 'superset.chat', name: 'Built-in' },
+    trigger,
+    panel,
+  );
+  expect(provider.getChat()?.id).toBe('acme.chat');
+  expect(registered).toEqual(['acme.chat']);
+
+  builtin.dispose();
+  expect(provider.getChat()?.id).toBe('acme.chat');
+});
+
+test('disposing the active default chat closes its panel', () => {
+  const provider = ChatProvider.getInstance();
+  const builtin = provider.registerDefaultChat(
+    { id: 'superset.chat', name: 'Built-in' },
+    trigger,
+    panel,
+  );
+  provider.open();
+  expect(provider.isOpen()).toBe(true);
+
+  builtin.dispose();
+  expect(provider.getChat()).toBeUndefined();
+  expect(provider.isOpen()).toBe(false);
+});
