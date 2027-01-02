@@ -25,11 +25,13 @@ In order to do that, we reproduce the post-processing in Python for these chart 
 """
 
 import logging
+import math
 import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from csv import QUOTE_NONE
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from io import BytesIO, StringIO
@@ -1336,6 +1338,7 @@ def get_datasource_currency_formats(
 def get_datasource_currency_column(
     datasource: Optional[Union["BaseDatasource", "Query"]],
     df: pd.DataFrame,
+    by_source_name: bool = False,
 ) -> Optional[str]:
     """Return the currency-code column name as represented in ``df``."""
     if not datasource:
@@ -1347,6 +1350,8 @@ def get_datasource_currency_column(
         return None
     if currency_column in df.columns:
         return currency_column
+    if by_source_name:
+        return None
 
     verbose_column = (datasource_data.get("verbose_map") or {}).get(
         currency_column, currency_column
@@ -1960,6 +1965,141 @@ def derive_comparison_columns(
     return pd.DataFrame(columns, columns=order, index=df.index), derived
 
 
+@dataclass(frozen=True)
+class TableColumnFormats:
+    """The Table plugin's per-column number settings, keyed by the labels in a frame."""
+
+    verbose_map: dict[str, str]
+    column_config: dict[str, Any]
+    number_format_by_label: dict[str, Any]
+    currency_by_label: dict[str, Any]
+    config_by_label: dict[str, Any]
+    metric_labels: set[str]
+    percent_metric_labels: set[str]
+    row_currency_context: Optional[pd.Series]
+
+
+def table_column_formats(
+    df: pd.DataFrame,
+    form_data: dict[str, Any],
+    datasource: Optional[Union["BaseDatasource", "Query"]] = None,
+    by_source_name: bool = False,
+) -> TableColumnFormats:
+    """Resolve the Table plugin's number settings for the columns of ``df``."""
+    saved_formats, verbose_map = get_datasource_column_formats(datasource)
+    saved_currency_formats, _ = get_datasource_currency_formats(datasource)
+    currency_column = get_datasource_currency_column(datasource, df, by_source_name)
+    column_config = form_data.get("column_config") or {}
+    # ``ColumnConfigControl`` offers the small-number format for both table
+    # plugins, and both paint it for cells below one, so a report applies it
+    # the same way rather than leaving the format alone.
+
+    def label_of(name: str) -> str:
+        """Return the column label as it appears in ``df`` (verbose-renamed)."""
+        if by_source_name or name in df.columns:
+            return name
+        return verbose_map.get(name, name)
+
+    # Index the per-column overrides by the label present in ``df`` so numeric
+    # and metric columns can be looked up while iterating the frame.
+    return TableColumnFormats(
+        verbose_map=verbose_map,
+        column_config=column_config,
+        number_format_by_label={
+            label_of(name): fmt for name, fmt in saved_formats.items()
+        },
+        currency_by_label={
+            label_of(name): currency
+            for name, currency in saved_currency_formats.items()
+        },
+        config_by_label={
+            label_of(name): config for name, config in column_config.items()
+        },
+        metric_labels={
+            label_of(name) for name in get_metric_names(form_data.get("metrics"))
+        },
+        # Percent metric columns are emitted with a leading ``%`` and are not
+        # verbose-renamed, so match them by that prefixed label.
+        percent_metric_labels={
+            f"%{name}"
+            for name in get_metric_names(form_data.get("percent_metrics"))
+            if f"%{name}" in df.columns
+        },
+        row_currency_context=(
+            df[currency_column].map(currency_context_value) if currency_column else None
+        ),
+    )
+
+
+def format_table_number_column(
+    df: pd.DataFrame,
+    column: Any,
+    formats: TableColumnFormats,
+    detected_currency: Optional[str],
+    is_number: bool,
+) -> bool:
+    """Format ``column`` in place as the Table plugin does; return whether it did."""
+    config = formats.config_by_label.get(column) or {}
+    configured_currency = config.get("currencyFormat") or {}
+    # The small-number formatter is built from this object whether or not a
+    # symbol survived in it, so an absent one has to stay distinguishable
+    # from a cleared one.
+    small_currency = config.get("currencyFormat")
+    number_format = config.get("d3NumberFormat") or formats.number_format_by_label.get(
+        column
+    )
+    currency = (
+        configured_currency
+        if configured_currency.get("symbol")
+        else formats.currency_by_label.get(column) or {}
+    )
+    # The small-number format has no dataset-level counterpart, and the
+    # browser pairs it with the column config's own currency rather than
+    # the resolved one, so both come straight from ``config``.
+    small_number_format = configured_small_number_format(config)
+
+    if column in formats.percent_metric_labels:
+        # A percent metric's own formatter never carries a currency, but
+        # ``getSmallNumberFormatter`` still builds one from the column
+        # config, so the small-number cells need the row's context too.
+        format_column(
+            df,
+            column,
+            number_format or PERCENT_3_POINT,
+            {},
+            currency_context=formats.row_currency_context,
+            small_d3_format=small_number_format,
+            small_currency=small_currency,
+        )
+        return True
+    if (column in formats.metric_labels and is_number) or (
+        is_number and (number_format or currency.get("symbol") or small_number_format)
+    ):
+        # Only a metric falls back to SMART_NUMBER, the way
+        # ``transformProps`` only builds a default formatter for one. A
+        # plain numeric column configured with just a small-number format
+        # keeps its other cells unformatted, as the browser does.
+        if (
+            column in formats.metric_labels
+            and not number_format
+            and not currency.get("symbol")
+        ):
+            number_format = SMART_NUMBER
+        format_column(
+            df,
+            column,
+            number_format,
+            currency,
+            detected_currency,
+            formats.row_currency_context,
+            fallback_to_detected=False,
+            small_d3_format=small_number_format,
+            small_currency=small_currency,
+        )
+        return True
+    return False
+
+
 def table(
     df: pd.DataFrame,
     form_data: dict[str, Any],
@@ -1973,40 +2113,11 @@ def table(
     if not apply_number_format:
         return df
 
-    saved_formats, verbose_map = get_datasource_column_formats(datasource)
-    saved_currency_formats, _ = get_datasource_currency_formats(datasource)
-    currency_column = get_datasource_currency_column(datasource, df)
-    row_currency_context = (
-        df[currency_column].map(currency_context_value) if currency_column else None
-    )
-    column_config = form_data.get("column_config") or {}
-    # ``ColumnConfigControl`` offers the small-number format for both table
-    # plugins, and both paint it for cells below one, so a report applies it
-    # the same way rather than leaving the format alone.
-
-    def label_of(name: str) -> str:
-        """Return the column label as it appears in ``df`` (verbose-renamed)."""
-        return name if name in df.columns else verbose_map.get(name, name)
-
-    # Index the per-column overrides by the label present in ``df`` so numeric
-    # and metric columns can be looked up while iterating the frame.
-    number_format_by_label = {
-        label_of(name): fmt for name, fmt in saved_formats.items()
-    }
-    currency_by_label = {
-        label_of(name): currency for name, currency in saved_currency_formats.items()
-    }
-    config_by_label = {label_of(name): config for name, config in column_config.items()}
-    metric_labels = {
-        label_of(name) for name in get_metric_names(form_data.get("metrics"))
-    }
-    # Percent metric columns are emitted with a leading ``%`` and are not
-    # verbose-renamed, so match them by that prefixed label.
-    percent_metric_labels = {
-        f"%{name}"
-        for name in get_metric_names(form_data.get("percent_metrics"))
-        if f"%{name}" in df.columns
-    }
+    formats = table_column_formats(df, form_data, datasource)
+    verbose_map = formats.verbose_map
+    column_config = formats.column_config
+    metric_labels = formats.metric_labels
+    percent_metric_labels = formats.percent_metric_labels
 
     # The chart does not render a comparison query's metric and offset columns.
     # It replaces each metric with the four columns the derivation produces, so
@@ -2076,20 +2187,20 @@ def table(
                     label,
                     name,
                     column_config,
-                    config_by_label.get(parent) or {},
-                    number_format_by_label.get(parent),
-                    currency_by_label.get(parent) or {},
+                    formats.config_by_label.get(parent) or {},
+                    formats.number_format_by_label.get(parent),
+                    formats.currency_by_label.get(parent) or {},
                     parent in percent_metric_labels,
                 ),
                 detected_currency,
-                row_currency_context,
+                formats.row_currency_context,
                 fallback_to_detected=False,
                 small_d3_format=configured_small_number_format(own_config),
                 small_currency=own_config.get("currencyFormat"),
             )
             continue
 
-        config = config_by_label.get(column) or {}
+        config = formats.config_by_label.get(column) or {}
 
         # Mirror the Table plugin's first formatter branch
         # (``if (isTime || config.d3TimeFormat)`` in ``transformProps.ts``):
@@ -2115,64 +2226,13 @@ def table(
             format_time_column(df, column, time_format)
             continue
 
-        configured_currency = config.get("currencyFormat") or {}
-        # The small-number formatter is built from this object whether or not a
-        # symbol survived in it, so an absent one has to stay distinguishable
-        # from a cleared one.
-        small_currency = config.get("currencyFormat")
-        number_format = config.get("d3NumberFormat") or number_format_by_label.get(
-            column
+        format_table_number_column(
+            df,
+            column,
+            formats,
+            detected_currency,
+            pd.api.types.is_numeric_dtype(df[column]),
         )
-        currency = (
-            configured_currency
-            if configured_currency.get("symbol")
-            else currency_by_label.get(column) or {}
-        )
-        # The small-number format has no dataset-level counterpart, and the
-        # browser pairs it with the column config's own currency rather than
-        # the resolved one, so both come straight from ``config``.
-        small_number_format = configured_small_number_format(config)
-
-        is_number = pd.api.types.is_numeric_dtype(df[column])
-
-        if column in percent_metric_labels:
-            # A percent metric's own formatter never carries a currency, but
-            # ``getSmallNumberFormatter`` still builds one from the column
-            # config, so the small-number cells need the row's context too.
-            format_column(
-                df,
-                column,
-                number_format or PERCENT_3_POINT,
-                {},
-                currency_context=row_currency_context,
-                small_d3_format=small_number_format,
-                small_currency=small_currency,
-            )
-        elif (column in metric_labels and is_number) or (
-            is_number
-            and (number_format or currency.get("symbol") or small_number_format)
-        ):
-            # Only a metric falls back to SMART_NUMBER, the way
-            # ``transformProps`` only builds a default formatter for one. A
-            # plain numeric column configured with just a small-number format
-            # keeps its other cells unformatted, as the browser does.
-            if (
-                column in metric_labels
-                and not number_format
-                and not currency.get("symbol")
-            ):
-                number_format = SMART_NUMBER
-            format_column(
-                df,
-                column,
-                number_format,
-                currency,
-                detected_currency,
-                row_currency_context,
-                fallback_to_detected=False,
-                small_d3_format=small_number_format,
-                small_currency=small_currency,
-            )
 
     return df
 
@@ -2191,6 +2251,57 @@ post_processors = {
     # way.
     AG_GRID_TABLE: table,
 }
+
+CSV_NUMBER_FORMAT_VIZ_TYPES = frozenset({"table", AG_GRID_TABLE})
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Whether ``value`` is a finite number the formatter can render."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float, Decimal))
+        and math.isfinite(value)
+    )
+
+
+def format_csv_numbers(
+    df: pd.DataFrame,
+    form_data: dict[str, Any],
+    datasource: Optional[Union["BaseDatasource", "Query"]],
+    coltypes: list[GenericDataType],
+    detected_currency: Optional[str] = None,
+) -> dict[int, list[bool]]:
+    """Format the numbers of a source-named frame; return the cells formatted."""
+    formats = table_column_formats(df, form_data, datasource, by_source_name=True)
+    d3_locale = current_app.config.get("D3_FORMAT") or {}
+    separators = str.maketrans(
+        {".": d3_locale.get("decimal", "."), ",": d3_locale.get("thousands", ",")}
+    )
+    formatted_cells: dict[int, list[bool]] = {}
+    for position, (column, coltype) in enumerate(
+        zip(list(df.columns), coltypes, strict=True)
+    ):
+        values = df[column].tolist()
+        if not format_table_number_column(
+            df,
+            column,
+            formats,
+            detected_currency,
+            coltype == GenericDataType.NUMERIC,
+        ):
+            continue
+        cells = [
+            formatted.translate(separators)
+            if _is_finite_number(value) and isinstance(formatted, str)
+            else None
+            for value, formatted in zip(values, df[column], strict=True)
+        ]
+        df[column] = [
+            value if cell is None else cell
+            for value, cell in zip(values, cells, strict=True)
+        ]
+        formatted_cells[position] = [cell is not None for cell in cells]
+    return formatted_cells
 
 
 def _write_excel_explore_export(
@@ -2413,6 +2524,13 @@ def _apply_client_processing(  # noqa: C901
             # and the writer below is not exact for every ``CSV_EXPORT``, and a
             # large workbook also spends seconds in ``read_excel`` for a frame
             # that is thrown away.
+            continue
+
+        if (
+            query["result_format"] == ChartDataResultFormat.CSV
+            and viz_type in CSV_NUMBER_FORMAT_VIZ_TYPES
+            and current_app.config.get("CSV_EXPORT_FORMATTED_NUMBERS")
+        ):
             continue
 
         data = query["data"]

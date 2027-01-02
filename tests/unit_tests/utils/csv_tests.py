@@ -1104,3 +1104,81 @@ def test_chart_data_to_dataframe_does_not_mutate_float_format() -> None:
 
     chart_data_to_dataframe(payload)
     assert pd.get_option("display.float_format") == orig_format
+
+
+def test_df_to_escaped_csv_writes_formatted_negative_numbers_unescaped() -> None:
+    df = pd.DataFrame(
+        {
+            "revenue": ["-1,234.50", "-1.23k", "-12.500%", "-1.234,50 €", "=cmd"],
+            "note": ["-1,234.50", "-1+2", "=cmd", "-1", "@x"],
+        }
+    )
+
+    result = df_to_escaped_csv(
+        df, index=False, formatted_cells={0: [True, True, True, True, True]}
+    )
+
+    assert result == (
+        "revenue,note\n"
+        '"-1,234.50","\'-1,234.50"\n'
+        "-1.23k,'-1+2\n"
+        "-12.500%,'=cmd\n"
+        '"-1.234,50 €",-1\n'
+        "'=cmd,'@x\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "-1+2",
+        '-1.00 =HYPERLINK("http://x")',
+        "-1|cmd",
+        "-\t1",
+        "-1\r",
+        "-(1)",
+        "+A1",
+        "+SUM",
+        "+1+2",
+        "+cmd|x",
+        "+",
+        "+\t1",
+    ],
+)
+def test_df_to_escaped_csv_escapes_formatted_cells_that_are_not_numbers(
+    value: str,
+) -> None:
+    df = pd.DataFrame({"revenue": [value]})
+
+    assert df_to_escaped_csv(
+        df, index=False, formatted_cells={0: [True]}
+    ) == df_to_escaped_csv(df, index=False)
+    assert df_to_escaped_csv(df, index=False).splitlines()[1].lstrip('"')[0] == "'"
+
+
+def test_df_to_escaped_csv_escapes_unmarked_cells_of_a_formatted_column() -> None:
+    df = pd.DataFrame({"revenue": ["-1,234.50", "-2,000.00"]})
+
+    result = df_to_escaped_csv(df, index=False, formatted_cells={0: [True, False]})
+
+    assert result == 'revenue\n"-1,234.50"\n"\'-2,000.00"\n'
+
+
+def test_df_to_escaped_csv_writes_formatted_positive_numbers_unescaped() -> None:
+    df = pd.DataFrame(
+        {
+            "revenue": ["+1,234", "+1.23k", "+1.234,50", "+.5", "+1,234.50 €"],
+            "note": ["+1,234", "+1.23k", "+1", "+.5", "+1"],
+        }
+    )
+
+    result = df_to_escaped_csv(df, index=False, formatted_cells={0: [True] * 5})
+
+    assert result == (
+        "revenue,note\n"
+        '"+1,234","\'+1,234"\n'
+        "+1.23k,'+1.23k\n"
+        '"+1.234,50",\'+1\n'
+        "+.5,'+.5\n"
+        '"+1,234.50 €",\'+1\n'
+    )

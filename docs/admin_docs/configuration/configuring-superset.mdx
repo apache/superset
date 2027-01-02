@@ -325,6 +325,16 @@ CSV options. These settings also do not convert numeric XLSX cells into
 localized text; spreadsheet applications render numeric cells according to
 the workbook and application settings.
 
+To export the numbers of Table and AG Grid Table charts as the chart shows them,
+set `CSV_EXPORT_FORMATTED_NUMBERS = True`. CSV downloads and CSV reports then
+apply each column's number, currency and small-number format, with the decimal
+and thousands separators from `D3_FORMAT`, so a German deployment writes
+`1.234,50` for a `,.2f` column. The cells become text and empty and infinite
+values are written as before. Signed numbers the formatter writes, such as
+`-1,234.50` or `+1,234` from a `+,` format, are not prefixed with the
+formula-protection quote; every other cell is protected as before. Streaming CSV exports, pivot table CSV exports and
+XLSX files are unchanged.
+
 ## Other export settings
 
 `CSV_EXPORT` is passed to pandas

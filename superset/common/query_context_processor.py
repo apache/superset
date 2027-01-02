@@ -52,6 +52,7 @@ from superset.common.utils.time_range_utils import (
     get_time_range_from_filters,
 )
 from superset.connectors.sqla.models import (
+    BaseDatasource,
     FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY,
     SqlaTable,
 )
@@ -1623,7 +1624,10 @@ class QueryContextProcessor:
         return result
 
     def get_data(
-        self, df: pd.DataFrame, coltypes: list[GenericDataType]
+        self,
+        df: pd.DataFrame,
+        coltypes: list[GenericDataType],
+        detected_currency: str | None = None,
     ) -> str | bytes | list[dict[str, Any]]:
         if self._query_context.result_format == ChartDataResultFormat.ARROW:
             return self._to_arrow_ipc(df)
@@ -1638,9 +1642,32 @@ class QueryContextProcessor:
 
             result = None
             if self._query_context.result_format == ChartDataResultFormat.CSV:
-                result = csv.df_to_escaped_csv(
-                    df, index=include_index, **current_app.config["CSV_EXPORT"]
+                from superset.charts.client_processing import (
+                    CSV_NUMBER_FORMAT_VIZ_TYPES,
+                    format_csv_numbers,
                 )
+
+                csv_df = df
+                csv_kwargs: dict[str, Any] = {
+                    "index": include_index,
+                    **current_app.config["CSV_EXPORT"],
+                }
+                form_data = self._query_context.form_data
+                if (
+                    current_app.config.get("CSV_EXPORT_FORMATTED_NUMBERS")
+                    and isinstance(form_data, dict)
+                    and form_data.get("viz_type") in CSV_NUMBER_FORMAT_VIZ_TYPES
+                ):
+                    csv_df = df.set_axis(columns, axis=1)
+                    csv_kwargs["formatted_cells"] = format_csv_numbers(
+                        csv_df,
+                        form_data,
+                        cast(BaseDatasource, self._qc_datasource),
+                        coltypes,
+                        detected_currency,
+                    )
+                    csv_df.columns = df.columns
+                result = csv.df_to_escaped_csv(csv_df, **csv_kwargs)
                 # Encode using the configured CSV_EXPORT encoding (default utf-8)
                 # so dashboard chart exports honor the same encoding as SQL Lab.
                 result = result.encode(
