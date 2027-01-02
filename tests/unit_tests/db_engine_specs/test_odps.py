@@ -89,7 +89,7 @@ def test_odps_engine_spec_select_star_with_columns() -> None:
         database=database,
         table=Table("my_table", None, None),
         dialect=sqlite.dialect(),
-        limit=None,
+        limit=0,
         show_cols=True,
         indent=False,
         latest_partition=False,
