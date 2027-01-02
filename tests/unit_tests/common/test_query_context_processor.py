@@ -17,6 +17,7 @@
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+from io import BytesIO
 from typing import Any, cast
 from unittest.mock import MagicMock, patch, PropertyMock
 
@@ -666,6 +667,96 @@ def test_get_data_xlsx_keeps_decorations_for_explore_results(
 
     assert result == b"decorated"
     mock_write_explore_xlsx.assert_called_once()
+
+
+EXPORT_FORM_DATA = {
+    "viz_type": "table",
+    "column_config": {
+        "status": {"includeInExport": False},
+        "raw_status": {"visible": False},
+    },
+}
+
+
+def _read_export(data: bytes, result_format: ChartDataResultFormat) -> pd.DataFrame:
+    if result_format == ChartDataResultFormat.CSV:
+        return pd.read_csv(BytesIO(data))
+    return pd.read_excel(BytesIO(data))
+
+
+@pytest.mark.parametrize(
+    "result_type", [ChartDataResultType.FULL, ChartDataResultType.POST_PROCESSED]
+)
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.CSV, ChartDataResultFormat.XLSX]
+)
+def test_get_data_leaves_out_columns_not_included_in_export(
+    processor, mock_query_context, result_format, result_type
+) -> None:
+    """Only "Include in export" decides, not whether the chart shows the column."""
+    df = pd.DataFrame(
+        {
+            "status": ["<b>open</b>", "<b>closed</b>"],
+            "raw_status": ["open", "closed"],
+            "day": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+            "sales": ["10", "20"],
+        }
+    )
+    mock_query_context.result_format = result_format
+    mock_query_context.result_type = result_type
+    mock_query_context.form_data = EXPORT_FORM_DATA
+    mock_query_context.datasource.data = {
+        "verbose_map": {"status": "Status", "raw_status": "Raw status"}
+    }
+
+    data = processor.get_data(
+        df,
+        [
+            GenericDataType.STRING,
+            GenericDataType.STRING,
+            GenericDataType.TEMPORAL,
+            GenericDataType.NUMERIC,
+        ],
+    )
+
+    exported = _read_export(data, result_format)
+    assert list(exported.columns) == ["Raw status", "day", "sales"]
+    assert exported["Raw status"].tolist() == ["open", "closed"]
+    # Each remaining column keeps its own type.
+    assert exported["sales"].tolist() == [10, 20]
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.CSV, ChartDataResultFormat.XLSX]
+)
+def test_get_data_writes_an_empty_file_when_no_column_is_included(
+    processor, mock_query_context, result_format
+) -> None:
+    df = pd.DataFrame({"status": ["open", "closed"]})
+    mock_query_context.result_format = result_format
+    mock_query_context.result_type = ChartDataResultType.FULL
+    mock_query_context.form_data = EXPORT_FORM_DATA
+    mock_query_context.datasource.data = {"verbose_map": {}}
+
+    data = processor.get_data(df, [GenericDataType.STRING])
+
+    if result_format == ChartDataResultFormat.CSV:
+        assert data.decode("utf-8-sig").strip() == ""
+    else:
+        assert pd.read_excel(BytesIO(data)).empty
+
+
+def test_get_data_json_keeps_columns_not_included_in_export(
+    processor, mock_query_context
+) -> None:
+    """The chart itself is drawn from the JSON result."""
+    df = pd.DataFrame({"status": ["open"], "sales": [10]})
+    mock_query_context.result_format = ChartDataResultFormat.JSON
+    mock_query_context.form_data = EXPORT_FORM_DATA
+
+    result = processor.get_data(df, [GenericDataType.STRING, GenericDataType.NUMERIC])
+
+    assert result == [{"status": "open", "sales": 10}]
 
 
 def test_get_data_nan_values_json(processor, mock_query_context):

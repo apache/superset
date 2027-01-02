@@ -263,6 +263,138 @@ test('AgGridTableChart renders basic data', async () => {
   expect(screen.getByText('Maria')).toBeInTheDocument();
 });
 
+const renderWithHiddenColumns = async (
+  hiddenColumns: string[],
+  formData = {},
+) => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      ...formData,
+      column_config: Object.fromEntries(
+        hiddenColumns.map(name => [name, { visible: false }]),
+      ),
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+  await waitFor(() => {
+    expect(document.querySelector('.ag-container')).toBeInTheDocument();
+  });
+  return Array.from(
+    document.querySelectorAll('.ag-header-cell-text'),
+    header => header.textContent,
+  );
+};
+
+test('AgGridTableChart leaves out the columns set not to display', async () => {
+  const headers = await renderWithHiddenColumns(['name']);
+
+  expect(headers).not.toContain('name');
+  expect(headers).toContain('sum__num');
+});
+
+test('AgGridTableChart does not offer to search a column set not to display', async () => {
+  await renderWithHiddenColumns(['name'], {
+    server_pagination: true,
+    include_search: true,
+  });
+
+  // the first of the searchable columns is selected
+  expect(document.querySelector('.search-select')).toHaveTextContent('abc.com');
+});
+
+test('AgGridTableChart renders when no column is set to display', async () => {
+  const headers = await renderWithHiddenColumns(
+    transformProps(testData.basic).columns.map(({ key }) => key),
+  );
+
+  expect(headers).toEqual([]);
+});
+
+test('AgGridTableChart keeps a hidden column in the Export Current View snapshot', async () => {
+  const setDataMask = jest.fn();
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      slice_id: 9203,
+      column_config: { name: { visible: false } },
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={setDataMask}
+          slice_id={9203}
+        />
+      ),
+    }),
+  );
+
+  await waitFor(
+    () =>
+      expect(
+        setDataMask.mock.lastCall?.[0].ownState?.clientView?.rows,
+      ).toHaveLength(3),
+    { timeout: 5000 },
+  );
+  const { columns, rows } = setDataMask.mock.lastCall![0].ownState.clientView;
+  // All the columns of the query, in its order, and the rows have the values.
+  expect(columns.map(({ key }: { key: string }) => key)).toEqual(
+    props.columns.map(({ key }) => key),
+  );
+  expect(rows[0].name).toBe('Michael');
+});
+
+test('AgGridTableChart leaves a hidden time comparison column out of the Export Current View snapshot', async () => {
+  const setDataMask = jest.fn();
+  const props = transformProps({
+    ...testData.comparison,
+    rawFormData: {
+      ...testData.comparison.rawFormData,
+      slice_id: 9204,
+      column_config: { '# metric_1': { visible: false } },
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={setDataMask}
+          slice_id={9204}
+        />
+      ),
+    }),
+  );
+
+  await waitFor(
+    () =>
+      expect(
+        setDataMask.mock.lastCall?.[0].ownState?.clientView?.rows,
+      ).toHaveLength(2),
+    { timeout: 5000 },
+  );
+  const keys = setDataMask.mock.lastCall![0].ownState.clientView.columns.map(
+    ({ key }: { key: string }) => key,
+  );
+  expect(keys).toContain('△ metric_1');
+  expect(keys).not.toContain('# metric_1');
+});
+
 test('AgGridTableChart renders with server pagination', async () => {
   const props = transformProps({
     ...testData.basic,

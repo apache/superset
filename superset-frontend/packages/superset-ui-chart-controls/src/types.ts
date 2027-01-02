@@ -804,6 +804,7 @@ export type TableColumnConfig = {
   truncateLongCells?: boolean;
   currencyFormat?: Currency;
   visible?: boolean;
+  includeInExport?: boolean;
   customColumnName?: string;
   displayTypeIcon?: boolean;
   urlTemplate?: string;

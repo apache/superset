@@ -924,6 +924,12 @@ export const useExploreAdditionalActionsMenu = (
       },
     );
 
+    // "Include in export" applies to CSV and Excel files, not to JSON.
+    const currentViewFileColumns = ownState?.clientView?.columns?.filter(
+      ({ key }) =>
+        latestQueryFormData?.column_config?.[key]?.includeInExport !== false,
+    );
+
     const currentViewChildren = [
       {
         key: MENU_KEYS.EXPORT_CURRENT_TO_CSV,
@@ -937,16 +943,16 @@ export const useExploreAdditionalActionsMenu = (
           if (
             !latestQueryFormData?.server_pagination &&
             ownState?.clientView &&
-            ownState.clientView.columns?.length
+            currentViewFileColumns?.length
           ) {
             // Client-side export never reaches the backend, so collect the
             // reason here and record it through the frontend event log.
             downloadReason = await requestClientDownloadReason();
             if (downloadReason === undefined) return;
-            const { rows = [], columns = [] } = ownState.clientView;
+            const { rows = [] } = ownState.clientView;
             downloadClientCSV(
               rows,
-              columns,
+              currentViewFileColumns,
               slice?.slice_name || 'current_view',
             );
           } else {
@@ -1046,16 +1052,16 @@ export const useExploreAdditionalActionsMenu = (
           if (
             !latestQueryFormData?.server_pagination &&
             ownState?.clientView &&
-            ownState.clientView.columns?.length
+            currentViewFileColumns?.length
           ) {
             // Client-side filtered view → XLSX. It never reaches the backend,
             // so collect the reason here and record it via the frontend event log.
             downloadReason = await requestClientDownloadReason();
             if (downloadReason === undefined) return;
-            const { rows = [], columns = [] } = ownState.clientView;
+            const { rows = [] } = ownState.clientView;
             await downloadClientXLSX(
               rows,
-              columns,
+              currentViewFileColumns,
               slice?.slice_name || 'current_view',
             );
           } else {

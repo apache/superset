@@ -126,6 +126,12 @@ export default function ColumnConfigControl<T extends ColumnConfig>({
     () => excludeKeys(fullConfigFormLayout, excludedConfigKeys),
     [fullConfigFormLayout, excludedConfigKeys],
   );
+  // Comparison columns have "visible" in a tab of their own, and they are
+  // calculated in the browser, so the server's files don't contain them.
+  const comparisonFormLayout = useMemo(
+    () => excludeKeys(configFormLayout, ['visible', 'includeInExport']),
+    [configFormLayout],
+  );
   const columnConfigKnownKeys = useMemo(
     () => [...new Set([...(knownKeys ?? []), ...colnames])],
     [colnames, knownKeys],
@@ -208,7 +214,7 @@ export default function ColumnConfigControl<T extends ColumnConfig>({
                           ['visible'],
                         ],
                       },
-                      ...(configFormLayout?.[
+                      ...(comparisonFormLayout?.[
                         col.type ?? GenericDataType.String
                       ] ?? []),
                     ],

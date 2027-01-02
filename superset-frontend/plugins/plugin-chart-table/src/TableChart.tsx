@@ -81,6 +81,7 @@ import {
 } from '@ant-design/icons';
 import { isEmpty, debounce, isEqual } from 'lodash-es';
 import {
+  addHiddenColumns,
   ColorFormatters,
   comparesNumerically,
   getTextColorForBackground,
@@ -2053,14 +2054,17 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   // collect client-side filtered rows for export & push snapshot to ownState (guarded)
   const [clientViewRows, setClientViewRows] = useState<DataRecord[]>([]);
 
-  const exportColumns = useMemo(
-    () =>
-      visibleColumnsMeta.map(col => ({
-        key: col.key,
-        label: col.config?.customColumnName || col.originalLabel || col.key,
-      })),
-    [visibleColumnsMeta],
-  );
+  const exportColumns = useMemo(() => {
+    const toExportColumn = (col: DataColumnMeta) => ({
+      key: col.key,
+      label: col.config?.customColumnName || col.originalLabel || col.key,
+    });
+    return addHiddenColumns(
+      visibleColumnsMeta.map(toExportColumn),
+      columnsMeta,
+      toExportColumn,
+    );
+  }, [columnsMeta, visibleColumnsMeta]);
 
   // Use a ref to store previous clientViewRows and exportColumns for robust change detection
   const prevClientViewRef = useRef<{

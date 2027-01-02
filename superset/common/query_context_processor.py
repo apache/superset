@@ -33,6 +33,7 @@ from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
 
 from superset.charts.data.form_data import set_checked_form_data
+from superset.charts.export_columns import get_columns_excluded_from_export
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
@@ -1629,6 +1630,7 @@ class QueryContextProcessor:
             return self._to_arrow_ipc(df)
 
         if self._query_context.result_format in ChartDataResultFormat.table_like():
+            df, coltypes = self._drop_columns_excluded_from_export(df, coltypes)
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
             datasource_data = self._qc_datasource.data
@@ -1701,6 +1703,19 @@ class QueryContextProcessor:
         # while downstream envelope validation still rejects injected infinity.
         # Chart consumers do arithmetic on decimals, so keep them JSON numbers.
         return df_to_records(df)
+
+    def _drop_columns_excluded_from_export(
+        self, df: pd.DataFrame, coltypes: list[GenericDataType]
+    ) -> tuple[pd.DataFrame, list[GenericDataType]]:
+        """Drop the columns whose "Include in export" setting is off."""
+        excluded = get_columns_excluded_from_export(self._query_context.form_data)
+        kept = [column not in excluded for column in df.columns]
+        if all(kept):
+            return df, coltypes
+        return (
+            df.loc[:, kept],
+            [coltype for coltype, keep in zip(coltypes, kept, strict=False) if keep],
+        )
 
     @staticmethod
     def _to_arrow_ipc(df: pd.DataFrame) -> bytes:

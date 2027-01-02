@@ -1761,6 +1761,106 @@ test('plugin-chart-table transformProps TableChart should align group headers co
   expectValidAriaLabels(container);
 });
 
+const chartWithHiddenColumns = (hiddenColumns: string[], sticky: boolean) => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      column_config: Object.fromEntries(
+        hiddenColumns.map(name => [name, { visible: false }]),
+      ),
+    },
+  });
+  return ProviderWrapper({
+    children: <TableChart {...props} sticky={sticky} />,
+  });
+};
+
+test('TableChart leaves out the columns set not to display', () => {
+  render(chartWithHiddenColumns(['name'], false));
+
+  const headers = screen
+    .getAllByRole('columnheader')
+    .map(header => header.textContent);
+  expect(headers).not.toContain('name');
+  expect(headers).toContain('sum__num');
+  expect(screen.queryByText('Michael')).not.toBeInTheDocument();
+});
+
+test('TableChart shows a message while no column is set to display', () => {
+  const allColumns = transformProps(testData.basic).columns.map(
+    ({ key }) => key,
+  );
+  const { rerender } = render(chartWithHiddenColumns(allColumns, true));
+  expect(screen.getByText('No records found')).toBeInTheDocument();
+
+  rerender(chartWithHiddenColumns([], true));
+  expect(screen.queryByText('No records found')).not.toBeInTheDocument();
+  expect(screen.getByText('Michael')).toBeInTheDocument();
+
+  rerender(chartWithHiddenColumns(allColumns, true));
+  expect(screen.getByText('No records found')).toBeInTheDocument();
+});
+
+test('TableChart keeps a hidden column in the Export Current View snapshot', async () => {
+  const setDataMask = jest.fn();
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      column_config: { name: { visible: false } },
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <TableChart {...props} setDataMask={setDataMask} sticky={false} />
+      ),
+    }),
+  );
+
+  await waitFor(() =>
+    expect(
+      setDataMask.mock.lastCall?.[0].ownState?.clientView?.rows,
+    ).not.toHaveLength(0),
+  );
+  const { columns, rows } = setDataMask.mock.lastCall![0].ownState.clientView;
+  // All the columns of the query, in its order, and the rows have the values.
+  expect(columns.map(({ key }: { key: string }) => key)).toEqual(
+    props.columns.map(({ key }) => key),
+  );
+  expect(rows[0].name).toBe('Michael');
+});
+
+test('TableChart leaves a hidden time comparison column out of the Export Current View snapshot', async () => {
+  const setDataMask = jest.fn();
+  const props = transformProps({
+    ...testData.comparison,
+    rawFormData: {
+      ...testData.comparison.rawFormData,
+      column_config: { '# metric_1': { visible: false } },
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <TableChart {...props} setDataMask={setDataMask} sticky={false} />
+      ),
+    }),
+  );
+
+  await waitFor(() =>
+    expect(
+      setDataMask.mock.lastCall?.[0].ownState?.clientView?.rows,
+    ).not.toHaveLength(0),
+  );
+  const keys = setDataMask.mock.lastCall![0].ownState.clientView.columns.map(
+    ({ key }: { key: string }) => key,
+  );
+  expect(keys).toContain('△ metric_1');
+  expect(keys).not.toContain('# metric_1');
+});
+
 test('plugin-chart-table transformProps TableChart should set meaningful header IDs for regular table columns', () => {
   // Test regular (non-time-comparison) columns have proper IDs
   // Uses fallback to column.key since originalLabel is undefined

@@ -31,6 +31,7 @@ import {
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
+  addHiddenColumns,
   toTotalsAggregate,
   hasRenderableHeaderGroups,
 } from '@superset-ui/chart-controls';
@@ -203,7 +204,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   useEffect(() => {
     const options = columns
-      .filter(col => col?.dataType === GenericDataType.String)
+      .filter(
+        col =>
+          col?.dataType === GenericDataType.String &&
+          col.config?.visible !== false,
+      )
       .map(column => ({
         value: column.key,
         label: column.label,
@@ -383,30 +388,27 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   );
 
   const filteredColumns = useMemo(() => {
-    if (!isUsingTimeComparison) {
-      return columns;
-    }
+    const visibleColumns = columns.filter(
+      col => col?.config?.visible !== false,
+    );
     if (
+      !isUsingTimeComparison ||
       selectedComparisonColumns.length === 0 ||
       selectedComparisonColumns.includes('all')
     ) {
-      return columns?.filter(col => col?.config?.visible !== false);
+      return visibleColumns;
     }
 
-    return columns
-      .filter(
-        col =>
-          !col.originalLabel ||
-          isMainComparisonLabel(col?.label) ||
-          selectedComparisonColumns.includes(col.label),
-      )
-      .filter(col => col?.config?.visible !== false);
-  }, [columns, selectedComparisonColumns]);
+    return visibleColumns.filter(
+      col =>
+        !col.originalLabel ||
+        isMainComparisonLabel(col?.label) ||
+        selectedComparisonColumns.includes(col.label),
+    );
+  }, [columns, isUsingTimeComparison, selectedComparisonColumns]);
 
   const colDefs = useColDefs({
-    columns: isUsingTimeComparison
-      ? (filteredColumns as InputColumn[])
-      : (columns as InputColumn[]),
+    columns: filteredColumns as InputColumn[],
     data,
     serverPagination,
     serverPaginationData,
@@ -765,6 +767,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     [writeOwnState, serverPagination],
   );
 
+  // The grid only knows the displayed columns, so the ones set not to display
+  // are added to its snapshot below. They are read through a ref because a new
+  // callback would cancel the grid's pending (debounced) snapshot.
+  const columnsRef = useRef(columns);
+  useEffect(() => {
+    columnsRef.current = columns;
+  }, [columns]);
+
   // Feeds the "Export Current View" menu item (EXPORT_CURRENT_VIEW behavior),
   // mirroring Table V1's clientView snapshot on ownState. Written through
   // writeOwnState (rather than spreading serverPaginationData directly)
@@ -773,7 +783,16 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   // replaces ownState wholesale.
   const handleClientViewChange = useCallback(
     (clientView: ClientViewSnapshot) => {
-      writeOwnState({ clientView });
+      writeOwnState({
+        clientView: {
+          ...clientView,
+          columns: addHiddenColumns(
+            clientView.columns,
+            columnsRef.current,
+            ({ key, label }) => ({ key, label: label || key }),
+          ),
+        },
+      });
     },
     [writeOwnState],
   );

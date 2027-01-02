@@ -18,6 +18,7 @@
  */
 import { ComponentType } from 'react';
 import { FeatureFlag } from '@superset-ui/core';
+import { TableColumnConfig } from '@superset-ui/chart-controls';
 import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import userEvent from '@testing-library/user-event';
 import downloadAsImage from 'src/utils/downloadAsImage';
@@ -121,6 +122,7 @@ const defaultProps = {
 type TestComponentProps = Omit<typeof defaultProps, 'latestQueryFormData'> & {
   latestQueryFormData: typeof defaultProps.latestQueryFormData & {
     query_mode?: string;
+    column_config?: Record<string, TableColumnConfig>;
   };
 };
 type HookParams = Parameters<typeof useExploreAdditionalActionsMenu>;
@@ -429,6 +431,13 @@ test('Export Current View CSV takes the client path for a filter that matches ze
   });
 });
 
+const readBlob = (blob: Blob) =>
+  new Promise<string>(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.readAsText(blob);
+  });
+
 test('Export Current View JSON keeps BigInt row values instead of throwing', async () => {
   const createObjectURL = jest.fn((_blob: Blob) => 'blob:current-view');
   global.URL.createObjectURL = createObjectURL;
@@ -460,11 +469,7 @@ test('Export Current View JSON keeps BigInt row values instead of throwing', asy
     expect(createObjectURL).toHaveBeenCalled();
   });
   const [[blob]] = createObjectURL.mock.calls;
-  const text = await new Promise<string>(resolve => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.readAsText(blob);
-  });
+  const text = await readBlob(blob);
   expect(JSON.parse(text).data).toEqual([{ id: '9007199254740993' }]);
   expect(mockExportChart).not.toHaveBeenCalled();
 });
@@ -508,6 +513,92 @@ test('Export Current View Excel keeps two columns with the same header, in order
     ['Oslo', 60, 78],
   ]);
   expect(mockExportChart).not.toHaveBeenCalled();
+});
+
+const exportCurrentView = async (
+  item: string,
+  columnConfig: Record<string, TableColumnConfig>,
+) => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'table',
+        column_config: columnConfig,
+      }}
+      ownState={{
+        clientView: {
+          rows: [{ status: '<b>open</b>', sales: 10 }],
+          columns: [
+            { key: 'status', label: 'Status' },
+            { key: 'sales', label: 'Sales' },
+          ],
+        },
+      }}
+    />,
+    { useRedux: true },
+  );
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  await userEvent.click(await screen.findByText(item));
+};
+
+test('Export Current View leaves columns that are not included in exports out of the CSV', async () => {
+  const createObjectURL = jest.fn((_blob: Blob) => 'blob:current-view');
+  global.URL.createObjectURL = createObjectURL;
+  global.URL.revokeObjectURL = jest.fn();
+
+  await exportCurrentView('Export to .CSV', {
+    status: { includeInExport: false },
+    sales: { visible: true },
+  });
+
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+  const [[blob]] = createObjectURL.mock.calls;
+  expect(await readBlob(blob)).toBe('Sales\n10');
+});
+
+test('Export Current View leaves columns that are not included in exports out of the Excel file', async () => {
+  await exportCurrentView('Export to Excel', {
+    status: { includeInExport: false },
+  });
+
+  await waitFor(() => expect(mockXlsxWriteFile).toHaveBeenCalled());
+  const { utils } = jest.requireActual('xlsx');
+  const [[workbook]] = mockXlsxWriteFile.mock.calls;
+  expect(
+    utils.sheet_to_json(workbook.Sheets['Current View'], { header: 1 }),
+  ).toEqual([['Sales'], [10]]);
+});
+
+test('Export Current View asks the server for the file when no displayed column is included in exports', async () => {
+  await exportCurrentView('Export to .CSV', {
+    status: { includeInExport: false },
+    sales: { includeInExport: false },
+  });
+
+  await waitFor(() =>
+    expect(mockExportChart).toHaveBeenCalledWith(
+      expect.objectContaining({ resultType: 'results', resultFormat: 'csv' }),
+    ),
+  );
+});
+
+test('Export Current View keeps every column in the JSON', async () => {
+  const createObjectURL = jest.fn((_blob: Blob) => 'blob:current-view');
+  global.URL.createObjectURL = createObjectURL;
+  global.URL.revokeObjectURL = jest.fn();
+
+  await exportCurrentView('Export to .JSON', {
+    status: { includeInExport: false },
+  });
+
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+  const [[blob]] = createObjectURL.mock.calls;
+  expect(JSON.parse(await readBlob(blob)).data).toEqual([
+    { status: '<b>open</b>', sales: 10 },
+  ]);
 });
 
 const CHART_SELECTOR = '.panel-body .chart-container';

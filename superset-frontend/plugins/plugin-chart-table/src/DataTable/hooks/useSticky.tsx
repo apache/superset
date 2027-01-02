@@ -506,6 +506,10 @@ function useInstance<D extends object>(instance: TableInstance<D>) {
       }
     }, [width, height]);
 
+    // Without columns there is a message instead of a <table>.
+    if (allColumns.length === 0) {
+      return table;
+    }
     if (!width || !height) {
       return null;
     }
