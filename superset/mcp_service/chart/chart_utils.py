@@ -3850,7 +3850,7 @@ def _summarize_filters(
         val = getattr(f, "value", "")
         if isinstance(val, list):
             val = ", ".join(str(v) for v in val[:3])
-        parts.append(f"{humanize_identifier(str(col))} {val}")
+        parts.append(f"{humanize_identifier(str(col)) or str(col)} {val}")
     return ", ".join(parts) if parts else None
 
 

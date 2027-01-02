@@ -2837,6 +2837,14 @@ class TestSqlExpressionMetrics:
     def test_humanize_column_returns_label_for_sql_metric(self) -> None:
         assert _humanize_column(self._sql_metric()) == "Win Rate"
 
+    def test_metric_display_label_returns_label_for_sql_metric(self) -> None:
+        # _metric_display_label lives in chart.schemas; import locally so the
+        # red test fails for the right reason (sql_expression rejected) rather
+        # than a top-level ImportError.
+        from superset.mcp_service.chart.schemas import _metric_display_label
+
+        assert _metric_display_label(self._sql_metric()) == "Win Rate"
+
 
 @pytest.mark.parametrize(
     ("column", "expected"),
@@ -2874,13 +2882,13 @@ def test_summarize_filters_collapses_repeated_underscores() -> None:
     ]
     assert _summarize_filters(filters) == "Order Region west__coast, Status open, a__b"
 
-    def test_metric_display_label_returns_label_for_sql_metric(self) -> None:
-        # _metric_display_label lives in chart.schemas; import locally so the
-        # red test fails for the right reason (sql_expression rejected) rather
-        # than a top-level ImportError.
-        from superset.mcp_service.chart.schemas import _metric_display_label
 
-        assert _metric_display_label(self._sql_metric()) == "Win Rate"
+def test_summarize_filters_keeps_raw_name_for_underscore_only_column() -> None:
+    filters = [
+        FilterConfig(column="status", op="=", value="open"),
+        FilterConfig(column="___", op="=", value="US"),
+    ]
+    assert _summarize_filters(filters) == "Status open, ___ US"
 
 
 class TestSqlExpressionAcrossChartMappers:
