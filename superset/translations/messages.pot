@@ -891,6 +891,9 @@ msgstr ""
 msgid "%s%s"
 msgstr ""
 
+msgid "(Bot not in channel)"
+msgstr ""
+
 msgid "(Removed)"
 msgstr ""
 
@@ -3391,6 +3394,9 @@ msgid "Bubble-size metric must be nonnegative"
 msgstr ""
 
 msgid "Bucket break points"
+msgstr ""
+
+msgid "Build"
 msgstr ""
 
 msgid "Bulk select"
@@ -8996,6 +9002,9 @@ msgstr ""
 msgid "H3 Column"
 msgstr ""
 
+msgid "H3 Index"
+msgstr ""
+
 msgid "HTTP Path"
 msgstr ""
 
@@ -9850,6 +9859,12 @@ msgid "Keys are shown only once at creation. Store them securely."
 msgstr ""
 
 msgid "Kilometers"
+msgstr ""
+
+msgid "LAT"
+msgstr ""
+
+msgid "LON"
 msgstr ""
 
 msgid "Label"
@@ -11824,6 +11839,9 @@ msgid "Not triggered"
 msgstr ""
 
 msgid "Not up to date"
+msgstr ""
+
+msgid "Note"
 msgstr ""
 
 msgid "Nothing here yet"
@@ -14190,6 +14208,9 @@ msgstr ""
 msgid "SEP"
 msgstr ""
 
+msgid "SHA"
+msgstr ""
+
 msgid "SQL"
 msgstr ""
 
@@ -16195,6 +16216,9 @@ msgstr ""
 msgid "Stroke Width"
 msgstr ""
 
+msgid "Stroke Width:"
+msgstr ""
+
 msgid "Stroked"
 msgstr ""
 
@@ -16315,6 +16339,9 @@ msgid "Superset chart"
 msgstr ""
 
 msgid "Superset could not reach the database. Check the host, port, network access, and database availability, then retry the import."
+msgstr ""
+
+msgid "Superset dashboard"
 msgstr ""
 
 msgid "Superset docs link"
@@ -21399,6 +21426,9 @@ msgstr ""
 msgid "[asc]"
 msgstr ""
 
+msgid "[copy]"
+msgstr ""
+
 msgid "[dashboard name]"
 msgstr ""
 
@@ -21628,6 +21658,9 @@ msgstr ""
 msgid "code International Olympic Committee (cioc)"
 msgstr ""
 
+msgid "color"
+msgstr ""
+
 msgid "color type"
 msgstr ""
 
@@ -21638,6 +21671,9 @@ msgid "containing"
 msgstr ""
 
 msgid "content type"
+msgstr ""
+
+msgid "contribution"
 msgstr ""
 
 msgid "count"
@@ -21770,6 +21806,9 @@ msgid "deckGL"
 msgstr ""
 
 msgid "default"
+msgstr ""
+
+msgid "deleted"
 msgstr ""
 
 #, python-format
@@ -21964,6 +22003,9 @@ msgid "from now"
 msgstr ""
 
 msgid "from today"
+msgstr ""
+
+msgid "from underlying table"
 msgstr ""
 
 msgid "function type icon"
@@ -22183,6 +22225,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr ""
 
+msgid "new custom scoping"
+msgstr ""
+
 msgid "new label"
 msgstr ""
 
@@ -22209,6 +22254,9 @@ msgid "numeric type icon"
 msgstr ""
 
 msgid "of"
+msgstr ""
+
+msgid "of target"
 msgstr ""
 
 msgid "offline"
@@ -22326,6 +22374,9 @@ msgstr ""
 msgid "recipients"
 msgstr ""
 
+msgid "records"
+msgstr ""
+
 msgid "red — increase / green — decrease"
 msgstr ""
 
@@ -22417,6 +22468,9 @@ msgid "string"
 msgstr ""
 
 msgid "string type icon"
+msgstr ""
+
+msgid "stroke width"
 msgstr ""
 
 msgid "success"

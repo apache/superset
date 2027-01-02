@@ -427,3 +427,23 @@ def test_extraction_carries_i18n_comments_to_the_template(tmp_path: Path) -> Non
         "Owner": [],
         "Backend": ["i18n: the database engine behind a connection"],
     }
+
+
+def test_extraction_reads_t_calls_inside_template_literals(tmp_path: Path) -> None:
+    source = tmp_path / "superset-frontend" / "src" / "SaveModal.tsx"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "const name = `${dashboardTitle} ${t('[copy]')}`;\n", encoding="utf-8"
+    )
+    babel_cfg = check_pot_drift.ROOT_DIR / "superset" / "translations" / "babel.cfg"
+    output = tmp_path / "messages.pot"
+    subprocess.run(  # noqa: S603
+        ["pybabel", "extract", "-F", str(babel_cfg), "-o", str(output)]  # noqa: S607
+        + check_pot_drift.EXTRACT_FLAGS,
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+
+    with output.open("rb") as pot:
+        assert "[copy]" in {m.id for m in read_po(pot) if m.id}
