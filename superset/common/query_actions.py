@@ -318,6 +318,62 @@ def validate_samples_query(
         )
 
 
+def _drop_aggregate_predicates(query_obj: QueryObject, datasource: Explorable) -> None:
+    """Drop aggregate-level predicates from a query rewritten to raw rows.
+
+    Samples and drill-to-detail remove the metrics, so a filter on a saved
+    metric (which query generation routes to ``HAVING``) or an
+    ``extras["having"]`` clause would emit ``HAVING`` on a non-aggregate
+    query, which engines reject. Neither predicate can be expressed at row
+    level, so both are dropped, mirroring how the frontend omits ``having``
+    for these result types. A name that is also a column (or a column's
+    verbose name) resolves to the column in query generation and stays a
+    row-level filter, so it is kept.
+    """
+    column_names: set[Any] = set()
+    for column in datasource.columns:
+        if isinstance(column, dict):
+            column_names.update(
+                name
+                for name in (column.get("column_name"), column.get("verbose_name"))
+                if name
+            )
+        else:
+            column_names.update(
+                name
+                for name in (
+                    column.column_name,
+                    getattr(column, "verbose_name", None),
+                )
+                if isinstance(name, str) and name
+            )
+    metric_names: set[Any] = set()
+    for metric in getattr(datasource, "metrics", None) or []:
+        name = (
+            metric.get("metric_name")
+            if isinstance(metric, dict)
+            else getattr(metric, "metric_name", None)
+        )
+        if isinstance(name, str) and name:
+            metric_names.add(name)
+    query_obj.filter = [
+        clause
+        for clause in getattr(query_obj, "filter", None) or []
+        if not (
+            isinstance(clause.get("col"), str)
+            and clause["col"] in metric_names
+            and clause["col"] not in column_names
+        )
+    ]
+    # The shallow copy in the preparers shares the extras dict with the
+    # caller's query object, so build a new dict instead of mutating it.
+    query_obj.extras = {
+        key: value
+        for key, value in (getattr(query_obj, "extras", None) or {}).items()
+        if key != "having"
+    }
+
+
 def _prepare_samples_query(
     query_context: QueryContext,
     query_obj: QueryObject,
@@ -330,6 +386,7 @@ def _prepare_samples_query(
     query_obj.metrics = None
     query_obj.is_window_totals = False
     query_obj.post_processing = []
+    _drop_aggregate_predicates(query_obj, datasource)
     # Mark the query as system-authored sampling so query generation may apply
     # the engine's bounded-read override (physical datasets only). The shallow
     # copy above shares the extras dict with the original query object, so
@@ -391,6 +448,7 @@ def _prepare_drill_detail_query(
     query_obj.metrics = None
     query_obj.is_window_totals = False
     query_obj.post_processing = []
+    _drop_aggregate_predicates(query_obj, datasource)
     qry_obj_cols = []
     for o in datasource.columns:
         if isinstance(o, dict):

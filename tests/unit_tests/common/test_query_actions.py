@@ -101,6 +101,62 @@ def test_prepare_drill_detail_query_does_not_strip_filters() -> None:
     assert applied_filter in prepared.filter
 
 
+@pytest.mark.parametrize(
+    "prepare", [_prepare_drill_detail_query, _prepare_samples_query]
+)
+def test_prepare_raw_row_query_drops_aggregate_predicates(prepare: Any) -> None:
+    """Metric filters and ``extras.having`` cannot survive the raw-row rewrite.
+
+    Both become ``HAVING`` in query generation; with the metrics removed the
+    query no longer aggregates, so keeping them emits ``HAVING`` on a
+    non-aggregate query, which engines reject. Row-level filters stay,
+    including one whose name is both a column and a metric (query generation
+    resolves the column first).
+    """
+    dimension_filter: QueryObjectFilterClause = {
+        "col": "region",
+        "op": "==",
+        "val": "USA",
+    }
+    metric_filter: QueryObjectFilterClause = {
+        "col": "total_sales",
+        "op": ">",
+        "val": 100,
+    }
+    shared_name_filter: QueryObjectFilterClause = {
+        "col": "sales",
+        "op": ">",
+        "val": 10,
+    }
+    query_obj = QueryObject(
+        columns=["region"],
+        metrics=["total_sales"],
+        filters=[dimension_filter, metric_filter, shared_name_filter],
+        extras={"having": "SUM(sales) > 100", "where": "sales > 0"},
+    )
+
+    datasource = MagicMock()
+    datasource.columns = [
+        SimpleNamespace(column_name="region", verbose_name=None),
+        SimpleNamespace(column_name="sales", verbose_name=None),
+    ]
+    datasource.metrics = [
+        SimpleNamespace(metric_name="total_sales"),
+        SimpleNamespace(metric_name="sales"),
+    ]
+    query_context = MagicMock()
+    query_context.datasource = datasource
+
+    prepared = prepare(query_context, query_obj)
+
+    assert prepared.filter == [dimension_filter, shared_name_filter]
+    assert "having" not in prepared.extras
+    assert prepared.extras["where"] == "sales > 0"
+    # The caller's query object is untouched.
+    assert metric_filter in query_obj.filter
+    assert query_obj.extras["having"] == "SUM(sales) > 100"
+
+
 def test_prepare_samples_query_marks_query_as_system_sampling() -> None:
     """Sample preparation is isolated from the caller's query object."""
     query_obj = QueryObject(columns=["region"], metrics=["count"])
