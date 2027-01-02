@@ -86,9 +86,9 @@ assists people when migrating to a new version.
   use `TABLE('orders')`, a bind or session variable as the table name, a
   stage, `SEMANTIC_VIEW` or a table function other than the unquoted,
   unqualified built-ins `FLATTEN`, `GENERATOR`, `SPLIT_TO_TABLE` and
-  `STRTOK_SPLIT_TO_TABLE`. SQL Lab checks the tables read by sub-queries in
-  these built-ins' arguments. Users with access to the whole database are
-  unaffected by this change.
+  `STRTOK_SPLIT_TO_TABLE`. In `SELECT` queries, SQL Lab checks the tables
+  read by sub-queries in these built-ins' arguments. Users with access to
+  the whole database are unaffected by this change.
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
