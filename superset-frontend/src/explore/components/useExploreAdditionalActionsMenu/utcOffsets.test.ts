@@ -82,6 +82,10 @@ test('tells the two hours apart in the table of a chart', () => {
       data: data.slice(0, 1),
     }),
   ).toEqual([{ ts: '2026-11-01 05:00:00+00:00', n: 1 }]);
+  const noTime = [{ ts: NaN, n: 1 }];
+  expect(
+    withInstantsAsText({ ...zones, instant_columns: ['ts'], data: noTime }),
+  ).toEqual(noTime);
 });
 
 test('starts a bucket longer than an hour at the first of two midnights', () => {

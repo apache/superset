@@ -3326,27 +3326,34 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             sql = f"{cte}\n{sql}"
         return sql
 
+    def _build_sqla_query(self, query_obj: QueryObjectDict, **kwargs: Any) -> SqlaQuery:
+        """
+        The query of ``query_obj``, with a repeated hour as two buckets if it has one
+        and the caller accepts that.
+
+        :param kwargs: arguments of ``get_sqla_query`` that no request can set
+        """
+        # Filter out keys that aren't parameters to get_sqla_query
+        filtered_query_obj = {
+            k: v for k, v in query_obj.items() if k in SQLA_QUERY_KEYS
+        }
+        try:
+            return self.get_sqla_query(**cast(Any, filtered_query_obj), **kwargs)
+        except RepeatedHourError:
+            extras = {**(query_obj.get("extras") or {}), _INSTANT_BUCKETS_KEY: True}
+            return self.get_sqla_query(
+                **cast(Any, {**filtered_query_obj, "extras": extras}), **kwargs
+            )
+
     def get_query_str_extended(
         self,
         query_obj: QueryObjectDict,
         mutate: bool = True,
         mirror_partition_filters: bool = True,
     ) -> QueryStringExtended:
-        # Filter out keys that aren't parameters to get_sqla_query
-        filtered_query_obj = {
-            k: v for k, v in query_obj.items() if k in SQLA_QUERY_KEYS
-        }
-        try:
-            sqlaq = self.get_sqla_query(
-                **cast(Any, filtered_query_obj),
-                mirror_partition_filters=mirror_partition_filters,
-            )
-        except RepeatedHourError:
-            extras = {**(query_obj.get("extras") or {}), _INSTANT_BUCKETS_KEY: True}
-            sqlaq = self.get_sqla_query(
-                **cast(Any, {**filtered_query_obj, "extras": extras}),
-                mirror_partition_filters=mirror_partition_filters,
-            )
+        sqlaq = self._build_sqla_query(
+            query_obj, mirror_partition_filters=mirror_partition_filters
+        )
         sql = self.database.compile_sqla_query(
             sqlaq.sqla_query,
             catalog=self.catalog,

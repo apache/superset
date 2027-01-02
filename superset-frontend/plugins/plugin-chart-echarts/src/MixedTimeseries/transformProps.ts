@@ -277,7 +277,9 @@ export default function transformProps(
   const refs: Refs = {};
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
 
-  const timezone = queriesData[0].column_timezones?.[xAxisColumn];
+  const timezone =
+    repeatedHourAxis?.timezone ??
+    queriesData[0].column_timezones?.[xAxisColumn];
   const { title: xAxisTitle, margin: xAxisTitleMargin } = getTimeAxisTitle(
     customXAxisTitle,
     customXAxisTitleMargin,

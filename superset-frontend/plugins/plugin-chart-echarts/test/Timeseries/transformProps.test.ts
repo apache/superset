@@ -6959,3 +6959,36 @@ test('draws both hours when clocks go back', () => {
     name: 'America/New_York, 01:00 twice: -04:00, -05:00',
   });
 });
+
+test('draws both hours in UTC when the browser does not know the time zone', () => {
+  const hours = ['05:00', '06:00'].map(time =>
+    Date.parse(`2026-11-01T${time}Z`),
+  );
+  const query = createTestQueryData(
+    hours.map(hour => ({ __timestamp: hour, n: 1 })),
+    {
+      colnames: ['__timestamp', 'n'],
+      coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+      column_timezones: { __timestamp: 'Not/A_Zone' },
+      instant_columns: ['__timestamp'],
+    },
+  );
+  const { echartOptions } = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.HOUR,
+        richTooltip: false,
+      },
+      queriesData: [query],
+    }),
+  );
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+  const title = tooltip.formatter({
+    seriesId: 'n',
+    seriesName: 'n',
+    value: [hours[0], 1],
+  });
+  expect(title).toContain('05:00 (UTC)');
+  expect(echartOptions.xAxis).toMatchObject({ name: 'UTC' });
+});

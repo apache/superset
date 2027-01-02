@@ -668,7 +668,8 @@ export default function transformProps(
   };
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
-  const timezone = queryData.column_timezones?.[xAxisColumn];
+  const timezone =
+    repeatedHourAxis?.timezone ?? queryData.column_timezones?.[xAxisColumn];
   const { title: xAxisTitle, margin: xAxisTitleMargin } = getTimeAxisTitle(
     customXAxisTitle,
     customXAxisTitleMargin,

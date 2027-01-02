@@ -141,7 +141,6 @@ from superset.models.helpers import (
     QueryResult,
     resolve_python_date_format,
     SoftDeleteMixin,
-    SQLA_QUERY_KEYS,
     validate_adhoc_subquery,
     validate_rendered_expression,
     validate_stored_expression_at_query_time,
@@ -3643,10 +3642,6 @@ class SqlaTable(
         """
         extra_cache_keys = super().get_extra_cache_keys(query_obj)
         if self.has_extra_cache_key_calls(query_obj):
-            # Filter out keys that aren't parameters to get_sqla_query
-            filtered_query_obj = {
-                k: v for k, v in query_obj.items() if k in SQLA_QUERY_KEYS
-            }
             # Without the mirrors. This runs *before* the chart cache lookup,
             # unconditionally, so probing here means a warehouse round trip on
             # a cache hit -- and on a relative range like "Last 24 hours" the
@@ -3658,8 +3653,8 @@ class SqlaTable(
             # generation, which probes.
             # Propagate construction errors without changing the caller's
             # metadata transaction or looking up a partial macro cache key.
-            sqla_query = self.get_sqla_query(
-                **cast(Any, filtered_query_obj),
+            sqla_query = self._build_sqla_query(
+                query_obj,
                 mirror_partition_filters=False,
                 execute_prequeries=False,
             )

@@ -83,3 +83,14 @@ test('leaves other charts alone', () => {
   expect(getRepeatedHourAxis([{ ...zones, data: [] }], 'ts')).toBeUndefined();
   expect(getRepeatedHourAxis([instants], 'other')).toBeUndefined();
 });
+
+test('shows UTC when the browser does not know the time zone', () => {
+  const unknown = { ...instants, column_timezones: { ts: 'Not/A_Zone' } };
+  const axis = getRepeatedHourAxis([unknown], 'ts')!;
+  expect(axis.timezone).toBe('UTC');
+  expect(axis.zoneTitle).toBe('UTC');
+  expect(axis.data[0]).toEqual(instants.data);
+  expect(
+    axis.data[0].map(row => axis.withOffset(format)(row.ts as number)),
+  ).toEqual(['04:00', '05:00', '06:00', '07:00']);
+});

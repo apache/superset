@@ -16,6 +16,7 @@
 # under the License.
 """When clocks go back, an hour repeats: its two passes are two buckets, or refused."""
 
+import io
 from typing import Any
 from unittest import mock
 
@@ -23,11 +24,15 @@ import pandas as pd
 import pytest
 from pytest_mock import MockerFixture
 
+from superset.commands.chart.data.streaming_export_command import (
+    StreamingCSVExportCommand,
+)
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.query_context_factory import QueryContextFactory
 from superset.common.query_serialization import load_serialized_query, serialize_query
 from superset.connectors.sqla.models import SqlaTable
 from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
 from superset.utils import json
@@ -150,6 +155,42 @@ def test_tables_and_files_get_both_hours_as_text(kwargs: dict[str, Any]) -> None
         text = text.decode("utf-8-sig") if isinstance(text, bytes) else text
         assert text.splitlines()[1:] == [f"{first},1", f"{second},2"]
     assert "instant_columns" not in payload
+
+
+@pytest.mark.parametrize("label", ["ts", "Started at"])
+@pytest.mark.parametrize("column", ["ts", "tz", "ep"])
+def test_a_streamed_file_gets_both_hours_as_text(column: str, label: str) -> None:
+    context = _context(
+        _table(NEW_YORK),
+        column=column,
+        label=label,
+        result_format=ChartDataResultFormat.CSV,
+        separate_repeated_hours=False,
+    )
+    command = StreamingCSVExportCommand(context)
+    command._get_sql_and_database()
+    command._write_csv_header([label, "n"], mock.Mock(), io.StringIO())
+    rows = [
+        command._format_row_values((hour.to_pydatetime(), 1), None) for hour in REPEATED
+    ]
+    assert [row[0] for row in rows] == [
+        "2026-11-01 01:00:00-04:00",
+        "2026-11-01 01:00:00-05:00",
+    ]
+
+
+def test_macros_add_their_cache_keys_when_an_hour_repeats(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch("superset.jinja_context.get_username", return_value="ana")
+    table = _table(NEW_YORK)
+    table.sql = "SELECT * FROM events WHERE owner = '{{ current_username() }}'"
+    query = _context(table).queries[0].to_dict()
+    assert "ana" in table.get_extra_cache_keys(query)
+
+    refused = _context(table, separate_repeated_hours=False).queries[0].to_dict()
+    with pytest.raises(QueryObjectValidationError, match="clocks go back"):
+        table.get_extra_cache_keys(refused)
 
 
 def test_post_processing_keeps_the_hours_apart() -> None:

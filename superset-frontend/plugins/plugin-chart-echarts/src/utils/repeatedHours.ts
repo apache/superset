@@ -40,6 +40,8 @@ type Formatter = (value: number | string) => string;
  * of its first time, and each value on it converts to the clock of the dataset.
  */
 export interface RepeatedHourAxis {
+  /** The time zone of the axis: UTC if the browser does not know that of the dataset. */
+  timezone: string;
   /** The rows of each query, with their x values as places on the axis. */
   data: DataRecord[][];
   /** The wall clock time at a place on the axis, as if it were UTC. */
@@ -52,6 +54,15 @@ export interface RepeatedHourAxis {
    * tooltips.
    */
   zoneTitle: string;
+}
+
+function isKnownTimeZone(timezone: string): boolean {
+  try {
+    getTimeZoneOffset(0, timezone);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function getZoneTitle(instants: unknown[], timezone: string): string {
@@ -83,8 +94,9 @@ export function getRepeatedHourAxis(
 ): RepeatedHourAxis | undefined {
   const holdsInstants = (query: TimeAxisQuery) =>
     !!query.instant_columns?.includes(column);
-  const timezone = queries.find(holdsInstants)?.column_timezones?.[column];
-  if (!timezone) return undefined;
+  const zone = queries.find(holdsInstants)?.column_timezones?.[column];
+  if (!zone) return undefined;
+  const timezone = isKnownTimeZone(zone) ? zone : 'UTC';
 
   const instants = queries.map(query =>
     (query.data ?? []).map(row => {
@@ -109,6 +121,7 @@ export function getRepeatedHourAxis(
     typeof value === 'number' && Number.isFinite(value);
 
   return {
+    timezone,
     zoneTitle: getZoneTitle(instants.flat(), timezone),
     data: queries.map((query, index) =>
       (query.data ?? []).map((row, rowIndex) => {
