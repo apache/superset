@@ -158,7 +158,7 @@ def test_renderer_transport_and_malformed_results_keep_fixed_diagnostics(
 
     from superset.mcp_service.canvas.tool.preview_widget import (
         _with_render,
-        RENDERER_FAILURE_MESSAGE,
+        RENDERER_FAILED_REASON,
     )
 
     private = "private-renderer-url-response-or-exception"
@@ -184,12 +184,34 @@ def test_renderer_transport_and_malformed_results_keep_fixed_diagnostics(
     )
     assert image is None
     assert result["rendered"] is False
-    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
+    assert result["not_rendered_reason"] == RENDERER_FAILED_REASON
+    assert result["warnings"] == []
     assert "option" not in result
     assert "image" not in result
     assert private not in str(result)
     assert private not in str(log.call_args_list)
     assert "error_type" not in result
+
+
+def test_rows_that_cannot_be_sent_are_not_called_a_renderer_failure(
+    app: SupersetApp, mocker: MockerFixture
+) -> None:
+    """The JSON encoder refuses the rows before any request: the renderer never
+    saw the widget, so the reason doesn't blame it."""
+    from superset.mcp_service.canvas.tool.preview_widget import (
+        _with_render,
+        ROWS_NOT_SENT_REASON,
+    )
+
+    mocker.patch(f"{MODULE}._render", side_effect=TypeError("private row value"))
+    result: dict[str, Any] = {}
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="table"
+    )
+    assert image is None
+    assert result["rendered"] is False
+    assert result["not_rendered_reason"] == ROWS_NOT_SENT_REASON
+    assert "private row value" not in str(result)
 
 
 @pytest.mark.parametrize("option", [{"series": [{"type": "invalid"}]}, "bad shape"])
@@ -281,7 +303,7 @@ def test_malformed_renderer_error_is_not_reported_as_visual_success(
 ) -> None:
     from superset.mcp_service.canvas.tool.preview_widget import (
         _with_render,
-        RENDERER_FAILURE_MESSAGE,
+        RENDERER_FAILED_REASON,
     )
 
     mocker.patch(f"{MODULE}._render", return_value={"error": error, "png": "image"})
@@ -299,7 +321,11 @@ def test_malformed_renderer_error_is_not_reported_as_visual_success(
         )
         is None
     )
-    assert result == {"rendered": False, "warnings": [RENDERER_FAILURE_MESSAGE]}
+    assert result == {
+        "rendered": False,
+        "not_rendered_reason": RENDERER_FAILED_REASON,
+        "warnings": [],
+    }
 
 
 @pytest.mark.parametrize(
