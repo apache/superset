@@ -193,6 +193,36 @@ def test_macros_add_their_cache_keys_when_an_hour_repeats(
         table.get_extra_cache_keys(refused)
 
 
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.JSON, ChartDataResultFormat.CSV]
+)
+def test_a_date_that_stands_for_no_end_does_not_break_the_others(
+    result_format: ChartDataResultFormat,
+) -> None:
+    """It is in the year 10000 in a zone ahead of UTC, which Python cannot read."""
+    hours = ["2026-10-25 00:00", "2026-10-25 01:00", "9999-12-31 23:00"]
+    values = [pd.Timestamp(hour).as_unit("us") for hour in hours]
+    context = _context(
+        _table("Europe/Berlin"),
+        time_range="2026-10-25T00:00:00 : ",
+        result_format=result_format,
+    )
+    df = pd.DataFrame({"ts": values, "n": [1, 2, 3]})
+    with mock.patch.object(Database, "get_df", return_value=df):
+        payload = context.get_payload()["queries"][0]
+    if result_format == ChartDataResultFormat.JSON:
+        shown = [str(row["ts"]) for row in payload["data"]]
+    else:
+        text = payload["data"]
+        text = text.decode("utf-8-sig") if isinstance(text, bytes) else text
+        shown = [line.split(",")[0] for line in text.splitlines()[1:]]
+    assert shown == [
+        "2026-10-25 02:00:00+02:00",
+        "2026-10-25 02:00:00+01:00",
+        "9999-12-31 23:00:00+01:00",
+    ]
+
+
 def test_post_processing_keeps_the_hours_apart() -> None:
     pivot = {
         "operation": "pivot",
