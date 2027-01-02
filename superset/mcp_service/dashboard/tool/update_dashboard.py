@@ -181,6 +181,17 @@ def _collect_metadata_overrides(request: UpdateDashboardRequest) -> dict[str, An
     return overrides
 
 
+def _apply_theme(dashboard: Any, request: UpdateDashboardRequest) -> list[str]:
+    """Set or clear the dashboard's own theme; ``["theme_id"]`` when changed."""
+    if request.theme_id is not None:
+        dashboard.theme_id = request.theme_id
+        return ["theme_id"]
+    if request.clear_theme:
+        dashboard.theme_id = None
+        return ["theme_id"]
+    return []
+
+
 def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> list[str]:
     """Apply each explicitly-passed field to the dashboard.
 
@@ -232,6 +243,8 @@ def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> lis
         dashboard.css = request.css or None
         changed.append("css")
 
+    changed += _apply_theme(dashboard, request)
+
     if request.tags is not None:
         # Reuse the same helper the REST UpdateDashboardCommand uses so tag
         # association semantics (custom-tag full replacement) stay identical.
@@ -257,6 +270,47 @@ def _validate_metadata_overrides(
     ):
         error_type, message = limits_error
         return DashboardError(error=message, error_type=error_type)
+    return None
+
+
+def _validate_theme(request: UpdateDashboardRequest) -> DashboardError | None:
+    """The theme to apply exists and the caller may read themes.
+
+    Only the dashboard's own ``theme_id`` is changed; the instance's default
+    and dark themes are never touched. Clearing needs no theme access.
+    """
+    if request.clear_theme and request.theme_id is not None:
+        return DashboardError(
+            error="Pass either theme_id or clear_theme, not both.",
+            error_type="InvalidRequest",
+        )
+    if request.theme_id is None:
+        return None
+
+    from superset import security_manager
+    from superset.daos.theme import ThemeDAO
+
+    if not security_manager.can_access("can_read", "Theme"):
+        return DashboardError(
+            error="You don't have permission to use themes.",
+            error_type="ThemeForbidden",
+        )
+    try:
+        theme = ThemeDAO.find_by_id(request.theme_id)
+    except SQLAlchemyError:
+        logger.warning("Database error during theme lookup", exc_info=True)
+        return DashboardError(
+            error="Failed to look up the theme due to a database error.",
+            error_type="DatabaseError",
+        )
+    if theme is None:
+        return DashboardError(
+            error=(
+                f"Theme not found: {request.theme_id}. "
+                "Find one with list_themes or create one with create_theme."
+            ),
+            error_type="ThemeNotFound",
+        )
     return None
 
 
@@ -303,8 +357,11 @@ def _validate_update_request(
                 error_type="InvalidCSS",
             )
 
-    if metadata_error := _validate_metadata_overrides(dashboard, request):
-        return metadata_error
+    field_error = _validate_metadata_overrides(dashboard, request) or _validate_theme(
+        request
+    )
+    if field_error:
+        return field_error
 
     if request.tags is not None:
         try:
@@ -357,6 +414,7 @@ async def update_dashboard(
       - Toggle ``cross_filters_enabled``, ``refresh_frequency``, or
         ``filter_bar_orientation`` via typed fields (no need to hand-build
         ``json_metadata_overrides``)
+      - Apply a theme with ``theme_id`` or remove it with ``clear_theme``
 
     Only the fields explicitly passed are applied; other fields are left
     unchanged. ``json_metadata_overrides`` is merged shallowly with the

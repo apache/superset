@@ -20,6 +20,7 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import datetime
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -57,6 +58,7 @@ def _mock_dashboard(
     css: str | None = None,
     json_metadata: str | None = None,
     position_json: str | None = None,
+    theme_id: int | None = None,
 ) -> Mock:
     """Build a Mock with EVERY field the DashboardInfo serializer touches
     explicitly set. Without this, Mock returns auto-Mock objects for
@@ -89,6 +91,7 @@ def _mock_dashboard(
     dashboard.editors = []
     dashboard.tags = []
     dashboard.embedded = []
+    dashboard.theme_id = theme_id
     return dashboard
 
 
@@ -1024,3 +1027,224 @@ async def test_unavailable_global_on_an_mcp_write_counts_under_mcp(
     stats.instance.incr.assert_called_once_with(
         "time_range_limit.unavailable.mcp.global"
     )
+
+
+class TestUpdateDashboardTheme:
+    """update_dashboard applies, keeps or clears a dashboard's saved theme."""
+
+    @staticmethod
+    def _theme(theme_id: int = 5) -> Mock:
+        # A theme row that must never be modified by assigning it.
+        return Mock(
+            id=theme_id,
+            theme_name="Executive Reporting",
+            is_system=False,
+            is_system_default=False,
+            is_system_dark=False,
+        )
+
+    @staticmethod
+    async def _call(mcp_server: object, request: dict[str, Any]) -> dict[str, Any]:
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("update_dashboard", {"request": request})
+        return json.loads(result.content[0].text)
+
+    @patch("superset.security_manager.can_access", return_value=True)
+    @patch("superset.daos.theme.ThemeDAO.find_by_id")
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_apply_existing_theme_keeps_everything_else(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mock_find_theme: Mock,
+        mock_can_access: Mock,
+        mcp_server: object,
+    ) -> None:
+        position = json.dumps({"DASHBOARD_VERSION_KEY": "v2"})
+        metadata = json.dumps(
+            {"native_filter_configuration": [{"id": "NATIVE_FILTER-1"}]}
+        )
+        dash = _mock_dashboard(
+            id=42, css=".x{}", json_metadata=metadata, position_json=position
+        )
+        mock_get.return_value = dash
+        theme = self._theme(5)
+        mock_find_theme.return_value = theme
+
+        payload = await self._call(mcp_server, {"identifier": 42, "theme_id": 5})
+
+        assert dash.theme_id == 5
+        assert payload["changed_fields"] == ["theme_id"]
+        assert payload["dashboard"]["theme_id"] == 5
+        assert payload["dashboard"]["id"] == 42
+        # Unrelated settings are left as they were.
+        assert dash.position_json == position
+        assert dash.json_metadata == metadata
+        assert dash.css == ".x{}"
+        assert dash.slug == "test-slug"
+        assert dash.dashboard_title == "Test Dashboard"
+        # The theme itself, and the instance default/dark flags, are untouched.
+        assert theme.is_system_default is False
+        assert theme.is_system_dark is False
+        mock_find_theme.assert_called_once_with(5)
+        mock_can_access.assert_any_call("can_read", "Theme")
+        assert mock_session.commit.call_count >= 1
+
+    @patch("superset.security_manager.can_access", return_value=True)
+    @patch("superset.daos.theme.ThemeDAO.find_by_id", return_value=None)
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_unknown_theme_is_rejected_before_any_write(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mock_find_theme: Mock,
+        mock_can_access: Mock,
+        mcp_server: object,
+    ) -> None:
+        dash = _mock_dashboard(id=42, theme_id=3)
+        mock_get.return_value = dash
+
+        payload = await self._call(mcp_server, {"identifier": 42, "theme_id": 999})
+
+        assert payload["error_type"] == "ThemeNotFound"
+        assert dash.theme_id == 3
+        mock_session.commit.assert_not_called()
+
+    @patch("superset.security_manager.can_access", return_value=False)
+    @patch("superset.daos.theme.ThemeDAO.find_by_id")
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_caller_without_theme_access_is_rejected(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mock_find_theme: Mock,
+        mock_can_access: Mock,
+        mcp_server: object,
+    ) -> None:
+        dash = _mock_dashboard(id=42)
+        mock_get.return_value = dash
+
+        payload = await self._call(mcp_server, {"identifier": 42, "theme_id": 5})
+
+        assert payload["error_type"] == "ThemeForbidden"
+        assert dash.theme_id is None
+        mock_find_theme.assert_not_called()
+        mock_session.commit.assert_not_called()
+
+    @patch("superset.daos.theme.ThemeDAO.find_by_id")
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_clear_theme_restores_the_default(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mock_find_theme: Mock,
+        mcp_server: object,
+    ) -> None:
+        dash = _mock_dashboard(id=42, theme_id=5)
+        mock_get.return_value = dash
+
+        payload = await self._call(mcp_server, {"identifier": 42, "clear_theme": True})
+
+        assert dash.theme_id is None
+        assert payload["changed_fields"] == ["theme_id"]
+        assert payload["dashboard"]["theme_id"] is None
+        mock_find_theme.assert_not_called()
+
+    @pytest.mark.parametrize("request_extra", [{}, {"theme_id": None}])
+    @patch("superset.daos.theme.ThemeDAO.find_by_id")
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_omitted_or_null_theme_id_leaves_the_theme(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mock_find_theme: Mock,
+        request_extra: dict[str, Any],
+        mcp_server: object,
+    ) -> None:
+        """Null means "unchanged", as for every other field: a client that
+        sends null for each optional field must not clear the theme."""
+        dash = _mock_dashboard(id=42, theme_id=5)
+        mock_get.return_value = dash
+
+        payload = await self._call(
+            mcp_server,
+            {"identifier": 42, "dashboard_title": "Renamed", **request_extra},
+        )
+
+        assert dash.theme_id == 5
+        assert "theme_id" not in payload["changed_fields"]
+        mock_find_theme.assert_not_called()
+
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_theme_id_with_clear_theme_is_rejected(
+        self, mock_session: Mock, mock_get: Mock, mcp_server: object
+    ) -> None:
+        dash = _mock_dashboard(id=42, theme_id=5)
+        mock_get.return_value = dash
+
+        payload = await self._call(
+            mcp_server, {"identifier": 42, "theme_id": 7, "clear_theme": True}
+        )
+
+        assert payload["error_type"] == "InvalidRequest"
+        assert dash.theme_id == 5
+        mock_session.commit.assert_not_called()
+
+    @patch("superset.daos.theme.ThemeDAO.find_by_id")
+    @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+    @patch("superset.extensions.db.session")
+    @pytest.mark.asyncio
+    async def test_non_editor_cannot_apply_a_theme(
+        self,
+        mock_session: Mock,
+        mock_get: Mock,
+        mock_find_theme: Mock,
+        mcp_server: object,
+    ) -> None:
+        from superset.exceptions import SupersetSecurityException
+
+        dash = _mock_dashboard(id=42)
+        mock_get.return_value = dash
+        with patch(
+            "superset.security_manager.raise_for_editorship",
+            side_effect=SupersetSecurityException(Mock()),
+        ):
+            payload = await self._call(mcp_server, {"identifier": 42, "theme_id": 5})
+
+        assert payload["permission_denied"] is True
+        assert dash.theme_id is None
+        mock_find_theme.assert_not_called()
+        mock_session.commit.assert_not_called()
+
+    def test_theme_id_must_be_a_positive_id(self) -> None:
+        from pydantic import ValidationError
+
+        from superset.mcp_service.dashboard.schemas import UpdateDashboardRequest
+
+        with pytest.raises(ValidationError):
+            UpdateDashboardRequest(identifier=42, theme_id=0)
+
+    def test_dashboard_info_reports_its_theme(self) -> None:
+        from superset.mcp_service.dashboard.schemas import (
+            dashboard_serializer,
+            DEFAULT_GET_DASHBOARD_INFO_COLUMNS,
+        )
+
+        assert "theme_id" in DEFAULT_GET_DASHBOARD_INFO_COLUMNS
+        with patch(
+            "superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata",
+            return_value=True,
+        ):
+            assert dashboard_serializer(_mock_dashboard(theme_id=7)).theme_id == 7

@@ -232,6 +232,7 @@ async def test_unmanaged_dashboard_reaches_write_path(
     dashboard.certification_details = None
     dashboard.external_url = None
     dashboard.embedded = []
+    dashboard.theme_id = None
     dashboard.created_on = datetime(2026, 1, 1)
     dashboard.changed_on = datetime(2026, 1, 1)
     dashboard.created_by_name = "admin"

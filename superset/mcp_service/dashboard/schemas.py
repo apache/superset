@@ -327,6 +327,7 @@ DEFAULT_GET_DASHBOARD_INFO_COLUMNS: list[str] = [
     "charts",
     "native_filters",
     "cross_filters_enabled",
+    "theme_id",
     "is_permalink_state",
     "permalink_key",
 ]
@@ -853,6 +854,9 @@ class DashboardInfo(BaseModel):
     created_on: str | datetime | None = None
     changed_on: str | datetime | None = None
     uuid: str | None = None
+    theme_id: int | None = Field(
+        None, description="Applied theme ID; null uses the instance default"
+    )
     deleted_at: str | datetime | None = Field(
         None,
         description=(
@@ -1382,6 +1386,15 @@ class UpdateDashboardRequest(OmittedMeansUnchanged):
             "Optional native filter bar orientation. Typed convenience for "
             "the ``filter_bar_orientation`` json_metadata key."
         ),
+    )
+    theme_id: int | None = Field(
+        None,
+        ge=1,
+        description="Optional theme ID to apply (see ``list_themes``).",
+    )
+    clear_theme: bool = Field(
+        False,
+        description="True removes the theme. Not with ``theme_id``.",
     )
     sanitization_warnings: SkipJsonSchema[list[str]] = Field(
         default_factory=list,
@@ -2706,6 +2719,7 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         created_on=dashboard.created_on,
         changed_on=dashboard.changed_on,
         uuid=str(dashboard.uuid) if dashboard.uuid else None,
+        theme_id=dashboard.theme_id,
         embedded_uuid=str(dashboard.embedded[0].uuid) if dashboard.embedded else None,
         url=absolute_url,
         created_on_humanized=dashboard.created_on_humanized,

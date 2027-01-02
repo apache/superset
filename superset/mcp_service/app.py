@@ -192,7 +192,7 @@ Dashboard Management:
 - get_dashboard_datasets: List the datasets used by a dashboard's charts, with columns and metrics (context for configuring native filters)
 - get_dashboard_data: Get bounded, filter-aware data across a dashboard's charts in one call (compact per-chart columns, sample rows, and row counts, selected in layout order) for analytical questions about a whole dashboard
 - generate_dashboard: Create a dashboard from chart IDs (requires write access)
-- update_dashboard: Update an existing dashboard's title/description/slug/published/layout/theme/CSS (requires write access; editorship-checked per-instance)
+- update_dashboard: Update an existing dashboard's title/description/slug/published/layout/theme/CSS, or apply a saved theme with theme_id (clear_theme=true removes it) (requires write access; editorship-checked per-instance)
 - duplicate_dashboard: Duplicate an existing dashboard under a new title. By default the copy deep-copies charts so subsequent edits are isolated. Set duplicate_slices=false only to deliberately share the source charts (requires write access)
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard (requires write access)
 - delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
@@ -222,6 +222,7 @@ Theme Management:
 - list_themes: Discover themes (antd design-token configurations) with filters (1-based pagination)
 - get_theme_info: Get a theme's tokens (json_data) by ID or UUID
 - create_theme: Create a reusable theme from antd design tokens (requires write access)
+- To style one dashboard with a theme, pass its id as update_dashboard's theme_id; this never changes the instance default or dark theme
 
 Asset Catalog:
 - get_catalog: Compact, permission-filtered page of databases, datasets, charts or dashboards (id, uuid, name, description, changed_on, url; cursor pagination, max 100 items / 32 KiB)
