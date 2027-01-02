@@ -4,12 +4,6 @@
   "flags": {
     "development": [
       {
-        "name": "AG_GRID_TABLE_ENABLED",
-        "default": false,
-        "lifecycle": "development",
-        "description": "Enables Table V2 (AG Grid) viz plugin"
-      },
-      {
         "name": "ALERT_REPORT_DYNAMIC_EXECUTOR",
         "default": false,
         "lifecycle": "development",
@@ -305,6 +299,13 @@
       }
     ],
     "stable": [
+      {
+        "name": "AG_GRID_TABLE_ENABLED",
+        "default": true,
+        "lifecycle": "stable",
+        "description": "Enables the Table V2 (AG Grid) viz plugin. The legacy Table chart stays registered alongside it; set this to False to hide Table V2.",
+        "category": "path_to_deprecation"
+      },
       {
         "name": "ALERTS_ATTACH_REPORTS",
         "default": true,

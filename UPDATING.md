@@ -563,6 +563,21 @@ assists people when migrating to a new version.
   support and on engines using the per-level fallback. Druid and engines without
   joins or subqueries (for example Pinot and Elasticsearch) still ignore the row
   limit for these rollups.
+- The `AG_GRID_TABLE_ENABLED` feature flag is now on by default, so the
+  Table V2 (AG Grid) chart shows up in the chart picker next to the
+  existing Table chart. Existing charts aren't changed, and the legacy
+  Table chart stays available. To hide Table V2 again, set
+  `FEATURE_FLAGS = {"AG_GRID_TABLE_ENABLED": False}` in `superset_config.py`.
+  Turning the flag off also unregisters the chart, so saved Table V2 charts
+  stop rendering. `superset migrate-viz downgrade --viz_type table` restores
+  charts that were converted with `migrate-viz upgrade`, but charts created as
+  Table V2 have no backup and can't be converted back that way.
+  Importing a `table` chart (a dashboard or chart bundle, or
+  `superset load-examples`) now keeps it a `table` chart whatever the flag is
+  set to. Before, deployments that had turned the flag on got imported `table`
+  charts converted to Table V2. Moving `table` charts over is opt-in, with
+  `superset migrate-viz upgrade --viz_type table`. The legacy Table chart
+  is planned for removal in the next major release (SIP-123).
 - [48602](https://github.com/apache/superset/pull/48602): In Handlebars charts,
   `{{formatNumber value}}` without a locale now follows the deployment's
   `D3_FORMAT` config, which is US style (`1,234.5`) when unset. It used to follow
