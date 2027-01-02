@@ -65,9 +65,18 @@ def _is_negative_number(value: str) -> bool:
     )
 
 
-def _is_formatted_negative_number(value: str) -> bool:
-    """Whether ``value`` is a negative number as a number formatter writes it."""
-    return value.startswith("-") and all(
+def _is_formatted_signed_number(value: str) -> bool:
+    """Whether ``value`` is a signed number as a number formatter writes it."""
+    if value.startswith("+"):
+        if len(value) < 2 or not (
+            value[1].isdigit()
+            or value[1] == "."
+            or unicodedata.category(value[1]) == "Sc"
+        ):
+            return False
+    elif not value.startswith("-"):
+        return False
+    return all(
         character.isalnum()
         or character in " .,%'\u00a0\u2009\u2019\u202f"
         or unicodedata.category(character) == "Sc"
@@ -143,7 +152,7 @@ def df_to_escaped_csv(
     formatted_cells: Optional[Mapping[int, Sequence[bool]]] = None,
     **kwargs: Any,
 ) -> Any:
-    """Write formula-escaped CSV, sparing negatives marked in ``formatted_cells``."""
+    """Write formula-escaped CSV, sparing signed numbers in ``formatted_cells``."""
 
     def escape_values(v: Any) -> Union[str, Any]:
         return escape_value(v) if isinstance(v, str) else v
@@ -198,7 +207,7 @@ def df_to_escaped_csv(
                 if formatted is not None
                 and formatted[row]
                 and isinstance(value, str)
-                and _is_formatted_negative_number(value)
+                and _is_formatted_signed_number(value)
                 else _escape_csv_cell(value, decimal_separator)
                 for row, value in enumerate(column.to_numpy(dtype=object))
             ]

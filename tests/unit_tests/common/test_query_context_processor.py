@@ -659,6 +659,53 @@ def test_get_data_csv_writes_negative_numbers_unescaped_with_d3_format_separator
     assert result == "revenue\n-12,50\n-1.234,50\n"
 
 
+def test_get_data_csv_writes_formatted_signed_positives_unescaped(
+    formatted_csv_export: None,
+) -> None:
+    df = pd.DataFrame(
+        {"note": ["+1,234", "c"], "revenue": [1234, -5], "count": [1234.5, -3.0]}
+    )
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue", "count"],
+        "column_config": {
+            "revenue": {"d3NumberFormat": "+,"},
+            "count": {"d3NumberFormat": "SMART_NUMBER_SIGNED"},
+        },
+    }
+
+    result = _csv_export(
+        df,
+        [GenericDataType.STRING] + [GenericDataType.NUMERIC] * 2,
+        form_data,
+    )
+
+    assert result == 'note,revenue,count\n"\'+1,234","+1,234",+1.23k\nc,-5,-3\n'
+
+
+def test_get_data_csv_writes_signed_positives_unescaped_with_d3_format_separators(
+    app: Flask, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(
+        app.config,
+        {
+            "CSV_EXPORT": {"encoding": "utf-8", "sep": ";"},
+            "CSV_EXPORT_FORMATTED_NUMBERS": True,
+            "D3_FORMAT": {"decimal": ",", "thousands": "."},
+        },
+    )
+    df = pd.DataFrame({"revenue": [1234.5]})
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": "+,.2f"}},
+    }
+
+    result = _csv_export(df, [GenericDataType.NUMERIC], form_data)
+
+    assert result == "revenue\n+1.234,50\n"
+
+
 def test_get_data_csv_escapes_text_the_formatter_leaves_in_a_metric_column(
     formatted_csv_export: None,
 ) -> None:
