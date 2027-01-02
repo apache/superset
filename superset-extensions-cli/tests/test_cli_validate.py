@@ -271,3 +271,17 @@ def test_validate_fails_on_license_mismatch(
     assert result.exit_code != 0
     assert "Metadata mismatch" in result.output
     assert "license" in result.output
+
+
+@pytest.mark.cli
+def test_validate_requires_frontend_package(
+    cli_runner, isolated_filesystem, extension_with_versions
+):
+    extension_with_versions(isolated_filesystem, frontend_version="1.0.0")
+    (isolated_filesystem / "frontend" / "package.json").unlink()
+
+    with patch("superset_extensions_cli.cli.validate_npm"):
+        result = cli_runner.invoke(app, ["validate"])
+
+    assert result.exit_code != 0
+    assert "frontend/package.json" in result.output

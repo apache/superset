@@ -400,7 +400,8 @@ def validate() -> None:
     # Validate version and license consistency across extension.json, frontend, and backend
     mismatches: list[str] = []
     frontend_pkg_path = cwd / "frontend" / "package.json"
-    frontend_pkg = None
+    if frontend_dir.exists() and not frontend_pkg_path.is_file():
+        raise click.ClickException("Missing frontend/package.json")
     if frontend_pkg_path.is_file():
         frontend_pkg = read_json(frontend_pkg_path)
         if frontend_pkg:

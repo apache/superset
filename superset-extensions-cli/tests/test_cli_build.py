@@ -51,6 +51,8 @@ def extension_with_build_structure():
             frontend_dir = base_path / "frontend"
             frontend_dir.mkdir()
 
+            (frontend_dir / "package.json").write_text(json.dumps({"version": "1.0.0"}))
+
             # Create conventional frontend entry point
             frontend_src_dir = frontend_dir / "src"
             frontend_src_dir.mkdir()
