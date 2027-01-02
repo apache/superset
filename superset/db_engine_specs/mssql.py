@@ -38,7 +38,7 @@ from superset.db_engine_specs.base import (
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.models.sql_types.mssql_sql_types import GUID
+from superset.models.sql_types.mssql_sql_types import GenericString, GUID
 from superset.utils.core import GenericDataType
 
 logger = logging.getLogger(__name__)
@@ -203,6 +203,12 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
         (
             re.compile(r"^uniqueidentifier.*", re.IGNORECASE),
             GUID(),
+            GenericDataType.STRING,
+        ),
+        (
+            # the type of every string column in a virtual dataset
+            re.compile(r"^string", re.IGNORECASE),
+            GenericString(),
             GenericDataType.STRING,
         ),
     )

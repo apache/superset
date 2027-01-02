@@ -111,6 +111,50 @@ test('updates local value when prop changes', () => {
   expect(input).toHaveValue('8');
 });
 
+test('blur commits restored value after external prop change', async () => {
+  const props = {
+    ...mockedProps,
+    value: 5,
+    onChange: jest.fn(),
+  };
+  const { rerender } = render(<NumberControl {...props} />);
+  const input = screen.getByRole('spinbutton');
+
+  rerender(<NumberControl {...props} value={8} />);
+  expect(input).toHaveValue('8');
+  await userEvent.click(input);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(8);
+
+  rerender(<NumberControl {...props} value={0} />);
+  expect(input).toHaveValue('0');
+  await userEvent.click(input);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(0);
+
+  rerender(<NumberControl {...props} value={undefined} />);
+  expect(input).toHaveValue('');
+  await userEvent.click(input);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(undefined);
+});
+
+test('keeps in-progress draft across re-renders with unchanged value', async () => {
+  const props = {
+    ...mockedProps,
+    value: 5,
+    onChange: jest.fn(),
+  };
+  const { rerender } = render(<NumberControl {...props} />);
+  const input = screen.getByRole('spinbutton');
+
+  await userEvent.clear(input);
+  await userEvent.type(input, '9');
+  rerender(<NumberControl {...props} value={5} placeholder="Updated" />);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(9);
+});
+
 test('identifies validation errors on the input for assistive technology', () => {
   render(
     <NumberControl
