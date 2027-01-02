@@ -1629,10 +1629,31 @@ class QueryContextProcessor:
             return self._to_arrow_ipc(df)
 
         if self._query_context.result_format in ChartDataResultFormat.table_like():
-            include_index = not isinstance(df.index, pd.RangeIndex)
+            # Columns a chart only needs to draw itself, e.g. link URLs.
+            form_data = self._query_context.form_data
+            hidden = (
+                form_data.get("export_hidden_columns")
+                if isinstance(form_data, dict)
+                else None
+            )
             columns = list(df.columns)
             datasource_data = self._qc_datasource.data
             verbose_map = datasource_data.get("verbose_map", {})
+            if not isinstance(verbose_map, dict):
+                verbose_map = {}
+            # a column may be listed by its name or by the label the file shows
+            if isinstance(hidden, list):
+                kept = [
+                    i
+                    for i, name in enumerate(columns)
+                    if name not in hidden and verbose_map.get(name, name) not in hidden
+                ]
+                df, coltypes = (
+                    df.iloc[:, kept],
+                    [coltypes[i] for i in kept if i < len(coltypes)],
+                )
+                columns = list(df.columns)
+            include_index = not isinstance(df.index, pd.RangeIndex)
             if verbose_map:
                 df.columns = [verbose_map.get(column, column) for column in columns]
 

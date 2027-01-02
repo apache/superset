@@ -449,6 +449,50 @@ def test_get_data_xlsx(
     assert "number_format" not in mock_df_to_excel.call_args.kwargs
 
 
+@pytest.mark.parametrize(
+    "hidden,exported",
+    [
+        (["url"], ["Column 1", "u"]),
+        # by the label the file shows
+        (["Column 1"], ["u", "url"]),
+        # not a list: ignored, rather than matched as a substring
+        ("url", ["Column 1", "u", "url"]),
+    ],
+)
+@patch("superset.common.query_context_processor.csv.df_to_escaped_csv")
+def test_get_data_leaves_hidden_columns_out_of_a_download(
+    mock_df_to_escaped_csv, processor, mock_query_context, hidden, exported
+):
+    df = pd.DataFrame({"col1": [1], "u": [2], "url": ["/x"]})
+    mock_query_context.result_format = ChartDataResultFormat.CSV
+    mock_query_context.form_data = {"export_hidden_columns": hidden}
+    mock_df_to_escaped_csv.return_value = "col1\n1\n"
+
+    processor.get_data(
+        df,
+        [GenericDataType.NUMERIC, GenericDataType.NUMERIC, GenericDataType.STRING],
+    )
+
+    assert list(mock_df_to_escaped_csv.call_args.args[0].columns) == exported
+
+
+@patch("superset.common.query_context_processor.csv.df_to_escaped_csv")
+def test_get_data_hides_columns_without_labels_or_all_types(
+    mock_df_to_escaped_csv, processor, mock_query_context
+):
+    processor._qc_datasource.data = {"verbose_map": None}
+    mock_query_context.result_format = ChartDataResultFormat.CSV
+    mock_query_context.form_data = {"export_hidden_columns": ["u"]}
+    mock_df_to_escaped_csv.return_value = "col1\n1\n"
+
+    processor.get_data(
+        pd.DataFrame({"col1": [1], "u": [2], "url": ["/x"]}),
+        [GenericDataType.NUMERIC],
+    )
+
+    assert list(mock_df_to_escaped_csv.call_args.args[0].columns) == ["col1", "url"]
+
+
 def test_get_data_json(processor, mock_query_context):
     df = pd.DataFrame({"col1": [1, 2, 3], "col2": ["a", "b", "c"]})
     coltypes = [GenericDataType.NUMERIC, GenericDataType.STRING]
