@@ -123,9 +123,10 @@ table. Each event also increments a StatsD counter named `security.<action>`, fo
 | Action | Logged when | Payload keys |
 | --- | --- | --- |
 | `RoleCreated`, `RoleUpdated`, `RoleDeleted` | A role is created, updated or deleted through the roles REST API | `role_name`, `role_id` |
+| `RolePermissionsUpdated` | A role's permission list is replaced through the roles REST API (the role editor's save) | `role_name`, `role_id`, `permission_count`, `admin_only_permissions` |
 | `GroupCreated`, `GroupUpdated`, `GroupDeleted` | A group is created, updated or deleted through the groups REST API | `group_name`, `group_id` |
-| `UserCreated` | A user is created through the users REST API | `target_username`, `target_user_id`, `email` |
-| `UserUpdated` | A user is updated through the users REST API | `target_username`, `target_user_id`, `email`, `active` |
+| `UserCreated` | A user is created through the users REST API | `target_username`, `target_user_id`, `email`, `roles` |
+| `UserUpdated` | A user is updated through the users REST API | `target_username`, `target_user_id`, `email`, `active`, `roles` |
 | `UserDeleted` | A user is deleted through the users REST API | `target_username`, `target_user_id` |
 | `UserSessionsTerminated` | A user's outstanding sessions are terminated through the users REST API | `target_username`, `target_user_id` |
 | `UserLoggedIn` | A user signs in successfully | `username`, `user_id` |
@@ -135,6 +136,21 @@ table. Each event also increments a StatsD counter named `security.<action>`, fo
 For the role, group and `User*` management actions, the payload describes the affected
 record, not the user who made the change. A failure while writing one of these events is
 logged as a warning and does not fail the request.
+
+`admin_only_permissions` lists the permissions on the role that `superset init` keeps for
+the Admin role alone, as `<permission> on <view>`; it is always empty for the Admin role
+itself. Permissions on the retired password reset views, which `superset init` gives to no
+role, are not listed. When the list is not empty, the same names are also written to the
+application log as a warning.
+
+`RolePermissionsUpdated`, `UserCreated` and `UserUpdated` describe what the recorded
+request saved, even when another change to the same role or user is saved right after it.
+If Superset cannot work those values out, the event is still written. For `UserCreated` and
+`UserUpdated`, `roles` is `null` and any other value that could not be read ahead of the
+save is read after it; for `RolePermissionsUpdated` every key except `role_id` is `null`.
+The reason is written to the application log as a warning, and the save is not affected.
+`permission_count` is based on the permissions found just before the save, so it can differ
+from the saved number if one of them is removed at the same moment.
 
 ## StatsD Logging
 

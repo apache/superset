@@ -24,6 +24,7 @@ from flask import Flask
 from flask_wtf.recaptcha import Recaptcha
 from wtforms import ValidationError
 
+from superset.extensions import csrf
 from superset.initialization import SupersetAppInitializer
 
 
@@ -122,3 +123,52 @@ def test_explicit_recaptcha_enabled_is_respected() -> None:
     app = _configure({"RECAPTCHA_ENABLED": True})
 
     assert app.config["RECAPTCHA_ENABLED"] is True
+
+
+def test_csrf_exempt_list_warns_on_url_shaped_entries(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A URL path matches no view name, so it is called out at startup; every
+    entry is still handed to Flask-WTF unchanged."""
+    entries = [
+        "/api/v1/security/guest_token",
+        "superset.views.core.log",
+        _validate_empty_captcha,
+    ]
+    before = (set(csrf._exempt_views), set(csrf._exempt_blueprints))  # noqa: SLF001
+    try:
+        with caplog.at_level(logging.WARNING, logger="superset.initialization"):
+            _configure({"WTF_CSRF_ENABLED": True, "WTF_CSRF_EXEMPT_LIST": entries})
+
+        warnings = [
+            record.getMessage()
+            for record in caplog.records
+            if "WTF_CSRF_EXEMPT_LIST" in record.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert "'/api/v1/security/guest_token' looks like a URL path" in warnings[0]
+        assert {
+            "/api/v1/security/guest_token",
+            "superset.views.core.log",
+            f"{__name__}._validate_empty_captcha",
+        } <= csrf._exempt_views  # noqa: SLF001
+    finally:
+        csrf._exempt_views, csrf._exempt_blueprints = before  # noqa: SLF001
+
+
+def test_default_csrf_exempt_list_is_quiet(caplog: pytest.LogCaptureFixture) -> None:
+    from superset import config as default_config
+
+    before = (set(csrf._exempt_views), set(csrf._exempt_blueprints))  # noqa: SLF001
+    try:
+        with caplog.at_level(logging.WARNING, logger="superset.initialization"):
+            _configure(
+                {
+                    "WTF_CSRF_ENABLED": True,
+                    "WTF_CSRF_EXEMPT_LIST": default_config.WTF_CSRF_EXEMPT_LIST,
+                }
+            )
+
+        assert "WTF_CSRF_EXEMPT_LIST" not in caplog.text
+    finally:
+        csrf._exempt_views, csrf._exempt_blueprints = before  # noqa: SLF001

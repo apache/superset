@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 from flask_appbuilder.security.sqla.models import Group, Role, User
 
 from superset.security.manager import (
+    _capture_user_audit_values,
     _log_audit_event,
     SupersetGroupApi,
     SupersetRoleApi,
@@ -119,10 +120,14 @@ def test_role_api_post_delete_logs_event(mock_log: MagicMock) -> None:
 def test_user_api_post_add_logs_event(mock_log: MagicMock) -> None:
     """SupersetUserApi.post_add logs a UserCreated event."""
     api = SupersetUserApi.__new__(SupersetUserApi)
-    user = MagicMock(spec=User)
-    user.username = "testuser"
-    user.id = 7
-    user.email = "test@example.com"
+    # A user FAB has built and not saved yet, as the ``pre_*`` hook sees it.
+    user = User(
+        id=7,
+        username="testuser",
+        email="test@example.com",
+        roles=[Role(name="Gamma"), Role(name="Alpha")],
+    )
+    _capture_user_audit_values(user)
     api.post_add(user)
     mock_log.assert_called_once_with(
         "UserCreated",
@@ -130,6 +135,7 @@ def test_user_api_post_add_logs_event(mock_log: MagicMock) -> None:
             "target_username": "testuser",
             "target_user_id": 7,
             "email": "test@example.com",
+            "roles": ["Alpha", "Gamma"],
         },
     )
 
@@ -138,11 +144,15 @@ def test_user_api_post_add_logs_event(mock_log: MagicMock) -> None:
 def test_user_api_post_update_logs_event(mock_log: MagicMock) -> None:
     """SupersetUserApi.post_update logs a UserUpdated event."""
     api = SupersetUserApi.__new__(SupersetUserApi)
-    user = MagicMock(spec=User)
-    user.username = "testuser"
-    user.id = 7
-    user.email = "test@example.com"
-    user.active = True
+    # A user FAB has built and not saved yet, as the ``pre_*`` hook sees it.
+    user = User(
+        id=7,
+        username="testuser",
+        email="test@example.com",
+        active=True,
+        roles=[Role(name="Gamma"), Role(name="Alpha")],
+    )
+    _capture_user_audit_values(user)
     api.post_update(user)
     mock_log.assert_called_once_with(
         "UserUpdated",
@@ -151,6 +161,7 @@ def test_user_api_post_update_logs_event(mock_log: MagicMock) -> None:
             "target_user_id": 7,
             "email": "test@example.com",
             "active": True,
+            "roles": ["Alpha", "Gamma"],
         },
     )
 

@@ -1313,6 +1313,21 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         )
         sys.exit(1)
 
+    def check_guest_role(self) -> None:
+        """Warn when embedded guests are mapped to the Admin role."""
+        if not feature_flag_manager.is_feature_enabled("EMBEDDED_SUPERSET"):
+            return
+        admin_role_name = self.config.get("AUTH_ROLE_ADMIN", "Admin")
+        if self.config.get("GUEST_ROLE_NAME") != admin_role_name:
+            return
+        self._log_config_warning(
+            f"EMBEDDED_SUPERSET is enabled and GUEST_ROLE_NAME is set to the "
+            f"{admin_role_name} role.\n"
+            "Every embedded guest receives all of that role's permissions.\n"
+            "Point GUEST_ROLE_NAME at a role scoped for embedded viewers, "
+            "for example a copy of Public or Gamma."
+        )
+
     def check_websocket_secret(self) -> None:
         """Refuse to start with a default/weak websocket JWT secret when enabled."""
         if not self.config.get("WEBSOCKET_ENABLE"):
@@ -1532,6 +1547,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         # conditionally
         self.configure_feature_flags()
         self.check_guest_token_secret()
+        self.check_guest_role()
         self.check_websocket_secret()
         self.check_encryption_engine()
         self.configure_db_encrypt()
@@ -1969,6 +1985,15 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             csrf.init_app(self.superset_app)
             csrf_exempt_list = self.config["WTF_CSRF_EXEMPT_LIST"]
             for ex in csrf_exempt_list:
+                if isinstance(ex, str) and "/" in ex:
+                    # Flask-WTF compares entries with "<module>.<function>"
+                    # view names, so a URL path never matches a request.
+                    logger.warning(
+                        "WTF_CSRF_EXEMPT_LIST entry %r looks like a URL path "
+                        "and has no effect. Entries are dotted view names "
+                        "such as 'superset.views.core.log'.",
+                        ex,
+                    )
                 csrf.exempt(ex)
 
     def configure_task_manager(self) -> None:

@@ -24,8 +24,8 @@ import re
 import secrets
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Set as AbstractSet
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Set as AbstractSet
+from contextlib import contextmanager, ExitStack
 from math import ceil
 from types import SimpleNamespace
 from typing import (
@@ -84,6 +84,7 @@ from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_login import AnonymousUserMixin, LoginManager
 from jinja2.exceptions import TemplateError
 from jwt.api_jwt import _jwt_global_obj
+from marshmallow import ValidationError
 from sqlalchemy import (
     and_,
     func as sa_func,
@@ -94,7 +95,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine.base import Connection
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import joinedload, object_session
+from sqlalchemy.orm import aliased, joinedload, object_session
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import MultipleResultsFound
 from sqlalchemy.orm.mapper import Mapper
@@ -439,6 +440,175 @@ _RLSCacheKey = tuple[str, int | str]
 _RLSCache = dict[_RLSCacheKey, list[SqlaQuery]]
 
 
+# How many permission view ids one lookup query carries, to stay under the
+# bound-parameter limits of the supported metadata databases.
+_PVM_LOOKUP_BATCH = 500
+
+
+def _summarize_permissions(names: list[str], limit: int = 10) -> str:
+    """Join permission names for a log line, capping how many are spelled out."""
+    shown = ", ".join(names[:limit])
+    if len(names) > limit:
+        return f"{shown} and {len(names) - limit} more"
+    return shown
+
+
+_USER_AUDIT_ATTRIBUTES = {
+    "target_username": "username",
+    "target_user_id": "id",
+    "email": "email",
+    "active": "active",
+}
+
+
+def _stored_user_audit_values(
+    connection: Connection | None, user: Any
+) -> dict[str, Any]:
+    """Read what a user's audit record carries as the save is about to store it.
+
+    The username, email, active flag and role names are read from the
+    database in one statement, so they belong together even when another
+    session committed a change to the user after ``user`` was loaded. The
+    changes pending on ``user`` are then put on top, since the save writes
+    those and leaves every other column and role as stored. The pending
+    changes come from the attribute history, which loads nothing.
+
+    Pending role changes are matched by role id, and the statement reads the
+    roles being added along with the stored ones, so a role another session
+    renamed after ``user`` was loaded is recorded under its stored name. A
+    role being added that has no stored row yet is recorded under the name it
+    has in memory; one whose row is gone by the read is left out.
+
+    A save that commits between this read and the write of ``user`` is not
+    seen; the row is not locked for the audit record.
+
+    :param connection: The connection of the session ``user`` is in, if any
+    :param user: The user about to be saved
+    :returns: The values, or an empty dict when the user has no stored row
+    """
+    if connection is None:
+        return {}
+    state = inspect(user)
+    model = state.mapper.class_
+    role_model = state.mapper.relationships["roles"].mapper.class_
+    stored_role = aliased(role_model)
+    pending_roles = state.attrs.roles.history
+    # The identity is read from the instance state, which loads nothing; a
+    # role that was never flushed has none.
+    added = {role: inspect(role).identity for role in pending_roles.added}
+    added_ids = [identity[0] for identity in added.values() if identity]
+    removed_ids = {
+        identity[0]
+        for identity in (inspect(role).identity for role in pending_roles.deleted)
+        if identity
+    }
+    is_role_read = model.roles.any(role_model.id == stored_role.id)
+    if added_ids:
+        is_role_read = or_(is_role_read, stored_role.id.in_(added_ids))
+    rows = connection.execute(
+        select(
+            model.username,
+            model.email,
+            model.active,
+            stored_role.id,
+            stored_role.name,
+        )
+        .select_from(model)
+        .outerjoin(stored_role, is_role_read)
+        .where(model.id == user.id)
+    ).all()
+    if not rows:
+        return {}
+    values: dict[str, Any] = {
+        "target_username": rows[0][0],
+        "email": rows[0][1],
+        "active": rows[0][2],
+    }
+    for key in values:
+        attribute = _USER_AUDIT_ATTRIBUTES[key]
+        if state.attrs[attribute].history.has_changes():
+            values[key] = getattr(user, attribute)
+    # The outer join returns one row with no role for a user without roles.
+    roles = {row[4] for row in rows if row[3] is not None and row[3] not in removed_ids}
+    roles.update(role.name for role, identity in added.items() if not identity)
+    values["roles"] = sorted(roles)
+    return values
+
+
+def _capture_user_audit_values(user: Any) -> None:
+    """Keep the values a user's audit record carries, as a save stores them.
+
+    The user ``post_add`` / ``post_update`` hooks run after the save has
+    committed, when reading the user loads it again and may return what a
+    later save stored. The ``pre_*`` hooks call this instead, and the
+    ``post_*`` hooks put what it kept on the audit record.
+
+    A user in a session is read by ``_stored_user_audit_values``, so that a
+    change another session committed after the user was loaded is not mixed
+    with values loaded before it. A user with no stored row is read as is.
+
+    Never raises, and never flushes: it runs ahead of the save, inside the
+    save's transaction. The read runs in a savepoint on the session's
+    connection (``Session.begin_nested`` would flush), so a read that fails
+    is rolled back on its own and the transaction stays usable for the save.
+    A failure is logged and leaves the audit record without the values not
+    yet read.
+
+    :param user: The user about to be saved
+    """
+    values: dict[str, Any] = {}
+    try:
+        session = object_session(user)
+        with ExitStack() as stack:
+            connection = None
+            if session is not None:
+                stack.enter_context(session.no_autoflush)
+                connection = session.connection()
+                stack.enter_context(connection.begin_nested())
+            values["target_user_id"] = user.id
+            values.update(
+                _stored_user_audit_values(connection, user)
+                or {
+                    "target_username": user.username,
+                    "email": user.email,
+                    "active": user.active,
+                    "roles": sorted(role.name for role in user.roles),
+                }
+            )
+    except Exception:  # pylint: disable=broad-except
+        # Nothing raised here may reach the save. ``KeyboardInterrupt`` and
+        # ``SystemExit`` (a worker being stopped) are not ``Exception`` and
+        # still propagate.
+        logger.warning(
+            "Could not read user %s for the audit record",
+            values.get("target_user_id"),
+            exc_info=True,
+        )
+    user._audit_values = values  # pylint: disable=protected-access
+
+
+def _user_audit_payload(user: Any, keys: Iterable[str]) -> dict[str, Any]:
+    """Build a user audit payload from what ``_capture_user_audit_values`` kept.
+
+    A value that was not kept is read from the user instead, which after the
+    commit returns what is stored by then; ``roles`` are not read again and
+    are recorded as ``None``.
+
+    :param user: The user a save has just stored
+    :param keys: The payload keys the audit action carries
+    :returns: The payload for ``_log_audit_event``
+    """
+    kept = getattr(user, "_audit_values", {})
+    return {
+        key: kept[key]
+        if key in kept
+        else getattr(user, _USER_AUDIT_ATTRIBUTES[key])
+        if key in _USER_AUDIT_ATTRIBUTES
+        else None
+        for key in keys
+    }
+
+
 def _log_audit_event(action: str, payload: dict[str, Any]) -> None:
     """Log an audit event via the configured event logger.
 
@@ -500,6 +670,171 @@ class SupersetRoleApi(RoleApi):
 
     def post_delete(self, item: Model) -> None:
         _log_audit_event("RoleDeleted", {"role_name": item.name, "role_id": item.id})
+
+    @expose("/<int:role_id>/permissions", methods=["POST"])
+    @protect()
+    @safe
+    @permission_name("add_role_permissions")
+    def add_role_permissions(self, role_id: int) -> Response:
+        """add role permissions
+        ---
+        post:
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: role_id
+          requestBody:
+            description: Add role permissions schema
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/RolePermissionPostSchema'
+          responses:
+            200:
+              description: Permissions added
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/RolePermissionPostSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        record = self._prepare_role_permissions_record(role_id)
+        response = super().add_role_permissions(role_id)
+        if response.status_code == 200:
+            self._record_role_permissions(role_id, record)
+        return response
+
+    def _prepare_role_permissions_record(self, role_id: int) -> dict[str, Any] | None:
+        """Build the audit record for the permission list a request sends.
+
+        Runs before the parent saves. The parent commits, so anything read
+        after it returns may already include a later save; the record is
+        built from the ids in this request instead, resolved in the same
+        session the parent resolves them in. The parent resolves the ids
+        again, so a permission removed between the two reads is counted here
+        and is not saved.
+
+        Never raises and never answers for the parent: a body the parent
+        will refuse, or a role it will not find, gives ``None`` and the
+        parent's own response. Any other failure is logged and the session
+        rolled back, so the save starts from a clean transaction.
+
+        :param role_id: The role the request replaces the permissions of
+        :returns: The ``RolePermissionsUpdated`` payload, or ``None``
+        """
+        try:
+            item = self.add_role_permission_schema.load(request.get_json(silent=True))
+        except ValidationError:
+            return None
+        try:
+            session = self.datamodel.session
+            with session.no_autoflush:
+                role = self.datamodel.get(role_id)
+                if not role:
+                    return None
+                # The parent skips ids that resolve to nothing and the
+                # association stores a repeated id once.
+                ids = sorted(set(item["permission_view_menu_ids"]))
+                pvms: list[PermissionView] = []
+                for start in range(0, len(ids), _PVM_LOOKUP_BATCH):
+                    pvms.extend(
+                        session.query(PermissionView)
+                        .options(
+                            joinedload(PermissionView.permission),
+                            joinedload(PermissionView.view_menu),
+                        )
+                        .filter(
+                            PermissionView.id.in_(
+                                ids[start : start + _PVM_LOOKUP_BATCH]
+                            )
+                        )
+                    )
+                sm = self.appbuilder.sm
+                return {
+                    "role_name": role.name,
+                    "role_id": role.id,
+                    "permission_count": len(pvms),
+                    "admin_only_permissions": (
+                        sm._name_admin_only_permissions(role.name, pvms)
+                    ),
+                }
+        except Exception:  # pylint: disable=broad-except
+            # Nothing raised here may reach the save: it has not run yet.
+            # ``KeyboardInterrupt`` and ``SystemExit`` (a worker being
+            # stopped) are not ``Exception`` and still propagate.
+            logger.warning(
+                "Could not prepare the audit record for role %s",
+                role_id,
+                exc_info=True,
+            )
+            try:
+                self.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+            except Exception:  # pylint: disable=broad-except
+                logger.warning(
+                    "Could not reset the session after preparing the audit "
+                    "record for role %s",
+                    role_id,
+                    exc_info=True,
+                )
+            return None
+
+    def _record_role_permissions(
+        self, role_id: int, record: dict[str, Any] | None
+    ) -> None:
+        """Add a role's replaced permission list to the audit log.
+
+        ``RoleApi.add_role_permissions`` saves the role directly, without the
+        ``post_update`` hook the other role writes go through, so this is the
+        only record of the change. Permissions that role sync keeps for Admin
+        alone are named in the record, and logged, when the role is not Admin.
+
+        Runs after the save has committed, so it never raises: a failure is
+        logged and the response for the save is returned as it is. When the
+        record could not be prepared, the change is still recorded, with the
+        role id alone.
+
+        :param role_id: The role whose permissions were replaced
+        :param record: What ``_prepare_role_permissions_record`` returned
+        """
+        try:
+            record = record or {
+                "role_name": None,
+                "role_id": role_id,
+                "permission_count": None,
+                "admin_only_permissions": None,
+            }
+            try:
+                _log_audit_event("RolePermissionsUpdated", record)
+            finally:
+                if admin_only := record["admin_only_permissions"]:
+                    logger.warning(
+                        "Role %s holds %d permission(s) that role sync keeps "
+                        "for %s alone: %s",
+                        record["role_name"],
+                        len(admin_only),
+                        self.appbuilder.sm.auth_role_admin,
+                        _summarize_permissions(admin_only),
+                    )
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not write the audit record for role %s",
+                role_id,
+                exc_info=True,
+            )
 
 
 class GroupAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
@@ -687,6 +1022,8 @@ class SupersetUserApi(UserApi):
 
         self.datamodel.session.add(item)
         self.datamodel.session.flush()
+        # After the flush, so that the record carries the new user's id.
+        _capture_user_audit_values(item)
         UserDAO._sync_subject(item)
         self._require_password_change(item.id)
 
@@ -695,6 +1032,7 @@ class SupersetUserApi(UserApi):
         before ``self.datamodel.edit`` commits, so the subject sync lands in
         that same transaction.
         """
+        _capture_user_audit_values(item)
         super().pre_update(item, data)
         from superset.daos.user import UserDAO
 
@@ -837,22 +1175,18 @@ class SupersetUserApi(UserApi):
     def post_add(self, item: Model) -> None:
         _log_audit_event(
             "UserCreated",
-            {
-                "target_username": item.username,
-                "target_user_id": item.id,
-                "email": item.email,
-            },
+            _user_audit_payload(
+                item, ("target_username", "target_user_id", "email", "roles")
+            ),
         )
 
     def post_update(self, item: Model) -> None:
         _log_audit_event(
             "UserUpdated",
-            {
-                "target_username": item.username,
-                "target_user_id": item.id,
-                "email": item.email,
-                "active": item.active,
-            },
+            _user_audit_payload(
+                item,
+                ("target_username", "target_user_id", "email", "active", "roles"),
+            ),
         )
 
     def post_delete(self, item: Model) -> None:
@@ -5587,6 +5921,86 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             )
         self.create_missing_perms()
         self.clean_perms()
+        self.check_guest_role_permissions()
+
+    def get_admin_only_permissions(self, role: Role) -> list[str]:
+        """
+        Name the permissions on a role that role sync keeps for Admin alone.
+
+        These are the permissions ``_is_admin_only`` classifies, minus the
+        ones role sync hands out regardless: ``_is_accessible_to_all`` (to
+        Alpha and Gamma) and ``_is_sql_lab_pvm`` (to ``sql_lab``). The rows
+        role sync drops before it classifies any role
+        (``_is_legacy_password_pvm``) are left out as well. The Admin
+        role itself has none by this measure: holding them is what makes it
+        Admin.
+
+        :param role: The role to inspect
+        :returns: Sorted "<permission> on <view menu>" names, empty for Admin
+        """
+        return self._name_admin_only_permissions(role.name, role.permissions)
+
+    def _name_admin_only_permissions(
+        self, role_name: str, pvms: Iterable[PermissionView]
+    ) -> list[str]:
+        """
+        Classify a permission list as ``get_admin_only_permissions`` does.
+
+        Takes the role name and the list apart from a ``Role`` so that a list
+        which is about to be saved can be classified before it is.
+
+        :param role_name: The name of the role the list belongs to
+        :param pvms: The permission views to classify
+        :returns: Sorted "<permission> on <view menu>" names, empty for Admin
+        """
+        if role_name == self.auth_role_admin:
+            return []
+        return sorted(
+            f"{pvm.permission.name} on {pvm.view_menu.name}"
+            for pvm in pvms
+            if pvm.permission
+            and pvm.view_menu
+            and not self._is_legacy_password_pvm(pvm)
+            and self._is_admin_only(pvm)
+            and not self._is_accessible_to_all(pvm)
+            and not self._is_sql_lab_pvm(pvm)
+        )
+
+    def check_guest_role_permissions(self) -> None:
+        """
+        Log a warning when the role embedded guests receive is Admin-equivalent.
+
+        ``GUEST_ROLE_NAME`` is meant to name a role scoped for embedded
+        viewers. Runs at the end of role sync, when the role's permissions are
+        settled, and only when ``EMBEDDED_SUPERSET`` is on. It never changes
+        the role or refuses to start.
+        """
+        from superset import is_feature_enabled
+
+        if not is_feature_enabled("EMBEDDED_SUPERSET"):
+            return
+        guest_role_name = get_conf()["GUEST_ROLE_NAME"]
+        admin_role_name = self.auth_role_admin
+        if guest_role_name == admin_role_name:
+            logger.warning(
+                "GUEST_ROLE_NAME is set to the %s role, so every embedded "
+                "guest receives all of its permissions. Point GUEST_ROLE_NAME "
+                "at a role scoped for embedded viewers.",
+                admin_role_name,
+            )
+            return
+        role = self.find_role(guest_role_name)
+        if not role:
+            return
+        if admin_only := self.get_admin_only_permissions(role):
+            logger.warning(
+                "GUEST_ROLE_NAME role %s holds %d permission(s) that role sync "
+                "keeps for %s alone: %s. Every embedded guest receives them.",
+                guest_role_name,
+                len(admin_only),
+                admin_role_name,
+                _summarize_permissions(admin_only),
+            )
 
     def _get_all_pvms(self) -> list[PermissionView]:
         """
