@@ -23,9 +23,15 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from flask import g
 from pydantic import ValidationError
 
 from superset.mcp_service.app import mcp
+from superset.mcp_service.auth import (
+    check_tool_permission,
+    CLASS_PERMISSION_ATTR,
+    METHOD_PERMISSION_ATTR,
+)
 from superset.mcp_service.system.schemas import FindUsersRequest, FindUsersResponse
 from superset.utils import json
 
@@ -397,3 +403,52 @@ async def test_find_users_rejects_email_shaped_query_via_client(mcp_server):
                 )
 
     mock_db.session.query.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Permission-gating tests
+# ---------------------------------------------------------------------------
+#
+# find_users resolves names to user ids, the same user-directory capability
+# list_users and get_user_info expose. Those siblings declare
+# class_permission_name="User" / method_permission_name="get", which the FAB
+# permission model only grants to admins (ADMIN_ONLY_VIEW_MENUS). find_users
+# must carry the identical gate so a non-admin caller is refused rather than
+# being able to walk the directory.
+
+
+def test_find_users_declares_user_permission_gate():
+    """find_users must carry the same permission metadata as the sibling
+    user-directory tools so the auth hook gates it for non-admins."""
+    assert getattr(find_users_module.find_users, CLASS_PERMISSION_ATTR, None) == "User"
+    assert getattr(find_users_module.find_users, METHOD_PERMISSION_ATTR, None) == "get"
+
+
+@pytest.fixture
+def enable_rbac(app):
+    """Re-enable the RBAC gate (the mcp_service conftest disables it by
+    default for integration-style tests) so the permission check runs."""
+    app.config["MCP_RBAC_ENABLED"] = True
+    yield
+    app.config["MCP_RBAC_ENABLED"] = False
+
+
+def test_find_users_denied_for_non_admin(app_context, enable_rbac):
+    """A caller lacking the User permission is refused (red: before the gate
+    was added, check_tool_permission returned True for everyone)."""
+    g.user = MagicMock(username="gamma")
+    mock_sm = MagicMock()
+    mock_sm.can_access = MagicMock(return_value=False)
+    with patch("superset.mcp_service.auth.security_manager", mock_sm):
+        assert check_tool_permission(find_users_module.find_users) is False
+    mock_sm.can_access.assert_called_once_with("can_get", "User")
+
+
+def test_find_users_allowed_for_admin(app_context, enable_rbac):
+    """A caller with the User permission is allowed through."""
+    g.user = MagicMock(username="admin")
+    mock_sm = MagicMock()
+    mock_sm.can_access = MagicMock(return_value=True)
+    with patch("superset.mcp_service.auth.security_manager", mock_sm):
+        assert check_tool_permission(find_users_module.find_users) is True
+    mock_sm.can_access.assert_called_once_with("can_get", "User")
