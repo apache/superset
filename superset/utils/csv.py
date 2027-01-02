@@ -376,7 +376,8 @@ class ExportTimezonePlan:
     Which columns of a streamed export to convert to the dataset zone.
 
     Only the columns of the dataset, as in a chart: a metric such as ``MAX(ts)`` and
-    a column under a custom label keep the stored value.
+    a column under a custom label keep the stored value. Buckets in which an hour
+    repeats are converted under any label.
 
     Streaming writes the rows of the database driver, so it does not get the
     conversion ``normalize_dttm_col`` applies to buffered exports.
@@ -411,6 +412,7 @@ def build_export_timezone_plan(
     local_labels: Iterable[str] = (),
     time_grain: str | None = None,
     selected: Iterable[str] | None = None,
+    instant_labels: Iterable[str] = (),
 ) -> ExportTimezonePlan | None:
     """
     The plan for a streamed export, or ``None`` when no zone is in effect.
@@ -423,6 +425,8 @@ def build_export_timezone_plan(
     :param time_grain: the time grain of those labels
     :param selected: the columns of the dataset that the query selects under their own
         name, or ``None`` for all. A metric can have the name of another column.
+    :param instant_labels: labels of buckets the SQL returns as instants, because an
+        hour repeats in them. Any label, as in the other exports.
     """
     semantics = getattr(datasource, "temporal_semantics", None)
     if not isinstance(semantics, TemporalSemantics) or semantics.zone is None:
@@ -442,6 +446,7 @@ def build_export_timezone_plan(
         formats[DTTM_ALIAS] = formats[granularity]
     if names is not None:
         formats = {k: v for k, v in formats.items() if k in {*names, DTTM_ALIAS}}
+    formats.update(dict.fromkeys(instant_labels))
     if not formats:
         return None
     local = frozenset(label for label in local_labels if label in formats)

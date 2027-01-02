@@ -685,10 +685,9 @@ With a dataset timezone set:
 An unknown timezone name is ignored, and filters and displayed timestamps fall
 back to the dataset's **Hours offset**, if one is set. Time grains still group
 in UTC in this case, even on databases where an Hours offset with no dataset
-timezone is applied in SQL before grouping. If your administrator has enabled
-grouping in the dataset timezone and set a default timezone, that default applies
-instead. Double-check the name against the IANA list if buckets look off by a few
-hours.
+timezone is applied in SQL before grouping. A default timezone set by your
+administrator does not apply to such a dataset either. Double-check the name
+against the IANA list if buckets look off by a few hours.
 
 ### Drill By Categories in Mixed Charts
 
