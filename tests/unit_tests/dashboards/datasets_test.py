@@ -1236,7 +1236,7 @@ def test_dashboard_datasets_guest_labels_follow_token(
 def test_dashboard_datasets_guest_allowlist_applies_to_chart_viewer_grants(
     client: Any, full_api_access: None
 ) -> None:
-    """An explicit chart viewer grant admits the chart, not excluded metadata."""
+    """An explicit chart viewer grant does not admit an excluded chart or metadata."""
     table: SqlaTable = _labelled_table(7)
     viewed: Slice = _chart(11, table, groupby=["region"], metrics=["revenue"])
     viewed.viewers = [_viewer(1)]
@@ -1249,7 +1249,7 @@ def test_dashboard_datasets_guest_allowlist_applies_to_chart_viewer_grants(
             side_effect=lambda resource: resource is viewed,
         ),
     ):
-        assert security_manager.can_access_chart(viewed)
+        assert not security_manager.can_access_chart(viewed)
         call: _DatasetsCall = _get_datasets(client, dashboard)
 
     response: Any = call.response

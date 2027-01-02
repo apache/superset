@@ -119,6 +119,57 @@ def test_guest_chart_access_requires_embedded_feature_flag() -> None:
             SupersetSecurityManager.raise_for_access(sm, chart=chart)
 
 
+def test_guest_cannot_access_off_dashboard_chart_via_chart_viewers() -> None:
+    """An embedded guest whose role is listed in another chart's viewers/editors
+    must not bypass dashboard scoping."""
+    other_dashboard = MagicMock()
+    chart = _make_chart([other_dashboard])
+    chart.viewers = [MagicMock()]
+    sm = _sm_for_chart_access(is_guest=True)
+    sm.is_viewer.return_value = True
+    sm.has_guest_access.return_value = False
+
+    with patch("superset.is_feature_enabled", return_value=True):
+        with pytest.raises(SupersetSecurityException):
+            SupersetSecurityManager.raise_for_access(sm, chart=chart)
+
+    sm.is_viewer.assert_not_called()
+
+
+def test_guest_cannot_bypass_dataset_allowlist_via_chart_viewers() -> None:
+    """A chart viewer list must not let an embedded guest bypass its token's
+    dataset allowlist."""
+    granted_dashboard = MagicMock()
+    chart = _make_chart([granted_dashboard])
+    chart.viewers = [MagicMock()]
+    sm = _sm_for_chart_access(is_guest=True)
+    sm.is_viewer.return_value = True
+    sm.has_guest_access.return_value = True
+    sm._guest_token_allows_dataset.return_value = False
+
+    with patch("superset.is_feature_enabled", return_value=True):
+        with pytest.raises(SupersetSecurityException):
+            SupersetSecurityManager.raise_for_access(sm, chart=chart)
+
+    sm.is_viewer.assert_not_called()
+
+
+def test_guest_cannot_access_off_dashboard_chart_via_datasource_grant() -> None:
+    """An embedded guest must not reach charts outside its token's dashboards
+    even if the guest role holds standalone datasource access."""
+    other_dashboard = MagicMock()
+    chart = _make_chart([other_dashboard])
+    sm = _sm_for_chart_access(is_guest=True)
+    sm.can_access_datasource.return_value = True
+    sm.has_guest_access.return_value = False
+
+    with patch("superset.is_feature_enabled", return_value=True):
+        with pytest.raises(SupersetSecurityException):
+            SupersetSecurityManager.raise_for_access(sm, chart=chart)
+
+    sm.can_access_datasource.assert_not_called()
+
+
 def test_non_guest_denied_without_consulting_dashboard_membership() -> None:
     """A non-guest with no chart access is still denied, and the guest branch
     (dashboard membership) is never evaluated for them."""
@@ -186,3 +237,10 @@ def test_allows_dataset_malformed_allowlist_blocks() -> None:
     guest_user.guest_token["datasets"] = ["7", "8"]  # type: ignore[list-item]
     sm = _sm_with_guest(guest_user)
     assert SupersetSecurityManager._guest_token_allows_dataset(sm, 7) is False
+
+
+def test_allows_dataset_bool_in_allowlist_blocks() -> None:
+    guest_user = _guest_with_datasets(None)
+    guest_user.guest_token["datasets"] = [True]
+    sm = _sm_with_guest(guest_user)
+    assert SupersetSecurityManager._guest_token_allows_dataset(sm, 1) is False

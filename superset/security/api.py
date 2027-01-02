@@ -175,7 +175,7 @@ class GuestTokenCreateSchema(PermissiveSchema):
     resources = fields.List(fields.Nested(ResourceSchema), required=True)
     rls = fields.List(fields.Nested(RlsRuleSchema), required=True)
     datasets = fields.List(
-        fields.Integer(),
+        fields.Integer(strict=True, validate=validate.Range(min=1)),
         load_default=None,
         allow_none=True,
         metadata={

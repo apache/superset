@@ -9442,6 +9442,7 @@
             "default": null,
             "description": "Optional allowlist of dataset IDs the guest may access. When omitted all datasets linked to the embedded dashboard are accessible, preserving the default behaviour.",
             "items": {
+              "minimum": 1,
               "type": "integer"
             },
             "nullable": true,
