@@ -44,6 +44,7 @@ exec gunicorn \
     --error-logfile "${ERROR_LOG_FILE:-$HYPHEN_SYMBOL}" \
     --workers ${SERVER_WORKER_AMOUNT:-1} \
     --worker-class ${SERVER_WORKER_CLASS:-gthread} \
+    --worker-tmp-dir "${GUNICORN_WORKER_TMP_DIR:-/dev/shm}" \
     --threads ${SERVER_THREADS_AMOUNT:-20} \
     --log-level "${GUNICORN_LOGLEVEL:-info}" \
     --timeout ${GUNICORN_TIMEOUT:-60} \
