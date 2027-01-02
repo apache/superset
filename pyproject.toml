@@ -178,7 +178,7 @@ databricks = [
     "databricks-sqlalchemy>=2.0.1, <3",
 ]
 datafusion = ["flightsql-dbapi>=0.2.2, <0.3"]
-db2 = ["ibm-db-sa<=0.4.4, >=0.4.4"]
+db2 = ["ibm-db-sa<=0.5.1, >=0.5.1"]
 denodo = ["denodo-sqlalchemy>=2.0.5,<2.1.0"]
 # sqlalchemy-dremio 3.0.5+ hard-pins sqlalchemy~=2.0.41, dropping 1.4.
 # Widened now that Superset's own SQLAlchemy 2.0 core bump has landed
