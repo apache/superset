@@ -100,6 +100,55 @@ def test_should_rename_on_level():
     )
 
 
+@pytest.mark.parametrize("level", [1, "level1"])
+def test_should_rename_on_non_zero_level(level):
+    iterables = [["m1", "m2"], ["a", "b"], ["x", "y"]]
+    columns = pd.MultiIndex.from_product(iterables, names=[None, "level1", "level2"])
+    df = pd.DataFrame(index=[0, 1, 2], columns=columns, data=1)
+
+    post_df = pp.rename(
+        df=df,
+        columns={"a": "new_a"},
+        level=level,
+    )
+    assert post_df.columns.get_level_values(level=1).equals(
+        pd.Index(["new_a", "new_a", "b", "b", "new_a", "new_a", "b", "b"])
+    )
+
+
+@pytest.mark.parametrize("level", [3, -4, "missing"])
+def test_should_raise_exception_for_invalid_level(level: int | str) -> None:
+    columns = pd.MultiIndex.from_product(
+        [["m1"], ["a"], ["x"]], names=[None, "level1", "level2"]
+    )
+    df = pd.DataFrame([[1]], columns=columns)
+    original = df.copy()
+
+    with pytest.raises(
+        InvalidPostProcessingError,
+        match="references a column or level",
+    ):
+        pp.rename(df=df, columns={"m1": "new_m1"}, level=level, inplace=True)
+
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_should_raise_exception_no_column_on_non_zero_level():
+    iterables = [["m1", "m2"], ["a", "b"], ["x", "y"]]
+    columns = pd.MultiIndex.from_product(iterables, names=[None, "level1", "level2"])
+    df = pd.DataFrame(index=[0, 1, 2], columns=columns, data=1)
+
+    with pytest.raises(
+        InvalidPostProcessingError,
+        match="Referenced columns not available in DataFrame.",
+    ):
+        pp.rename(
+            df=df,
+            columns={"missing": "new_missing"},
+            level=1,
+        )
+
+
 def test_should_raise_exception_no_column():
     with pytest.raises(InvalidPostProcessingError):
         pp.rename(
@@ -120,7 +169,14 @@ def test_should_raise_exception_duplication():
         )
 
 
-def test_should_raise_exception_duplication_on_multiindex():
+@pytest.mark.parametrize(
+    ("columns_map", "level"),
+    [
+        ({"m1": "m2"}, 0),
+        ({"a": "b"}, 1),
+    ],
+)
+def test_should_raise_exception_duplication_on_multiindex(columns_map, level):
     iterables = [["m1", "m2"], ["a", "b"], ["x", "y"]]
     columns = pd.MultiIndex.from_product(iterables, names=[None, "level1", "level2"])
     df = pd.DataFrame(index=[0, 1, 2], columns=columns, data=1)
@@ -133,20 +189,11 @@ def test_should_raise_exception_duplication_on_multiindex():
     2       1  1  1  1  1  1  1  1
     """
 
-    with pytest.raises(InvalidPostProcessingError):  # noqa: PT012
+    with pytest.raises(InvalidPostProcessingError, match="Label already exists"):
         pp.rename(
             df=df,
-            columns={
-                "m1": "m2",
-            },
-            level=0,
-        )
-        pp.rename(
-            df=df,
-            columns={
-                "a": "b",
-            },
-            level=1,
+            columns=columns_map,
+            level=level,
         )
 
 
@@ -247,7 +294,9 @@ def test_should_rename_a_frame_that_already_holds_duplicate_labels():
 
 
 def test_should_raise_exception_invalid_level():
-    with pytest.raises(InvalidPostProcessingError):  # noqa: PT012
+    with pytest.raises(
+        InvalidPostProcessingError, match="references a column or level"
+    ):
         pp.rename(
             df=categories_df,
             columns={
@@ -255,6 +304,9 @@ def test_should_raise_exception_invalid_level():
             },
             level=100,
         )
+    with pytest.raises(
+        InvalidPostProcessingError, match="references a column or level"
+    ):
         pp.rename(
             df=categories_df,
             columns={
@@ -262,6 +314,29 @@ def test_should_raise_exception_invalid_level():
             },
             level="xxxxx",
         )
+
+
+@pytest.mark.parametrize(
+    ("level", "expected_cause"),
+    [
+        (99, IndexError),
+        ("missing", KeyError),
+    ],
+)
+def test_should_raise_exception_invalid_level_on_multiindex(level, expected_cause):
+    iterables = [["m1", "m2"], ["a", "b"], ["x", "y"]]
+    columns = pd.MultiIndex.from_product(iterables, names=[None, "level1", "level2"])
+    df = pd.DataFrame(index=[0, 1, 2], columns=columns, data=1)
+
+    with pytest.raises(
+        InvalidPostProcessingError, match="references a column or level"
+    ) as exc_info:
+        pp.rename(
+            df=df,
+            columns={"a": "new_a"},
+            level=level,
+        )
+    assert isinstance(exc_info.value.__cause__, expected_cause)
 
 
 def test_should_return_df_empty_columns():

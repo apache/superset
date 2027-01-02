@@ -1042,7 +1042,7 @@ def shift_range(
         start, end = (
             bound and _move_by_phrase(bound, phrase, delta, zone) for bound in given
         )
-        if is_constant_human_timedelta(phrase):
+        if until is not None and is_constant_human_timedelta(phrase):
             start, end = _keep_length(given, (start, end))
     return name_instants((start, end), zone)
 
@@ -1357,8 +1357,8 @@ def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-
         since_and_until_partition = [_.strip() for _ in time_range.split(separator, 1)]
         since_and_until: list[str | None] = []
         for part in since_and_until_partition:
-            if not part:
-                # if since or until is "", set as None
+            if not part or is_no_time_range(part):
+                # an empty part or the "No filter" sentinel is an open-ended bound
                 since_and_until.append(None)
                 continue
 

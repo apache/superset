@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2021-11-16 17:33+0100\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: pl\n"
@@ -674,6 +674,10 @@ msgid "%s (copy from %s)"
 msgstr "%s (kopia z %s)"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -849,6 +853,12 @@ msgid "%s column(s)"
 msgstr "Liczba kolumn: %s"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -942,14 +952,6 @@ msgstr[2] "%s elementów"
 #, fuzzy, python-format
 msgid "%s item(s)"
 msgstr "Liczba elementów: %s"
-
-#, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr ""
-"Nie masz uprawnień do edycji wszystkich wybranych obiektów. Liczba "
-"elementów, do których nie udało się przypisać tagów: %s."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1062,6 +1064,13 @@ msgstr[2] "%s s temu"
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "Liczba zapisanych miar: %s"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh_TW]
@@ -1714,6 +1723,17 @@ msgstr ""
 " filtr lub element sterujący dotyczy innego widoku semantycznego, usuń "
 "ten wykres z jego zakresu."
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1842,6 +1862,11 @@ msgid ""
 msgstr ""
 "Mnożnik stosowany do promienia punktu. Użyj go, aby równomiernie skalować"
 " wszystkie punkty."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 #, fuzzy
 msgid "A new chart and dashboard will be created."
@@ -4343,6 +4368,12 @@ msgstr "Wykresy słupkowe służą do przedstawiania miar w formie serii słupk�
 msgid "Bar orientation"
 msgstr "Orientacja słupków"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Podstawa"
 
@@ -4967,6 +4998,13 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr "Nie można znaleźć metadanych tabeli (%s)."
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "Nie można mieć wielu danych uwierzytelniających dla tunelu SSH"
 
@@ -5008,6 +5046,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6251,11 +6292,11 @@ msgstr ""
 "Kolumna zawierająca kody ISO 3166-2 regionu/prowincji/departamentu w "
 "twojej tabeli."
 
-msgid "Column containing latitude data"
-msgstr "Kolumna zawierająca dane szerokości geograficznej"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "Kolumna zawierająca dane długości geograficznej"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 #, fuzzy
 msgid "Column data types"
@@ -6764,6 +6805,9 @@ msgstr "Kontynuuj"
 msgid "Continuous"
 msgstr "Ciągły"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 #, fuzzy
 msgid "Contours"
 msgstr "Kontury"
@@ -7202,6 +7246,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr "Utwórz zbiór danych i analizuj dane"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 #, fuzzy
 msgid "Create chart"
 msgstr "Utwórz wykres"
@@ -7558,6 +7608,9 @@ msgstr "DATETIME"
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr "Kolumna bazy danych %(col_name)s ma nieznany typ: %(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 msgid "DD/MM format dates, international and European format"
 msgstr "Daty w formacie DD/MM, międzynarodowym i europejskim"
@@ -8116,6 +8169,9 @@ msgstr "Zmieniono nazwę zbioru danych"
 msgid "Dataset renamed to '%s'"
 msgstr "Zmieniono nazwę zbioru danych na „%s”"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Schemat zbioru danych jest nieprawidłowy: %(error)s"
@@ -8188,9 +8244,6 @@ msgstr "Źródła danych"
 #, fuzzy
 msgid "Date Time Format"
 msgstr "Format daty i godziny"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9347,6 +9400,9 @@ msgstr ""
 "Przeciągnij kolumny i miary tutaj, aby dostosować zawartość podpowiedzi. "
 "Kolejność ma znaczenie — elementy będą wyświetlane w podpowiedziach w tej"
 " samej kolejności. Kliknij przycisk, aby ręcznie wybrać kolumny i miary."
+
+msgid "Drag to move"
+msgstr ""
 
 #, fuzzy
 msgid "Drag to reorder"
@@ -10886,6 +10942,12 @@ msgstr ""
 "Rozszerzenie „%(extension_id)s” przekroczyło limit trwałego magazynu "
 "wynoszący %(quota)d bajtów."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Rozszerzenia"
@@ -11062,6 +11124,10 @@ msgstr ""
 #, fuzzy
 msgid "Failed to fetch API keys"
 msgstr "Nie udało się pobrać kluczy API"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 msgid "Failed to generate chart edit URL"
 msgstr "Nie udało się wygenerować URL do edytowania wykresu"
@@ -11699,8 +11765,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Rozmiar czcionki dla najmniejszej wartości na liście"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13902,6 +13968,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Link skopiowany!"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -14355,6 +14424,9 @@ msgstr ""
 "Oznacza wykresy utworzone przez kontrakt geograficzny MCP, aby edytor "
 "wykresów zachował ich reguły walidacji."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -14682,6 +14754,9 @@ msgstr "Nazwa miary [%s] jest zduplikowana"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "Procentowa zmiana wartości miary od „since” do „until”"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "Miara definiująca rozmiar bąbelka"
@@ -15284,6 +15359,9 @@ msgstr "Przepustowość sieci w bajtach/s wyrażona w bitach (1000000 => 8Mbps)"
 msgid "New"
 msgstr "Nowe"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "Nowy wykres"
 
@@ -15569,6 +15647,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Do tego pulpitu nie dodano żadnych wielowarstwowych wykresów deck.gl."
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -16356,6 +16437,9 @@ msgstr "Otwórz jako nowy wykres"
 msgid "Open as new dashboard"
 msgstr "Otwórz jako nowy pulpit"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -16488,6 +16572,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr "Opcjonalna nazwa kolumny danych."
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "Opcjonalne ostrzeżenie dotyczące użycia tej miary"
 
@@ -16520,9 +16607,6 @@ msgid "Options"
 msgstr "Opcje"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -16849,6 +16933,9 @@ msgstr ""
 "Partycje, których proporcje wysokości do wysokości nadrzędnej są mniejsze"
 " niż ta wartość, są przycinane."
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Hasło"
 
@@ -16907,6 +16994,9 @@ msgstr "Wstrzymaj automatyczne odświeżanie, jeśli karta jest nieaktywna"
 #, fuzzy
 msgid "Pause auto-refresh"
 msgstr "Wstrzymaj automatyczne odświeżanie"
+
+msgid "Paused: unit no longer available"
+msgstr ""
 
 #, fuzzy
 msgid "Pending"
@@ -17808,6 +17898,9 @@ msgstr "Ranking"
 #, fuzzy
 msgid "Ratio"
 msgstr "Stosunek"
+
+msgid "Ratio (%)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -19044,6 +19137,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Wierszy na stronę, 0 oznacza brak stronicowania"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -22366,6 +22462,13 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr "Czas ważności metadanych tabel w pamięci podręcznej"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 #, fuzzy
 msgid "Table columns"
 msgstr "Kolumny tabeli"
@@ -22451,9 +22554,10 @@ msgstr "Parametry tagu są nieprawidłowe."
 msgid "Tag updated"
 msgstr "Zaktualizowano tag"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "Oznaczono tagami. Liczba elementów: %s. Typ: %s"
+msgid "Tagged %s"
+msgstr ""
 
 #, fuzzy
 msgid "Tagged Object could not be deleted."
@@ -22643,6 +22747,9 @@ msgstr "Tekst / Markdown"
 
 msgid "Text align"
 msgstr "Wyrównanie tekstu"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "Tekst osadzony w e-mailu"
@@ -22916,10 +23023,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -23138,6 +23266,11 @@ msgstr "Pulpit został zapisany."
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -23314,6 +23447,15 @@ msgstr ""
 "Zbiór danych został zmieniony przez innego użytkownika lub inną kartę "
 "przeglądarki po jego otwarciu. Otwórz go ponownie, aby pobrać najnowszą "
 "wersję, a następnie ponownie wprowadź swoje zmiany."
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "Nie można załadować źródła danych."
@@ -24635,6 +24777,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr "Wartości nakładają się na inne wartości progów"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 #, fuzzy
 msgid "The version of the service"
 msgstr "Wersja usługi"
@@ -25810,6 +25955,9 @@ msgstr[0] ""
 msgstr[1] ""
 msgstr[2] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -26074,6 +26222,12 @@ msgstr ""
 msgid ""
 "This query asks for more rows than this semantic provider can return. "
 "Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -27576,6 +27730,9 @@ msgstr "Nieznany użytkownik"
 #, fuzzy
 msgid "Unknown value"
 msgstr "Nieznana wartość"
+
+msgid "Unnamed filter"
+msgstr ""
 
 #, fuzzy
 msgid "Unpin"
@@ -29334,8 +29491,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "Dodawanie tagów. Liczba elementów: %s. Typ: %s"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -29873,6 +30030,12 @@ msgstr ""
 "Zmieniono zbiór danych. Zachowano ustawienia z danymi (kolumnami, "
 "miarami), które pasują do nowego zbioru danych."
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
@@ -30120,6 +30283,9 @@ msgstr ""
 "[Opcjonalnie] Miara pomocnicza określa kolor na podstawie stosunku do "
 "miary głównej. Jeśli jej nie podano, kolor zależy od kategorii wskazanej "
 "przez etykietę."
+
+msgid "[unknown error]"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -30427,6 +30593,9 @@ msgstr "CSS"
 
 msgid "css_template"
 msgstr "szablon_css"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "cumsum"
@@ -31071,6 +31240,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId musi być niepustym ciągiem znaków"
 
+msgid "new label"
+msgstr ""
+
 #, fuzzy
 msgid "no SQL validator is configured"
 msgstr "brak skonfigurowanego walidatora SQL"
@@ -31623,3 +31795,6 @@ msgstr[2] "…i jeszcze %s wykresów"
 #, fuzzy
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""

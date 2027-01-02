@@ -28,8 +28,10 @@ Defect 2 -- grained axis expressions apply the dataset offset in SQL before time
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -37,12 +39,15 @@ import pandas as pd
 import pytest
 from flask import Flask
 from pytest_mock import MockerFixture
-from sqlalchemy import column, create_engine, DateTime, Float, String
+from sqlalchemy import BigInteger, column, create_engine, DateTime, Float, String
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import StaticPool
 
+from superset.commands.chart.data.get_data_command import ChartDataCommand
+from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.db_engine_specs.base import BaseEngineSpec
@@ -897,11 +902,177 @@ def test_postgres_native_temporal_axis_offset_sql_is_unchanged(
     assert expected in sql, sql
 
 
-def test_only_postgres_string_columns_are_parsed_before_the_shift() -> None:
-    """The parse step leaves every other column, and SQLite text, untouched."""
+@pytest.mark.parametrize("adhoc", [False, True])
+@pytest.mark.parametrize(
+    ("python_date_format", "units", "converted"),
+    [
+        ("epoch_s", 1, "(timestamp 'epoch' + (loan_date) * interval '1 second')"),
+        (
+            "epoch_ms",
+            1_000,
+            "(timestamp 'epoch' + (loan_date) * interval '1 millisecond')",
+        ),
+    ],
+)
+@pytest.mark.parametrize("offset", [1, -1, 25])
+def test_postgres_epoch_axis_offset_is_applied_after_converting(
+    offset: int,
+    python_date_format: str,
+    units: int,
+    converted: str,
+    adhoc: bool,
+    mocker: MockerFixture,
+    app: Flask,
+) -> None:
+    """An epoch column is converted once, then shifted, then truncated, and its
+    bounds move back by the same hours.
+
+    PostgreSQL has no ``bigint + interval`` operator, so a shift applied to the
+    number itself fails the whole query.
+    """
+    dataset = _pg_dataset(offset, "BIGINT")
+    dataset.columns[0].python_date_format = python_date_format
+    start, end = datetime(2026, 8, 1), datetime(2026, 9, 1)
+
+    sql = _pg_grained_axis_sql(dataset, adhoc, mocker, app, (start, end))
+
+    axis = f"DATE_TRUNC('day', {converted} + INTERVAL '{offset}' HOUR)"
+    assert f"SELECT {axis} AS" in sql, sql
+    assert f"GROUP BY {axis}" in sql, sql
+    first, last = (
+        int((bound - timedelta(hours=offset)).replace(tzinfo=timezone.utc).timestamp())
+        * units
+        for bound in (start, end)
+    )
+    assert f"loan_date >= {first} AND loan_date < {last}" in sql, sql
+
+
+def _epoch_dataset(
+    mocker: MockerFixture, offset: int, python_date_format: str, rows: list[str]
+) -> SqlaTable:
+    """An executable SQLite dataset storing ``rows`` as epoch numbers."""
+    units = {"epoch_s": 1, "epoch_ms": 1_000, "epoch_us": 1_000_000}
+    table, engine = _sqlite_dataset(mocker, offset, "BIGINT", [])
+    connection = engine.raw_connection()
+    connection.executemany(
+        "INSERT INTO events VALUES (?, 1)",
+        [
+            (int(pd.Timestamp(row).timestamp()) * units[python_date_format],)
+            for row in rows
+        ],
+    )
+    connection.commit()
+    table.columns[0].python_date_format = python_date_format
+    return table
+
+
+@pytest.mark.parametrize("adhoc", [False, True])
+@pytest.mark.parametrize("python_date_format", ["epoch_s", "epoch_ms", "epoch_us"])
+@pytest.mark.parametrize("time_grain", [None, "P1D"])
+@pytest.mark.parametrize("offset", [0, 1, -1, 25])
+def test_epoch_axis_and_range_agree_in_chart_data(
+    offset: int,
+    time_grain: str | None,
+    python_date_format: str,
+    adhoc: bool,
+    mocker: MockerFixture,
+) -> None:
+    """A chart on an epoch column shifts each row once and keeps the rows whose
+    shifted time is in the range, with and without a grain.
+
+    The command runs the whole path: generated SQL, execution and the pandas
+    normalization, which must not add the offset again.
+    """
+    rows = [
+        str(stamp)
+        for stamp in pd.date_range("2026-06-28 00:30", "2026-07-06 00:30", freq="h")
+    ]
+    table = _epoch_dataset(mocker, offset, python_date_format, rows)
+    start, end = pd.Timestamp("2026-07-01"), pd.Timestamp("2026-07-04")
+    axis: AdhocColumn = {
+        "sqlExpression": "ts",
+        "label": "ts",
+        "isColumnReference": True,
+        "columnType": "BASE_AXIS",
+    }
+    if time_grain:
+        axis["timeGrain"] = time_grain
+    query = QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=[axis] if adhoc else [],
+        granularity="ts",
+        from_dttm=start,
+        to_dttm=end,
+        is_timeseries=not adhoc,
+        extras={"time_grain_sqla": time_grain} if time_grain else {},
+        row_limit=1000,
+    )
+    context = QueryContext(
+        datasource=table,
+        queries=[query],
+        slice_=None,
+        form_data={},
+        result_type=ChartDataResultType.FULL,
+        result_format=ChartDataResultFormat.JSON,
+        force=True,
+        cache_values={"queries": [{}]},
+    )
+
+    [payload] = ChartDataCommand(context).run()["queries"]
+
+    shifted = [pd.Timestamp(row) + pd.Timedelta(hours=offset) for row in rows]
+    expected = Counter(
+        stamp.floor("D") if time_grain else stamp
+        for stamp in shifted
+        if start <= stamp < end
+    )
+    label = "ts" if adhoc else "__timestamp"
+    assert {
+        pd.Timestamp(row[label]): row["ct"] for row in payload["data"]
+    } == expected, payload["query"]
+
+
+@pytest.mark.parametrize("offset", [1, -1, 25])
+def test_epoch_time_comparison_pairs_the_same_days(
+    offset: int, mocker: MockerFixture
+) -> None:
+    """The comparison period of an epoch axis is shifted like the main one."""
+    rows = [
+        str(stamp)
+        for stamp in pd.date_range("2026-06-20 00:30", "2026-07-12 00:30", freq="h")
+    ]
+    table = _epoch_dataset(mocker, offset, "epoch_ms", rows)
+    query = _physical_axis_query(table, "P1D")
+    query.from_dttm = datetime(2026, 7, 8)
+    query.to_dttm = datetime(2026, 7, 10)
+    query.time_range = "2026-07-08 : 2026-07-10"
+    query.columns = ["__timestamp"]
+    query.time_offsets = ["1 week ago"]
+    # One extra row on Jul 1, so a comparison off by a day shows.
+    with table.database.get_sqla_engine() as engine:
+        connection = engine.raw_connection()
+        extra = pd.Timestamp("2026-07-01 12:00") - pd.Timedelta(hours=offset)
+        connection.execute(
+            "INSERT INTO events VALUES (?, 1)", (int(extra.timestamp()) * 1000,)
+        )
+        connection.commit()
+
+    result = table.get_query_result(query).df
+
+    assert result["__timestamp"].tolist() == [
+        pd.Timestamp("2026-07-08"),
+        pd.Timestamp("2026-07-09"),
+    ]
+    assert result["ct"].tolist() == [24, 24]
+    assert result["ct__1 week ago"].tolist() == [25, 24]
+
+
+def test_only_text_and_epoch_columns_are_converted_before_the_shift() -> None:
+    """The conversion leaves timestamp columns, and SQLite text, untouched."""
     text_column = column("ts", type_=String(10))
     timestamp_column = column("ts", type_=DateTime())
-    epoch_column = column("ts", type_=String(10))
+    epoch_column = column("ts", type_=BigInteger())
 
     parsed = PostgresEngineSpec.get_parsed_temporal_column_expr(text_column, None)
 
@@ -913,10 +1084,6 @@ def test_only_postgres_string_columns_are_parsed_before_the_shift() -> None:
         PostgresEngineSpec.get_parsed_temporal_column_expr(timestamp_column, None)
         is timestamp_column
     )
-    assert (
-        PostgresEngineSpec.get_parsed_temporal_column_expr(epoch_column, "epoch_s")
-        is epoch_column
-    )
     # SQLite's DATETIME() shift reads ISO text directly.
     assert (
         SqliteEngineSpec.get_parsed_temporal_column_expr(text_column, None)
@@ -926,6 +1093,13 @@ def test_only_postgres_string_columns_are_parsed_before_the_shift() -> None:
         BaseEngineSpec.get_parsed_temporal_column_expr(text_column, "%Y-%m-%d")
         is text_column
     )
+    for engine_spec, sql in (
+        (PostgresEngineSpec, "(timestamp 'epoch' + (ts) * interval '1 second')"),
+        (SqliteEngineSpec, "datetime(ts, 'unixepoch')"),
+    ):
+        converted = engine_spec.get_parsed_temporal_column_expr(epoch_column, "epoch_s")
+        assert str(converted.compile(dialect=postgresql.dialect())) == sql
+        assert isinstance(converted.type, DateTime)
 
 
 def test_hours_offset_is_applied_before_time_grain_truncation(
@@ -1248,7 +1422,11 @@ def test_grained_drill_matches_every_bucket_with_hours_offset(
 @pytest.mark.parametrize("axis_kind", ["physical", "expression"])
 @pytest.mark.parametrize("zone", ["America", "Not/AZone"])
 def test_an_ignored_timezone_name_leaves_the_hours_offset_everywhere(
-    mocker: MockerFixture, zone: str, axis_kind: str, supports_sql_shift: bool
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    zone: str,
+    axis_kind: str,
+    supports_sql_shift: bool,
 ) -> None:
     """Buckets, labels and bucket filters are those of a dataset without a zone."""
     mocker.patch.object(
@@ -1306,6 +1484,50 @@ def test_an_ignored_timezone_name_leaves_the_hours_offset_everywhere(
     expected = answers(None)
     assert sum(ct for _bucket, ct in expected[0]) == len(rows)
     assert answers(json.dumps({"timezone": zone})) == expected
+
+
+@pytest.mark.parametrize("axis_kind", ["physical", "expression"])
+@pytest.mark.parametrize("zone", ["America", "Not/AZone", "localtime"])
+def test_with_the_flag_off_a_zone_name_keeps_the_offset_out_of_the_buckets(
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    zone: str,
+    axis_kind: str,
+) -> None:
+    """It always did, also when the name is unusable."""
+    dataset_timezone_flag(False)
+    mocker.patch.object(SqliteEngineSpec, "supports_temporal_column_shift", True)
+    mocker.patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        return_value=[{"is_dttm": True, "type": "TIMESTAMP"}],
+    )
+    axis: AdhocColumn = {
+        "sqlExpression": "datetime(ts)",
+        "label": "bucket",
+        "columnType": "BASE_AXIS",
+        "timeGrain": "P1D",
+    }
+
+    def sql(extra: str | None, offset: int) -> str:
+        table, _engine = _sqlite_dataset(
+            mocker, offset, "TIMESTAMP", ["2026-08-01 23:30:00"]
+        )
+        table.extra = extra
+        return table.get_query_str(
+            {
+                "columns": ["ts"] if axis_kind == "physical" else [axis],
+                "metrics": [],
+                "granularity": "ts" if axis_kind == "physical" else None,
+                "is_timeseries": axis_kind == "physical",
+                "extras": {"time_grain_sqla": "P1D"},
+                "from_dttm": None,
+                "to_dttm": None,
+                "filter": [],
+            }
+        )
+
+    stored = json.dumps({"timezone": zone})
+    assert sql(stored, 3) == sql(None, 0) != sql(None, 3)
 
 
 @pytest.mark.parametrize(
@@ -1434,7 +1656,7 @@ def test_grained_membership_filter_shifts_each_bucket_value(
 def test_grained_drill_with_invalid_dataset_timezone_uses_hours_offset(
     mocker: MockerFixture, supports_sql_shift: bool, offset: int, operator: str
 ) -> None:
-    """An unresolvable timezone falls back to Hours offset in buckets and filters."""
+    """An unresolvable timezone falls back to Hours offset in pandas and filters."""
     mocker.patch.object(
         SqliteEngineSpec, "supports_temporal_column_shift", supports_sql_shift
     )
@@ -1442,17 +1664,13 @@ def test_grained_drill_with_invalid_dataset_timezone_uses_hours_offset(
     table, _engine = _sqlite_dataset(mocker, offset, "TIMESTAMP", raw_rows)
     table.extra = '{"timezone": "Not/A_Zone"}'
     grouped = table.get_query_result(_physical_axis_query(table, time_grain="P1D"))
-    shift = pd.Timedelta(hours=offset)
-    # As for a dataset without a timezone: the offset moves the rows before they are
-    # grouped where the engine can, else pandas adds it to each label.
-    buckets = [
-        (pd.Timestamp(row) + shift).floor("D")
-        if supports_sql_shift
-        else pd.Timestamp(row).floor("D") + shift
-        for row in raw_rows
+    # The SQL shift needs no configured timezone, so grouping stays unshifted
+    # on both engine groups; pandas then adds the Hours offset to each label.
+    assert grouped.df["__timestamp"].tolist() == [
+        pd.Timestamp("2026-08-01") + pd.Timedelta(hours=offset),
+        pd.Timestamp("2026-08-02") + pd.Timedelta(hours=offset),
     ]
-    assert grouped.df["__timestamp"].tolist() == sorted(set(buckets))
-    assert grouped.df["ct"].sum() == len(raw_rows)
+    assert grouped.df["ct"].tolist() == [1, 1]
     for bucket in grouped.df["__timestamp"]:
         value = int(bucket.value // 10**6)
         detail = table.get_query_result(
@@ -1471,10 +1689,7 @@ def test_grained_drill_with_invalid_dataset_timezone_uses_hours_offset(
                 ],
             )
         )
-        matches = buckets.count(bucket)
-        assert len(detail.df) == (
-            len(raw_rows) - matches if operator == "NOT IN" else matches
-        )
+        assert len(detail.df) == 1
 
 
 @pytest.mark.parametrize("supports_sql_shift", [False, True])

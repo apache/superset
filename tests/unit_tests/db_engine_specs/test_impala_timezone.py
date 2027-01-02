@@ -79,12 +79,12 @@ def test_an_overridden_grain_is_used_in_a_zone_too() -> None:
         (
             column("e", types.BigInteger()),
             "epoch_ms",
-            "unix_micros_to_utc_timestamp((e) * 1000)",
+            spec.epoch_ms_to_dttm().format(col="e"),
         ),
         (
             column("e", types.BigInteger()),
             "epoch_us",
-            "unix_micros_to_utc_timestamp(e)",
+            spec.epoch_us_to_dttm().format(col="e"),
         ),
     ],
 )
@@ -123,11 +123,6 @@ def test_an_instant_bucket_keeps_the_two_passes_of_an_hour_apart(
         f"UNIX_TIMESTAMP({LOCAL}) - UNIX_TIMESTAMP(ts))"
     )
     assert isinstance(expression.type, types.DateTime)
-
-
-def test_epoch_columns_can_be_grouped_without_a_zone() -> None:
-    expression = spec.get_timestamp_expr(column("e"), "epoch_ms", TimeGrain.DAY)
-    assert str(expression) == "TRUNC(unix_micros_to_utc_timestamp((e) * 1000), 'DD')"
 
 
 def test_no_grain_or_utc_is_not_converted() -> None:

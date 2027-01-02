@@ -21,8 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any
-from zoneinfo import ZoneInfo
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -35,7 +34,6 @@ from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.models.core import Database
 from superset.time_range_limits.enforcement import _filter_range
 from superset.utils.core import DTTM_ALIAS
-from superset.utils.dates import normalize_time_bound
 
 pytestmark = pytest.mark.usefixtures(
     "app_context", "dataset_timezone_flag", "sqlite_supports_timezone_bucketing"
@@ -164,19 +162,57 @@ def test_time_range_limits_measure_the_window_the_query_runs() -> None:
     assert _filter_range("today : tomorrow", {}, _table()) == FALL_BACK
 
 
-def test_a_date_whose_midnight_is_skipped_is_not_dropped() -> None:
+def test_a_date_whose_midnight_is_skipped_is_not_dropped(
+    dataset_timezone_flag: Any,
+) -> None:
     """Clocks in Santiago go from 23:59 on September 5 to 01:00 on September 6."""
 
-    def bound(day: int, hour: int = 0) -> datetime:
-        return normalize_time_bound(
-            datetime(2026, 9, day, hour),
-            dataset_timezone=ZoneInfo("America/Santiago"),
-            is_date=True,
-        )
+    table = _table("America/Santiago")
+    table.columns[0].type = "DATE"
+
+    def bound(day: int, hour: int = 0) -> datetime | None:
+        start = datetime(2026, 9, day, hour)
+        since, until = table.adjust_time_bounds(start, start, table.columns[0])
+        assert since == until
+        return since
 
     assert bound(6, 1) == datetime(2026, 9, 6)
     assert bound(7) == datetime(2026, 9, 7)
     assert bound(7, 1) == datetime(2026, 9, 7, 1)
+    dataset_timezone_flag(False)
+    assert bound(6, 1) == datetime(2026, 9, 6, 1)
+
+
+def test_a_listed_bucket_is_one_time_with_the_flag_off(
+    dataset_timezone_flag: Any,
+) -> None:
+    """Clocks in New York show 01:00 on November 1 twice. Only the first is selected."""
+    dataset_timezone_flag(False)
+    table = _table()
+    label = pd.Timestamp("2026-11-01 01:00")
+    sql = table.get_query_str(
+        cast(
+            Any,
+            {
+                "columns": ["ts"],
+                "metrics": [],
+                "granularity": None,
+                "is_timeseries": False,
+                "from_dttm": None,
+                "to_dttm": None,
+                "filter": [
+                    {
+                        "col": "ts",
+                        "op": "IN",
+                        "val": [label.value // 10**6],
+                        "grain": "PT1H",
+                    }
+                ],
+            },
+        )
+    )
+    assert "05:00:00" in sql
+    assert "06:00:00" not in sql
 
 
 @pytest.mark.parametrize(

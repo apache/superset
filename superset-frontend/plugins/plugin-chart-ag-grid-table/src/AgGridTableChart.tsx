@@ -415,7 +415,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     serverPageLength,
     showNumberedColumn: showNumberedColumn && !emitCrossFilters,
     isRawRecords,
-    defaultAlignPN: alignPositiveNegative,
     showCellBars,
     colorPositiveNegative,
     columnColorFormatters,

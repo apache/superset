@@ -208,12 +208,20 @@ class ImpalaEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:
-        # ``from_unixtime`` takes whole seconds only, and ``/`` returns a DOUBLE.
-        return "unix_micros_to_utc_timestamp(({col}) * 1000)"
+        # Impala's ``/`` always returns DOUBLE, which ``from_unixtime(BIGINT)``
+        # rejects, so convert the whole seconds with ``DIV`` and add the rest back.
+        return (
+            "MILLISECONDS_ADD(CAST(from_unixtime(({col}) DIV 1000) AS TIMESTAMP),"
+            " MOD(({col}), 1000))"
+        )
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
-        return "unix_micros_to_utc_timestamp({col})"
+        # See ``epoch_ms_to_dttm``.
+        return (
+            "MICROSECONDS_ADD(CAST(from_unixtime(({col}) DIV 1000000) AS TIMESTAMP),"
+            " MOD(({col}), 1000000))"
+        )
 
     @classmethod
     def convert_dttm(

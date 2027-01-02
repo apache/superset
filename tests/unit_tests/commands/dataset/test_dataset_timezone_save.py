@@ -16,13 +16,15 @@
 # under the License.
 """What saving a dataset does to its time zone."""
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
 from marshmallow import ValidationError
 
-from superset.commands.dataset.update import UpdateDatasetCommand
+from superset.commands.dataset.create import CreateDatasetCommand
+from superset.commands.dataset.exceptions import DatasetInvalidError
+from superset.commands.dataset.update import _DatasetUpdate, UpdateDatasetCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.datasets.schemas import store_updated_timezone
 from superset.db_engine_specs.postgres import PostgresEngineSpec
@@ -120,7 +122,8 @@ def test_the_zone_after_a_save(
 def _errors(command: UpdateDatasetCommand, flag: bool = True) -> list[ValidationError]:
     exceptions: list[ValidationError] = []
     with patch("superset.datasets.schemas.is_feature_enabled", return_value=flag):
-        command._validate_timezone_engine(exceptions)
+        update = _DatasetUpdate(cast(SqlaTable, command._model), command._properties)
+        command._validate_timezone_engine(update, exceptions)
     return exceptions
 
 
@@ -159,3 +162,42 @@ def test_other_saves_are_accepted(
 ) -> None:
     monkeypatch.setattr(PostgresEngineSpec, "supports_timezone_bucketing", True)
     assert _errors(command) == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "database", "zone"),
+    [
+        ({"timezone": "US/Eastern"}, POSTGRES, "America/New_York"),
+        ({"timezone": " Asia/Tokyo "}, POSTGRES, "Asia/Tokyo"),
+        # An empty zone is a choice, and ``null`` leaves the default in effect.
+        ({"timezone": ""}, SQLITE, ""),
+        ({"timezone": None}, SQLITE, None),
+        ({"extra": '{"timezone": "UTC"}'}, SQLITE, None),
+        ({"timezone": "Asia/Tokyo"}, SQLITE, DatasetInvalidError),
+    ],
+)
+def test_the_zone_of_a_new_dataset(
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, Any],
+    database: Database,
+    zone: str | type[Exception] | None,
+) -> None:
+    monkeypatch.setattr(PostgresEngineSpec, "supports_timezone_bucketing", True)
+    command = CreateDatasetCommand({"database": 1, "table_name": "t", **payload})
+    module = "superset.commands.dataset.create"
+    with (
+        patch(f"{module}.DatasetDAO.get_database_by_id", return_value=database),
+        patch(f"{module}.DatasetDAO.validate_uniqueness", return_value=True),
+        patch(f"{module}.DatasetDAO.validate_table_exists", return_value=True),
+        patch(f"{module}.security_manager.raise_for_access"),
+        patch(f"{module}.populate_subjects"),
+        patch.object(Database, "get_default_catalog", return_value=None),
+        patch("superset.datasets.schemas.is_feature_enabled", return_value=True),
+    ):
+        if zone is DatasetInvalidError:
+            with pytest.raises(DatasetInvalidError) as error:
+                command._validated_properties()
+            (reason,) = error.value._exceptions
+            assert reason.field_name == "timezone"
+        else:
+            assert command._validated_properties().get("timezone") == zone
