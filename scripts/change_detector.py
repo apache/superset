@@ -461,11 +461,13 @@ def fetch_files_github_api(url: str):  # type: ignore
             with urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as response:  # noqa: S310
                 body = response.read()
                 return json.loads(body)
-        except (HTTPError, URLError) as err:
+        except (HTTPError, URLError, TimeoutError) as err:
             # Retry transient failures: network errors (URLError has no status
-            # code), 5xx server errors, and GitHub rate-limit responses. Other
-            # 4xx client errors are deterministic, so re-raise immediately. Also
-            # re-raise once the retry budget is exhausted.
+            # code), a timeout while the response is read (urllib raises that
+            # one as a bare TimeoutError, not a URLError), 5xx server errors,
+            # and GitHub rate-limit responses. Other 4xx client errors are
+            # deterministic, so re-raise immediately. Also re-raise once the
+            # retry budget is exhausted.
             status = getattr(err, "code", None)
             is_transient = (
                 status is None
@@ -628,8 +630,31 @@ def get_push_event() -> dict[str, Any]:
         return json.load(event_file)
 
 
+def _ran_step(run: dict[str, Any], step_name: str) -> bool:
+    """Whether a step named `step_name` succeeded in any job of `run`'s
+    latest attempt. An unreadable job list counts as yes, so the caller
+    passes over the run and diffs from an older one: at worst a redundant
+    build."""
+    try:
+        jobs = fetch_files_github_api(
+            f"{run['jobs_url']}?filter=latest&per_page={RUNS_PER_PAGE}"
+        )["jobs"]
+    except (HTTPError, URLError, TimeoutError, KeyError, TypeError, ValueError) as err:
+        print(f"Could not list the jobs of run {run.get('id')} ({err})")
+        return True
+    return any(
+        step.get("name") == step_name and step.get("conclusion") == "success"
+        for job in jobs
+        for step in job.get("steps") or []
+    )
+
+
 def last_evaluated_sha(
-    repo: str, sha: str, before_sha: str, skip_failed: bool = False
+    repo: str,
+    sha: str,
+    before_sha: str,
+    skip_failed: bool = False,
+    superseded_step: str = "",
 ) -> str:
     """The newest commit an earlier push run of this workflow covered.
 
@@ -651,15 +676,22 @@ def last_evaluated_sha(
     still pending is a re-run (it keeps its run id), and it has published
     nothing yet.
 
+    A workflow that skips its work because a newer commit reached the branch
+    can cancel its own run, which then doesn't count. Where it can't (a job
+    that might cancel siblings still doing their work), it can run a marker
+    step instead and pass its name as `superseded_step`: a successful run in
+    which that step succeeded doesn't count either, since it covered nothing.
+
     Returns `EVALUATE_ALL` when no earlier run listed counts, or
     when the API cannot answer: either way the last run that covered anything
     is out of reach, so diffing from `before_sha` could skip the replaced
     pushes for good. Falls back to `before_sha` only when there are no
     earlier runs, which is the diff a run gets without collapsing.
 
-    Re-running an old push run keeps its `push` event and ref, so it joins
-    the branch's concurrency group and can replace the newest pending run;
-    the tip then waits for the next push.
+    Re-running an old push run keeps its `push` event and ref, so unless the
+    workflow keys its concurrency group on the run attempt it joins the
+    branch's group and can replace the newest pending run; the tip then
+    waits for the next push.
     """
     workflow_ref = os.getenv("GITHUB_WORKFLOW_REF", "")
     branch = os.getenv("GITHUB_REF_NAME", "")
@@ -673,13 +705,16 @@ def last_evaluated_sha(
     )
     try:
         runs = fetch_files_github_api(url)["workflow_runs"]
-    except (HTTPError, URLError, KeyError, TypeError, ValueError) as err:
+    except (HTTPError, URLError, TimeoutError, KeyError, TypeError, ValueError) as err:
         print(f"Could not list earlier runs ({err}); checking everything")
         return EVALUATE_ALL
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]
     for run in earlier_runs:
         conclusion = run.get("conclusion")
         if conclusion == "cancelled" or (skip_failed and conclusion != "success"):
+            continue
+        if superseded_step and _ran_step(run, superseded_step):
+            print(f"Run {run['id']} skipped {run['head_sha']} as superseded")
             continue
         if run["head_sha"] in (sha, before_sha):
             return before_sha
@@ -716,6 +751,7 @@ def push_changed_files(repo: str, sha: str) -> Optional[list[str]]:
             sha,
             before_sha,
             skip_failed=os.getenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS") == "true",
+            superseded_step=os.getenv("CHANGE_DETECTOR_SUPERSEDED_STEP", ""),
         )
     if before_sha == EVALUATE_ALL:
         # No earlier run in reach covered anything, so the replaced pushes
