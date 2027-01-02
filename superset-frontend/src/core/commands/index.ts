@@ -20,12 +20,21 @@ import { useSyncExternalStore } from 'react';
 import { logging } from '@apache-superset/core/utils';
 import { commands as commandsApi } from '@apache-superset/core';
 import { Disposable } from '../models';
+import { setRegistration } from '../utils';
 
 type Command = commandsApi.Command;
 
-const commandsMap: Map<string, Command> = new Map();
+// A descriptor and its handler always belong to the same registration.
+const commandRegistry = new Map<
+  string,
+  {
+    command: Command;
+    callback: Parameters<typeof commandsApi.registerCommand>[1];
+  }
+>();
 
-const commandRegistry: Map<string, (...args: any[]) => any> = new Map();
+const getCommands: typeof commandsApi.getCommands = () =>
+  Array.from(commandRegistry.values(), entry => entry.command);
 
 const syncListeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
@@ -34,7 +43,7 @@ const subscribe = (listener: () => void) => {
 };
 let snapshot: Command[] = [];
 const notifyChanged = () => {
-  snapshot = Array.from(commandsMap.values());
+  snapshot = getCommands();
   syncListeners.forEach(l => l());
 };
 
@@ -51,15 +60,15 @@ export const registerCommand: typeof commandsApi.registerCommand = (
     );
   }
 
-  commandsMap.set(id, command);
-  const boundCallback = thisArg ? callback.bind(thisArg) : callback;
-  commandRegistry.set(id, boundCallback);
+  const entry = {
+    command,
+    callback: thisArg ? callback.bind(thisArg) : callback,
+  };
+  const remove = setRegistration(commandRegistry, id, entry, notifyChanged);
   notifyChanged();
 
   return new Disposable(() => {
-    commandsMap.delete(id);
-    commandRegistry.delete(id);
-    notifyChanged();
+    if (remove()) notifyChanged();
   });
 };
 
@@ -67,22 +76,18 @@ const executeCommand: typeof commandsApi.executeCommand = async <T>(
   command: string,
   ...args: any[]
 ): Promise<T> => {
-  const callback = commandRegistry.get(command);
+  const callback = commandRegistry.get(command)?.callback;
   if (!callback) {
     throw new Error(`Command "${command}" not found.`);
   }
   return callback(...args) as T;
 };
 
-const getCommands: typeof commandsApi.getCommands = (): Command[] =>
-  Array.from(commandsMap.values());
-
 const getCommand: typeof commandsApi.getCommand = (
   id: string,
-): Command | undefined => commandsMap.get(id);
+): Command | undefined => commandRegistry.get(id)?.command;
 
 export const resetContributions = (): void => {
-  commandsMap.clear();
   commandRegistry.clear();
   notifyChanged();
 };

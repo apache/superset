@@ -25,7 +25,12 @@ import {
   setItem,
 } from 'src/utils/localStorageHelpers';
 import { Disposable } from '../models';
-import { createValueEventEmitter, createEventEmitter } from '../utils';
+import {
+  afterExtensionLoad,
+  createValueEventEmitter,
+  createEventEmitter,
+  onExtensionFailure,
+} from '../utils';
 
 type Chat = chatApi.Chat;
 type DisplayMode = chatApi.DisplayMode;
@@ -83,12 +88,29 @@ class ChatProvider {
     return () => this.stateSubscribers.delete(listener);
   };
 
-  private notifyState(): void {
+  private persistState = () => {
     setItem(LocalStorageKeys.ChatState, {
       open: this.opened,
       mode: this.modeEmitter.getCurrent(),
     });
+  };
+
+  private notifyState(): void {
+    // Read both fields together once listener changes and any rollback have settled.
+    afterExtensionLoad(this.persistState);
     this.stateSubscribers.forEach(fn => fn());
+  }
+
+  private onStateRollback(restore: () => void): void {
+    onExtensionFailure(() => {
+      restore();
+      this.stateSubscribers.forEach(fn => fn());
+    });
+  }
+
+  private openPanel(): void {
+    this.opened = true;
+    this.openEmitter.fire();
   }
 
   private closePanel(): void {
@@ -101,6 +123,31 @@ class ChatProvider {
     trigger: ComponentType,
     panel: ComponentType,
   ): Disposable {
+    const {
+      chat: previous,
+      trigger: previousTrigger,
+      panel: previousPanel,
+      opened: wasOpen,
+    } = this;
+    let disposed = false;
+    this.onStateRollback(() => {
+      // A listener may have registered another chat after an early dispose.
+      if (this.chat !== (disposed ? undefined : chat)) return;
+      const { chat: failed, opened: failedOpen } = this;
+      this.chat = previous;
+      this.trigger = previousTrigger;
+      this.panel = previousPanel;
+      this.opened = wasOpen;
+      if (failed) {
+        this.unregisterEmitter.fire(failed);
+        if (failedOpen) this.closeEmitter.fire();
+      }
+      if (previous) {
+        this.registerEmitter.fire(previous);
+        if (wasOpen) this.openEmitter.fire();
+      }
+    });
+
     if (this.chat) {
       // eslint-disable-next-line no-console
       console.warn(
@@ -117,7 +164,8 @@ class ChatProvider {
     this.notifyState();
 
     return new Disposable(() => {
-      if (this.chat !== chat) return;
+      if (disposed || this.chat !== chat) return;
+      disposed = true;
       this.chat = undefined;
       this.trigger = undefined;
       this.panel = undefined;
@@ -141,13 +189,20 @@ class ChatProvider {
 
   public open(): void {
     if (this.opened || !this.chat) return;
-    this.opened = true;
-    this.openEmitter.fire();
+    const { chat } = this;
+    this.onStateRollback(() => {
+      if (this.chat === chat && this.opened) this.closePanel();
+    });
+    this.openPanel();
     this.notifyState();
   }
 
   public close(): void {
     if (!this.opened || !this.chat) return;
+    const { chat } = this;
+    this.onStateRollback(() => {
+      if (this.chat === chat && !this.opened) this.openPanel();
+    });
     this.closePanel();
     this.notifyState();
   }
@@ -161,7 +216,9 @@ class ChatProvider {
   }
 
   public setDisplayMode(displayMode: DisplayMode): void {
-    if (displayMode === this.modeEmitter.getCurrent()) return;
+    const previous = this.modeEmitter.getCurrent();
+    if (displayMode === previous) return;
+    this.onStateRollback(() => this.modeEmitter.fire(previous));
     this.modeEmitter.fire(displayMode);
     this.notifyState();
   }

@@ -19,6 +19,7 @@
 import type { common as core } from '@apache-superset/core';
 import { listenerMiddleware, RootState, store } from 'src/views/store';
 import { AnyListenerPredicate } from '@reduxjs/toolkit';
+import { trackSubscription } from './utils';
 
 export function createActionListener<V, A = unknown>(
   predicate: AnyListenerPredicate<RootState>,
@@ -40,6 +41,7 @@ export function createActionListener<V, A = unknown>(
     },
   });
 
+  trackSubscription(unsubscribe);
   return {
     dispose: () => {
       unsubscribe();

@@ -19,7 +19,7 @@
 
 import type { editors } from '@apache-superset/core';
 import { Disposable } from '../models';
-import { createEventEmitter } from '../utils';
+import { createEventEmitter, setRegistration } from '../utils';
 
 type EditorLanguage = editors.EditorLanguage;
 type EditorProvider = editors.EditorProvider;
@@ -43,9 +43,9 @@ class EditorProviders {
   private providers: Map<string, EditorProvider> = new Map();
 
   /**
-   * Map of language to provider ID for quick lookups.
+   * Track the exact provider, as a disposed provider's ID can be reused.
    */
-  private languageToProvider: Map<EditorLanguage, string> = new Map();
+  private languageToProvider = new Map<EditorLanguage, EditorProvider>();
 
   private registerEmitter = createEventEmitter<EditorRegisteredEvent>();
 
@@ -104,49 +104,35 @@ class EditorProviders {
       component,
     };
 
-    // Register the provider
-    this.providers.set(id, provider);
-
-    // Map languages to this provider
-    languages.forEach(language => {
-      this.languageToProvider.set(language, id);
-    });
+    const notifyRemoved = (disposed: boolean) => {
+      if (!disposed) this.unregisterEmitter.fire({ editor });
+      this.syncListeners.forEach(l => l());
+    };
+    // Undo runs in reverse, so language mappings are restored before notification.
+    const remove = setRegistration(
+      this.providers,
+      id,
+      provider,
+      (_, disposed) => notifyRemoved(disposed),
+    );
+    const removeLanguages = languages.map(language =>
+      setRegistration(this.languageToProvider, language, provider, restored => {
+        // A listener may have disposed the displaced editor in the meantime.
+        if (restored && this.providers.get(restored.editor.id) !== restored) {
+          this.languageToProvider.delete(language);
+        }
+      }),
+    );
 
     // Fire registration event
     this.registerEmitter.fire({ editor });
     this.syncListeners.forEach(l => l());
 
-    // Return disposable for cleanup
     return new Disposable(() => {
-      this.unregisterProvider(id);
+      if (!remove()) return;
+      removeLanguages.forEach(removeLanguage => removeLanguage());
+      notifyRemoved(false);
     });
-  }
-
-  /**
-   * Unregister an editor provider by ID.
-   * @param id The provider ID to unregister.
-   */
-  private unregisterProvider(id: string): void {
-    const provider = this.providers.get(id);
-    if (!provider) {
-      return;
-    }
-
-    const { editor } = provider;
-
-    // Remove language mappings for this provider
-    editor.languages.forEach(language => {
-      if (this.languageToProvider.get(language) === id) {
-        this.languageToProvider.delete(language);
-      }
-    });
-
-    // Remove the provider
-    this.providers.delete(id);
-
-    // Fire unregistration event
-    this.unregisterEmitter.fire({ editor });
-    this.syncListeners.forEach(l => l());
   }
 
   /**
@@ -155,11 +141,7 @@ class EditorProviders {
    * @returns The provider or undefined if none is registered.
    */
   public getProvider(language: EditorLanguage): EditorProvider | undefined {
-    const providerId = this.languageToProvider.get(language);
-    if (!providerId) {
-      return undefined;
-    }
-    return this.providers.get(providerId);
+    return this.languageToProvider.get(language);
   }
 
   /**

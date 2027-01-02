@@ -19,6 +19,119 @@
 import type { common as core } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 
+type Callback = () => void;
+
+interface Activation {
+  readonly id: symbol;
+  subscriptions: Callback[];
+  undo: Callback[];
+  commit: Set<Callback>;
+}
+
+// A host listener can synchronously fire another event back into a loading extension.
+const activeScopes = new Map<symbol, Activation>();
+let activation: Activation | undefined;
+// A sibling listener runs outside the activation, but its writes can still
+// observe temporary state. Flush them once the outermost factory settles.
+let pendingWrites: Set<Callback> | undefined;
+
+/**
+ * Capture registrations only for the synchronous call to the entry point.
+ * Extending this scope across an await would mix parallel container loads.
+ */
+export function runExtensionFactory(factory: () => unknown): void {
+  const parent = activation;
+  const outerWrites = pendingWrites;
+  const writes = outerWrites ?? new Set<Callback>();
+  const scope: Activation = {
+    id: Symbol(),
+    subscriptions: [],
+    undo: [],
+    commit: new Set(),
+  };
+  activation = scope;
+  pendingWrites = writes;
+  try {
+    activeScopes.set(scope.id, scope);
+    try {
+      factory();
+    } finally {
+      activeScopes.delete(scope.id);
+    }
+    scope.commit.forEach(commit => writes.add(commit));
+  } catch (error) {
+    activation = undefined;
+    // A failed extension must not react to its own unregistration events.
+    for (const restore of [...scope.subscriptions, ...scope.undo.reverse()]) {
+      try {
+        restore();
+      } catch (cleanupError) {
+        logging.error(
+          'Failed to roll back an extension registration',
+          cleanupError,
+        );
+      }
+    }
+    throw error;
+  } finally {
+    activation = parent;
+    pendingWrites = outerWrites;
+    if (!outerWrites) writes.forEach(commit => commit());
+  }
+}
+
+/** Record the inverse of a registration only while an extension loads. */
+export function onExtensionFailure(restore: Callback): void {
+  activation?.undo.push(restore);
+}
+
+/** Detach listeners before undoing the registrations they observe. */
+export function trackSubscription(unsubscribe: Callback): void {
+  activation?.subscriptions.push(unsubscribe);
+}
+
+/** Discard a failed factory's writes and persist surviving changes after rollback. */
+export function afterExtensionLoad(commit: Callback): void {
+  const queue = activation?.commit ?? pendingWrites;
+  if (queue) {
+    queue.add(commit);
+  } else {
+    commit();
+  }
+}
+
+/**
+ * Return a remover for this entry only. If it is disposed before the factory
+ * throws, rollback can still restore its predecessor while the slot is free.
+ */
+export function setRegistration<K, V>(
+  registry: Map<K, V>,
+  key: K,
+  value: V,
+  onRestore?: (previous: V | undefined, disposed: boolean) => void,
+): () => boolean {
+  let disposed = false;
+  if (activation) {
+    const previous = registry.get(key);
+    activation.undo.push(() => {
+      // A listener outside this activation may have replaced the same key.
+      if (disposed ? registry.has(key) : registry.get(key) !== value) return;
+      if (previous === undefined) {
+        registry.delete(key);
+      } else {
+        registry.set(key, previous);
+      }
+      onRestore?.(previous, disposed);
+    });
+  }
+  registry.set(key, value);
+  return () => {
+    if (disposed || registry.get(key) !== value) return false;
+    disposed = registry.delete(key);
+    return disposed;
+  };
+}
+
 type Listener<T> = (e: T) => unknown;
 
 /** A stateless event emitter exposing a VS Code-style `event` subscriber. */
@@ -40,26 +153,30 @@ export interface ValueEventEmitter<T> extends EventEmitter<T> {
  * every subsequent `fire`; a returned Disposable removes the listener.
  */
 export function createEventEmitter<T>(): EventEmitter<T> {
-  const listeners = new Set<Listener<T>>();
+  // A long-lived listener must not retain the activation's rollback callbacks.
+  const listeners = new Map<Listener<T>, symbol | undefined>();
   const subscribe: core.Event<T> = (listener, thisArgs) => {
     const bound = thisArgs ? listener.bind(thisArgs) : listener;
-    listeners.add(bound);
-    return { dispose: () => listeners.delete(bound) };
+    const dispose = () => listeners.delete(bound);
+    if (!listeners.has(bound)) {
+      listeners.set(bound, activation?.id);
+      trackSubscription(dispose);
+    }
+    return { dispose };
   };
   return {
-    // Each listener is isolated. Listeners come from extensions as well as
-    // from the host, they are held in one set per event, and `fire` is called
-    // from the middle of operations that have already taken effect -- a page
-    // is in the registry before `onDidRegisterView` fires. Letting one throw
-    // would abort the rest of the notification, so a single bad listener
-    // would stop its peers being told and surface inside whichever extension
-    // happened to trigger the event, aborting that module's evaluation.
+    // A listener may contribute to its own activation. A host or sibling
+    // listener runs independently of the entry point that fired the event.
     fire: value =>
-      listeners.forEach(fn => {
+      listeners.forEach((owner, fn) => {
+        const current = activation;
+        activation = owner === undefined ? undefined : activeScopes.get(owner);
         try {
           fn(value);
         } catch (error) {
           logging.error('An event listener threw; continuing.', error);
+        } finally {
+          activation = current;
         }
       }),
     subscribe,

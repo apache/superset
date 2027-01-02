@@ -28,12 +28,12 @@ import { cloneDeep, isEqual } from 'lodash-es';
 import type { canvas as canvasApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 import { Disposable } from '../models';
-import { createValueEventEmitter } from '../utils';
+import { createValueEventEmitter, setRegistration } from '../utils';
 import type { CanvasRendererProps } from './types';
 
 type WidgetRenderer = ComponentType<CanvasRendererProps>;
 
-const renderers = new Map<string, WidgetRenderer>();
+const renderers = new Map<string, { component: WidgetRenderer }>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -56,19 +56,16 @@ export const registerWidgetRenderer = (
       `Widget renderer "${widgetType}" is already registered. Overwriting the existing renderer.`,
     );
   }
-  renderers.set(widgetType, component);
+  const remove = setRegistration(renderers, widgetType, { component }, notify);
   notify();
   return new Disposable(() => {
-    if (renderers.get(widgetType) === component) {
-      renderers.delete(widgetType);
-      notify();
-    }
+    if (remove()) notify();
   });
 };
 
 export const getWidgetRenderer = (
   widgetType: string,
-): WidgetRenderer | undefined => renderers.get(widgetType);
+): WidgetRenderer | undefined => renderers.get(widgetType)?.component;
 
 /** Re-renders the caller when widget renderers are registered or removed. */
 export const useWidgetRenderers = (): typeof getWidgetRenderer => {

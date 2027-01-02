@@ -16,8 +16,18 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { forwardRef } from 'react';
 import { SupersetClient } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
+import { canvas, getWidgetRenderer } from 'src/core/canvas';
+import { chat } from 'src/core/chat';
+import ChatProvider from 'src/core/chat/ChatProvider';
+import { commands } from 'src/core/commands';
+import { deferredWrites, hasDeferralOracle } from 'src/core/deferredWrites';
+import { editors } from 'src/core/editors';
+import { menus } from 'src/core/menus';
+import { onExtensionFailure } from 'src/core/utils';
+import { views } from 'src/core/views';
 import ExtensionsLoader, { LoadedExtension } from './ExtensionsLoader';
 import type { Namespaces } from './Namespaces';
 
@@ -89,7 +99,13 @@ beforeEach(() => {
   // shared singleton (commands) to verify identity is preserved across
   // per-extension scoped copies.
   window.superset = {
-    commands: { registerCommand: jest.fn() },
+    canvas,
+    chat,
+    commands,
+    deferredWrites,
+    editors,
+    menus,
+    views,
     extensions: {
       getContext: () => {
         throw new Error('No extension context');
@@ -327,6 +343,407 @@ test('each extension gets an isolated getContext via module federation custom sc
 
   appendChildSpy.mockRestore();
   cleanupWebpackSharing();
+});
+
+/** Run the remote entry point against the core module supplied by the loader. */
+async function loadRemote(id: string, evaluate: (api: Namespaces) => void) {
+  const script = mockRemoteEntryLoad();
+  mockWebpackSharing({ '0.1.0': { get: async () => () => ({}) } });
+  let core: Namespaces;
+  const container: WebpackFederationContainer = {
+    async init(scope) {
+      const getCore = await scope['@apache-superset/core']['0.1.0'].get();
+      core = getCore() as Namespaces;
+    },
+    get: async () => () => evaluate(core),
+  };
+  Object.assign(window, { [id]: container });
+  try {
+    return await ExtensionsLoader.getInstance().initializeExtension(
+      createMockExtension({ id, remoteEntry: '/remoteEntry.js' }),
+    );
+  } finally {
+    Reflect.deleteProperty(window, id);
+    script.mockRestore();
+    cleanupWebpackSharing();
+  }
+}
+
+test.each([false, true])(
+  'rolls back a failed chat registration (existing provider: %s)',
+  async existing => {
+    const provider = ChatProvider.getInstance();
+    const original = { id: 'original', name: 'Original' };
+    const trigger = () => null;
+    const panel = () => null;
+    const error = new Error('entry point failed');
+    const logged = jest.spyOn(logging, 'error').mockImplementation();
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    try {
+      if (existing) {
+        await loadRemote('good', api => {
+          api.chat.registerChat(original, trigger, panel);
+          api.chat.open();
+        });
+      }
+      const loaded = await loadRemote('broken', api => {
+        api.chat.registerChat(
+          { id: 'broken', name: 'Broken' },
+          () => null,
+          () => null,
+        );
+        api.chat.setDisplayMode('panel');
+        throw error;
+      });
+      expect(loaded).toBe(false);
+      expect(logged).toHaveBeenCalledWith(expect.any(String), error);
+      const loadedIds = ExtensionsLoader.getInstance()
+        .getExtensions()
+        .map(ext => ext.id);
+      expect(loadedIds).toEqual(existing ? ['good'] : []);
+      expect(provider.getChat()).toBe(existing ? original : undefined);
+      expect(provider.getTrigger()).toBe(existing ? trigger : undefined);
+      expect(provider.getPanel()).toBe(existing ? panel : undefined);
+      expect(provider.isOpen()).toBe(existing);
+      expect(provider.getDisplayMode()).toBe('floating');
+    } finally {
+      provider.reset();
+      logged.mockRestore();
+      warn.mockRestore();
+    }
+  },
+);
+
+test.each([false, true])(
+  "a failed extension keeps another extension's listener registration (same command id: %s)",
+  async sameId => {
+    const command = { id: 'healthy.run', title: 'Run', description: '' };
+    const disposables: Array<{ dispose: () => void }> = [];
+    const logged = jest.spyOn(logging, 'error').mockImplementation();
+    const warn = jest.spyOn(logging, 'warn').mockImplementation();
+    try {
+      await loadRemote('healthy', api => {
+        disposables.push(
+          api.views.onDidRegisterView(() => {
+            disposables.push(
+              api.commands.registerCommand(command, () => 'healthy'),
+            );
+          }),
+        );
+      });
+      const loaded = await loadRemote('broken', api => {
+        if (sameId) {
+          api.commands.registerCommand(
+            { ...command, title: 'Broken' },
+            () => 'broken',
+          );
+        }
+        api.views.registerView(
+          { id: 'x', name: 'X' },
+          'sqllab.panels',
+          () => null,
+        );
+        throw new Error('entry point failed');
+      });
+
+      expect(loaded).toBe(false);
+      expect(views.getViews('sqllab.panels')).toBeUndefined();
+      expect(commands.getCommand(command.id)).toBe(command);
+      await expect(commands.executeCommand(command.id)).resolves.toBe(
+        'healthy',
+      );
+    } finally {
+      disposables.forEach(item => item.dispose());
+      logged.mockRestore();
+      warn.mockRestore();
+    }
+  },
+);
+
+// Verify the factory reached the intended throw. The loader also catches
+// unexpected errors in the setup, which would otherwise look like a rollback.
+async function failAfter(evaluate: (api: Namespaces) => void) {
+  const failure = new Error('entry point failed');
+  const warn = jest.spyOn(logging, 'warn').mockImplementation();
+  const logged = jest.spyOn(logging, 'error').mockImplementation();
+  try {
+    const loaded = await loadRemote('broken', api => {
+      evaluate(api);
+      throw failure;
+    });
+    expect(loaded).toBe(false);
+    expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+  } finally {
+    warn.mockRestore();
+    logged.mockRestore();
+  }
+}
+
+test.each([false, true])(
+  'restores a moved view alongside a sibling contribution (disposed early: %s)',
+  async disposeEarly => {
+    const x = { id: 'x', name: 'X' };
+    const y = { id: 'y', name: 'Y' };
+    const component = () => null;
+    const original = views.registerView(x, 'A', component);
+    let sibling: { dispose: () => void } | undefined;
+    const listener = views.onDidRegisterView(({ location }) => {
+      if (location === 'B') sibling = views.registerView(y, 'A', component);
+    });
+    try {
+      await failAfter(api => {
+        const moved = api.views.registerView(x, 'B', component);
+        if (disposeEarly) moved.dispose();
+      });
+      expect(views.getViews('A')).toEqual([x, y]);
+      expect(views.getViews('B')).toBeUndefined();
+    } finally {
+      listener.dispose();
+      sibling?.dispose();
+      original.dispose();
+    }
+  },
+);
+
+test.each(['none', 'before', 'after'])(
+  'restores an early-disposed command unless a sibling took its id (%s)',
+  async replacement => {
+    const original = { id: 'run', title: 'Original', description: '' };
+    const sibling = { ...original, title: 'Sibling' };
+    const disposables = [commands.registerCommand(original, () => 'original')];
+    disposables.push(
+      views.onDidRegisterView(() => {
+        disposables.push(commands.registerCommand(sibling, () => 'sibling'));
+      }),
+    );
+    try {
+      await failAfter(api => {
+        const temporary = api.commands.registerCommand(
+          { ...original, title: 'Temporary' },
+          () => 'temporary',
+        );
+        const trigger = () =>
+          api.views.registerView(
+            { id: 'trigger', name: 'Trigger' },
+            'A',
+            () => null,
+          );
+        if (replacement === 'before') trigger();
+        temporary.dispose();
+        expect(api.commands.getCommand(original.id)).toBe(
+          replacement === 'before' ? sibling : undefined,
+        );
+        if (replacement === 'after') trigger();
+      });
+      expect(commands.getCommand(original.id)).toBe(
+        replacement === 'none' ? original : sibling,
+      );
+      await expect(commands.executeCommand(original.id)).resolves.toBe(
+        replacement === 'none' ? 'original' : 'sibling',
+      );
+    } finally {
+      disposables.forEach(item => item.dispose());
+    }
+  },
+);
+
+test.each([false, true])(
+  'early disposal restores the renderer and only live editor bindings (original disposed: %s)',
+  async disposeOriginal => {
+    const component = () => null;
+    const editor = {
+      id: 'original',
+      name: 'Original',
+      languages: ['sql' as const],
+    };
+    const renderer = canvas.registerWidgetRenderer('widget', component);
+    const original = editors.registerEditor(editor, forwardRef(component));
+    const listener = editors.onDidRegisterEditor(() => {
+      if (disposeOriginal) original.dispose();
+    });
+    try {
+      await failAfter(api => {
+        api.canvas.registerWidgetRenderer('widget', () => null).dispose();
+        api.editors
+          .registerEditor(
+            { ...editor, id: 'temporary', languages: ['sql', 'json'] },
+            forwardRef(component),
+          )
+          .dispose();
+      });
+      expect(getWidgetRenderer('widget')).toBe(component);
+      expect(editors.getEditor('sql')?.editor).toBe(
+        disposeOriginal ? undefined : editor,
+      );
+      expect(editors.hasEditor('sql')).toBe(!disposeOriginal);
+      expect(editors.hasEditor('json')).toBe(false);
+    } finally {
+      listener.dispose();
+      original.dispose();
+      renderer.dispose();
+    }
+  },
+);
+
+test('a listener can fill slots vacated by a failing extension', async () => {
+  const component = () => null;
+  const sibling = { id: 'sibling', name: 'Sibling' };
+  const oracle = { wouldDefer: async () => ({}) };
+  const disposables: Array<{ dispose: () => void }> = [];
+  const listener = views.onDidRegisterView(() => {
+    disposables.push(
+      chat.registerChat(sibling, component, component),
+      deferredWrites.registerOracle(oracle),
+    );
+  });
+  try {
+    await failAfter(api => {
+      const temporary = api.chat.registerChat(
+        { id: 'temp', name: 'Temp' },
+        component,
+        component,
+      );
+      api.chat.open();
+      api.chat.close();
+      temporary.dispose();
+      api.deferredWrites
+        .registerOracle({ wouldDefer: async () => ({}) })
+        .dispose();
+      api.views.registerView(
+        { id: 'trigger', name: 'Trigger' },
+        'A',
+        component,
+      );
+    });
+    expect(chat.getChat()).toBe(sibling);
+    expect(chat.isOpen()).toBe(false);
+    expect(hasDeferralOracle()).toBe(true);
+  } finally {
+    listener.dispose();
+    disposables.forEach(item => item.dispose());
+  }
+});
+
+test('a failed extension rolls back its own listener after a foreign listener throws', async () => {
+  const command = { id: 'broken.run', title: 'Run', description: '' };
+  const foreign = views.onDidRegisterView(() => {
+    throw new Error('listener failed');
+  });
+  const logged = jest.spyOn(logging, 'error').mockImplementation();
+  const registered = jest.fn();
+  try {
+    const loaded = await loadRemote('broken', api => {
+      api.views.onDidRegisterView(() => {
+        api.commands.registerCommand(command, () => 'broken');
+        registered();
+      });
+      api.views.registerView(
+        { id: 'x', name: 'X' },
+        'sqllab.panels',
+        () => null,
+      );
+      throw new Error('entry point failed');
+    });
+
+    expect(loaded).toBe(false);
+    expect(registered).toHaveBeenCalledTimes(1);
+    expect(commands.getCommand(command.id)).toBeUndefined();
+  } finally {
+    foreign.dispose();
+    logged.mockRestore();
+  }
+});
+
+test('a failed restore keeps the original error and does not stop rollback', async () => {
+  const failed = new Error('entry point failed');
+  const cleanup = new Error('cleanup failed');
+  const restored = jest.fn();
+  const logged = jest.spyOn(logging, 'error').mockImplementation();
+  try {
+    await loadRemote('broken', () => {
+      onExtensionFailure(restored);
+      onExtensionFailure(() => {
+        throw cleanup;
+      });
+      throw failed;
+    });
+    expect(restored).toHaveBeenCalledTimes(1);
+    expect(logged).toHaveBeenCalledWith(expect.any(String), cleanup);
+    expect(logged).toHaveBeenLastCalledWith(expect.any(String), failed);
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+test('a rejected view rolls back earlier contributions and subscriptions', async () => {
+  const component = () => null;
+  const command = { id: 'run', title: 'Run', description: '' };
+  const view = { id: 'tools', name: 'Tools' };
+  const editor = {
+    id: 'original',
+    name: 'Original',
+    languages: ['sql' as const],
+  };
+  const unregistered = jest.fn();
+  const original = [
+    commands.registerCommand(command, () => 'original'),
+    views.registerView(view, views.PAGE_LOCATION, component),
+    editors.registerEditor(editor, forwardRef(component)),
+    canvas.registerWidgetRenderer('widget', component),
+  ];
+  const logged = jest.spyOn(logging, 'error').mockImplementation();
+  const warn = jest.spyOn(logging, 'warn').mockImplementation();
+  try {
+    const loaded = await loadRemote('broken', api => {
+      api.commands.registerCommand(command, () => 'first');
+      api.commands.registerCommand(
+        { ...command, title: 'Other' },
+        () => 'second',
+      );
+      api.views.onDidUnregisterView(unregistered);
+      api.views.registerView(view, 'sqllab.panels', component);
+      api.editors.registerEditor(
+        { ...editor, id: 'broken', languages: ['sql', 'json'] },
+        forwardRef(component),
+      );
+      api.canvas.registerWidgetRenderer('widget', () => null);
+      api.menus.registerMenuItem(
+        { page: view.id },
+        menus.NAVBAR_LOCATION,
+        'primary',
+      );
+      api.deferredWrites.registerOracle({ wouldDefer: async () => ({}) });
+      api.views.registerView(
+        { ...view, id: 'bad/path' },
+        views.PAGE_LOCATION,
+        component,
+      );
+    });
+    expect(loaded).toBe(false);
+    expect(logged).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        message: expect.stringContaining('bad/path'),
+      }),
+    );
+    await expect(commands.executeCommand(command.id)).resolves.toBe('original');
+    expect(commands.getCommand(command.id)).toBe(command);
+    expect(views.getViews(views.PAGE_LOCATION)).toEqual([view]);
+    expect(views.getViews('sqllab.panels')).toBeUndefined();
+    expect(editors.getEditor('sql')?.editor).toBe(editor);
+    expect(editors.getEditor('json')).toBeUndefined();
+    expect(getWidgetRenderer('widget')).toBe(component);
+    expect(menus.getMenu(menus.NAVBAR_LOCATION)).toBeUndefined();
+    expect(hasDeferralOracle()).toBe(false);
+    views
+      .registerView({ ...view, id: 'later' }, 'sqllab.panels', component)
+      .dispose();
+    expect(unregistered).not.toHaveBeenCalled();
+  } finally {
+    original.forEach(item => item.dispose());
+    logged.mockRestore();
+    warn.mockRestore();
+  }
 });
 
 test('throws when the container is missing from window', async () => {

@@ -37,7 +37,7 @@ import type { deferredWrites as api } from '@apache-superset/core';
 import { t } from '@apache-superset/core/translation';
 import { logging } from '@apache-superset/core/utils';
 import { Disposable } from '../models';
-import { createEventEmitter } from '../utils';
+import { createEventEmitter, onExtensionFailure } from '../utils';
 
 type DeferredWrite = api.DeferredWrite;
 type DeferralOracle = api.DeferralOracle;
@@ -70,10 +70,18 @@ export function registerDeferralOracle(next: DeferralOracle): Disposable {
     );
     return new Disposable(() => {});
   }
+  const previous = oracle;
+  let disposed = false;
+  onExtensionFailure(() => {
+    if (oracle !== (disposed ? undefined : next) || oracle === previous) return;
+    oracle = previous;
+    oracleEmitter.fire(undefined);
+  });
   oracle = next;
   oracleEmitter.fire(undefined);
   return new Disposable(() => {
-    if (oracle === next) {
+    if (!disposed && oracle === next) {
+      disposed = true;
       oracle = undefined;
       oracleEmitter.fire(undefined);
     }
