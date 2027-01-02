@@ -510,6 +510,11 @@ def test_raise_for_access_datasource_chart_viewer_no_promiscuous_denies(
 # -- Query schema_access path tests --
 
 
+def _schema_access_main_only(permission_name: str, view_name: str) -> bool:
+    """Grant access only to the default schema on the examples database."""
+    return permission_name == "schema_access" and view_name == "[examples].[main]"
+
+
 def test_raise_for_access_query_schema_access_non_author(app_context):
     """A schema_access holder can explore another author's SQL Lab query.
     Mirrors _authorize_datasource in superset/commands/explore/get.py,
@@ -528,13 +533,10 @@ def test_raise_for_access_query_schema_access_non_author(app_context):
     query.status = "success"
     query.id = 42
 
-    def schema_access_main_only(permission_name, view_name):
-        return permission_name == "schema_access" and view_name == "[examples].[main]"
-
     with (
         patch.object(sm, "can_access_all_datasources", return_value=False),
         patch.object(sm, "can_access_all_databases", return_value=False),
-        patch.object(sm, "can_access", side_effect=schema_access_main_only),
+        patch.object(sm, "can_access", side_effect=_schema_access_main_only),
         patch.object(sm, "is_editor", return_value=False),
         patch("superset.security.manager.get_user_id", return_value=999),
     ):
@@ -548,6 +550,7 @@ def test_raise_for_access_query_schema_access_non_author(app_context):
 def test_raise_for_access_query_schema_access_denied_ungranted_schema(app_context):
     """A schema_access holder is denied when SQL references an ungranted schema."""
     from superset.models.sql_lab import Query
+    from superset.sql.parse import Table
 
     sm = _make_sm()
     database = MagicMock()
@@ -565,9 +568,9 @@ def test_raise_for_access_query_schema_access_denied_ungranted_schema(app_contex
     with (
         patch.object(sm, "can_access_all_datasources", return_value=False),
         patch.object(sm, "can_access_all_databases", return_value=False),
-        patch.object(sm, "can_access", return_value=False),
+        patch.object(sm, "can_access", side_effect=_schema_access_main_only),
         patch.object(sm, "is_editor", return_value=False),
-        patch.object(sm, "get_table_access_error_object", return_value=MagicMock()),
+        patch.object(sm, "get_table_access_error_object") as access_error,
         patch(
             "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
             return_value=[],
@@ -580,6 +583,7 @@ def test_raise_for_access_query_schema_access_denied_ungranted_schema(app_contex
                 datasource=query,
                 allow_query_authorship_bypass=True,
             )
+        access_error.assert_called_once_with({Table("t1", "other")})
 
 
 def test_explore_command_uses_chart_access_when_slice_exists(app_context):
