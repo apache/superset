@@ -109,6 +109,42 @@ test('change datasource action', () => {
   );
 });
 
+test.each([
+  ['keeps', 'the same source', { ...CURRENT_DATASOURCE }, { operations: [] }],
+  ['drops', 'a different source', NEW_DATASOURCE, undefined],
+])(
+  'changeDatasource %s declared operations when reloading %s without them',
+  (_verb, _label, reloaded, expected) => {
+    const dispatch = jest.fn();
+    const getState = jest.fn(() => ({
+      explore: {
+        datasource: { ...CURRENT_DATASOURCE, capabilities: { operations: [] } },
+      },
+    }));
+    // @ts-expect-error
+    changeDatasource(reloaded)(dispatch, getState);
+    expect(dispatch.mock.calls[0][0].datasource.capabilities).toEqual(expected);
+  },
+);
+
+test('changeDatasource prefers operations sent with the new payload', () => {
+  const dispatch = jest.fn();
+  const getState = jest.fn(() => ({
+    explore: {
+      datasource: { ...CURRENT_DATASOURCE, capabilities: { operations: [] } },
+    },
+  }));
+  const reloaded = {
+    ...CURRENT_DATASOURCE,
+    capabilities: { operations: ['ADHOC_METRICS'] },
+  };
+  // @ts-expect-error
+  changeDatasource(reloaded)(dispatch, getState);
+  expect(dispatch.mock.calls[0][0].datasource.capabilities).toEqual({
+    operations: ['ADHOC_METRICS'],
+  });
+});
+
 test('changeDatasource computes currency_formats from metric currencies', () => {
   const dispatch = jest.fn();
   const getState = jest.fn(() => ({

@@ -62,7 +62,12 @@ from superset.exceptions import (
     SupersetSecurityException,
 )
 from superset.explorables.base import TimeGrainDict
-from superset.explorables.capabilities import ExplorableCapabilities, sql_capabilities
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    operations_payload,
+    sql_capabilities,
+)
 from superset.jinja_context import BaseTemplateProcessor, get_template_processor
 from superset.models.helpers import (
     AuditMixinNullable,
@@ -316,7 +321,7 @@ class Query(
                 (json.dumps([column_name, False]), f"{column_name} " + __("[desc]"))
             )
 
-        return {
+        data: ExplorableData = {
             "time_grain_sqla": [
                 (g.duration, g.name) for g in self.database.grains() or []
             ],
@@ -333,6 +338,10 @@ class Query(
             "schema": self.schema,
             "verbose_map": {},
         }
+        capabilities = operations_payload(declared_capabilities(self))
+        if capabilities is not None:
+            data["capabilities"] = capabilities
+        return data
 
     def raise_for_access(self) -> None:
         """

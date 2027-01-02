@@ -3473,6 +3473,33 @@ def test_temporal_preference_survives_catalog_order(
     ]
 
 
+def test_semantic_view_data_declares_no_operations(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+) -> None:
+    """Explore receives the explicit empty declaration, not a missing list."""
+    mock_implementation.features = frozenset({SemanticViewFeature.GROUP_LIMIT})
+
+    data: ExplorableData = semantic_view.data
+
+    assert data["capabilities"] == {"operations": []}
+
+
+def test_semantic_view_data_omits_operations_without_a_declaration(
+    semantic_view: SemanticView,
+) -> None:
+    """A subclass that declares nothing leaves the list absent, meaning unknown."""
+    with patch.object(
+        SemanticView,
+        "explorable_capabilities",
+        new_callable=PropertyMock,
+        return_value=None,
+    ):
+        data: ExplorableData = semantic_view.data
+
+    assert "capabilities" not in data
+
+
 @pytest.mark.parametrize(
     "metric_type,names,expected",
     [

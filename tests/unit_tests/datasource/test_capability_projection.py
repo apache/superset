@@ -485,6 +485,64 @@ def test_operation_openapi_schema_matches_the_declared_vocabulary() -> None:
     }
 
 
+def test_explore_payload_carries_declared_operations() -> None:
+    """Explore's dataset payload carries the same operations as datasource-info."""
+    source: SqlaTable = SqlaTable(
+        id=7,
+        table_name="projection_test",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+    )
+    with patch.object(
+        SqlaTable, "select_star", new_callable=PropertyMock, return_value=""
+    ):
+        payload: dict[str, Any] = dict(source.data)
+    assert payload["capabilities"] == {
+        "operations": [
+            "ADHOC_METRICS",
+            "FILTERED_ROWS",
+            "RAW_ROWS",
+            "ROW_SAMPLE",
+            "SQL_HANDOFF",
+        ]
+    }
+
+
+def test_explore_payload_omits_operations_without_a_declaration() -> None:
+    """A source with no declaration stays unknown, not an empty refusal."""
+    source: SqlaTable = SqlaTable(
+        id=7,
+        table_name="projection_test",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+    )
+    with (
+        patch.object(
+            SqlaTable, "select_star", new_callable=PropertyMock, return_value=""
+        ),
+        patch.object(
+            SqlaTable,
+            "explorable_capabilities",
+            new_callable=PropertyMock,
+            return_value=None,
+        ),
+    ):
+        payload: dict[str, Any] = dict(source.data)
+    assert "capabilities" not in payload
+    assert payload["supports_samples"] is True
+
+
+def test_query_explore_payload_carries_declared_operations() -> None:
+    """Explore opened from SQL Lab reads the query's declaration too."""
+    source: Query = Query(
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://")
+    )
+    with patch.object(Query, "columns", new_callable=PropertyMock, return_value=[]):
+        payload: dict[str, Any] = dict(source.data)
+    assert payload["capabilities"] == {
+        "operations": source.explorable_capabilities.names
+    }
+    assert "ADHOC_METRICS" in payload["capabilities"]["operations"]
+
+
 def test_datasource_info_classifies_provider_bind_faults() -> None:
     """Metadata discovery classifies bind faults before reading capabilities."""
     source: SemanticView = SemanticView()
