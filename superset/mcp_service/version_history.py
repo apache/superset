@@ -18,8 +18,9 @@
 """Shared flow for the MCP version-history tools.
 
 ``list_chart_versions``, ``list_dashboard_versions``,
-``list_canvas_versions``, ``restore_chart_version``,
-``restore_dashboard_version`` and ``restore_canvas_version`` are thin adapters
+``list_dataset_versions``, ``list_canvas_versions``,
+``restore_chart_version``, ``restore_dashboard_version``,
+``restore_dataset_version`` and ``restore_canvas_version`` are thin adapters
 over this module. It adds no versioning logic: history comes from
 ``VersionDAO.list_versions`` and restores run the existing
 ``Restore*VersionCommand``, the same calls the ``/versions/`` REST endpoints
@@ -81,7 +82,7 @@ _MAX_ECHOED_IDENTIFIER_CHARS: int = 200
 
 @dataclass(frozen=True)
 class VersionedObject:
-    """What differs between the chart, dashboard and canvas tools."""
+    """What differs between the chart, dashboard, dataset and canvas tools."""
 
     noun: str
     model_cls: type[Any]
@@ -127,6 +128,24 @@ def dashboard_versions() -> VersionedObject:
         command_cls=RestoreDashboardVersionCommand,
         name_attr="dashboard_title",
         tracks_membership=True,
+    )
+
+
+def dataset_versions() -> VersionedObject:
+    """Dataset wiring; a restore also reverts its columns and metrics."""
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.dataset.restore_version import (
+        RestoreDatasetVersionCommand,
+    )
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.dataset import DatasetDAO
+
+    return VersionedObject(
+        noun="dataset",
+        model_cls=SqlaTable,
+        dao=DatasetDAO,
+        command_cls=RestoreDatasetVersionCommand,
+        name_attr="table_name",
     )
 
 

@@ -1335,6 +1335,9 @@ DEFINITION_CHANGING_TOOLS = (
     # or change which charts sit on a dashboard.
     "restore_chart_version",
     "restore_dashboard_version",
+    # Restoring a dataset version can change the columns, metrics and SQL
+    # every chart on it queries.
+    "restore_dataset_version",
 )
 
 
@@ -1425,6 +1428,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_chart_versions",
         "list_charts",
         "list_dashboard_versions",
+        "list_dataset_versions",
         "list_dashboards",
         "list_databases",
         "list_datasets",

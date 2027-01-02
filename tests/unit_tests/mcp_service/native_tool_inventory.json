@@ -536,10 +536,10 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 33,
-      "description_chars": 2302,
+      "description_chars": 2411,
       "entry_bytes": {
-        "structured": 15639,
-        "text_only": 5240
+        "structured": 15749,
+        "text_only": 5350
       },
       "input_schema_bytes": 2605,
       "output_schema_bytes": 10383
@@ -1080,13 +1080,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 279,
-      "description_chars": 1704,
+      "description_chars": 1799,
       "entry_bytes": {
-        "structured": 19749,
-        "text_only": 6579
+        "structured": 19934,
+        "text_only": 6720
       },
-      "input_schema_bytes": 4583,
-      "output_schema_bytes": 13154
+      "input_schema_bytes": 4627,
+      "output_schema_bytes": 13198
     },
     "list_dashboard_versions": {
       "annotations": {
@@ -1135,6 +1135,22 @@
       },
       "input_schema_bytes": 2708,
       "output_schema_bytes": 5591
+    },
+    "list_dataset_versions": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": null,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "compact_description_chars": 241,
+      "description_chars": 1081,
+      "entry_bytes": {
+        "structured": 6178,
+        "text_only": 2031
+      },
+      "input_schema_bytes": 670,
+      "output_schema_bytes": 4131
     },
     "list_datasets": {
       "annotations": {
@@ -1632,6 +1648,22 @@
       "input_schema_bytes": 352,
       "output_schema_bytes": 961
     },
+    "restore_dataset_version": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "compact_description_chars": 265,
+      "description_chars": 637,
+      "entry_bytes": {
+        "structured": 4163,
+        "text_only": 1427
+      },
+      "input_schema_bytes": 490,
+      "output_schema_bytes": 2720
+    },
     "save_sql_query": {
       "annotations": {
         "destructiveHint": false,
@@ -1763,12 +1795,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 743511,
-      "text_only": 305947
+      "structured": 754149,
+      "text_only": 309658
     },
     "compact_catalog_bytes": {
-      "structured": 663322,
-      "text_only": 225758
+      "structured": 672502,
+      "text_only": 228011
     },
     "largest_entry": {
       "structured": {
@@ -1780,6 +1812,6 @@
         "name": "manage_native_filters"
       }
     },
-    "tool_count": 110
+    "tool_count": 112
   }
 }

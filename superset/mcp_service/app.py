@@ -88,11 +88,11 @@ _SNIPPET_CONNECT_GUIDANCE = (
 _SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
     "- Exception to the rule above: you may show the author name and time that\n"
     "  {tools} return for each version, next to that version, when the\n"
-    "  user asks about that specific chart's, dashboard's or canvas' history\n"
-    "  (only editors can read it). Do NOT use version authors to answer who\n"
-    "  owns, edits, or can access X, do NOT aggregate them across charts,\n"
-    "  dashboards or canvases\n"
-    "  to list people, and do NOT call version tools just to identify people.\n"
+    "  user asks about that specific chart's, dashboard's, dataset's or\n"
+    "  canvas' history (only editors can read it). Do NOT use version\n"
+    "  authors to answer who owns, edits, or can access X, do NOT aggregate\n"
+    "  them across charts, dashboards, datasets or canvases to list people,\n"
+    "  and do NOT call version tools just to identify people.\n"
 )
 
 
@@ -143,6 +143,7 @@ def get_default_instructions(
         for tool in (
             "list_chart_versions",
             "list_dashboard_versions",
+            "list_dataset_versions",
             "list_canvas_versions",
         )
         if tool not in _disabled
@@ -265,6 +266,8 @@ Dataset Management:
 - update_dataset_metric: Update a saved metric on a dataset — expression, name, verbose_name, format (requires dataset ownership)
 - delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
 - restore_dataset: Restore a soft-deleted dataset from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
+- list_dataset_versions: List a dataset's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_dataset_version: Restore a dataset (including its columns and metrics) to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dataset_versions)
 - query_dataset: Query a dataset using its semantic layer (saved metrics, dimensions, filters) without needing a saved chart
 
 Semantic Layer:
@@ -1088,9 +1091,11 @@ from superset.mcp_service.dataset.tool import (  # noqa: F401, E402
     delete_dataset_column,
     delete_dataset_metric,
     get_dataset_info,
+    list_dataset_versions,
     list_datasets,
     query_dataset,
     restore_dataset,
+    restore_dataset_version,
     update_dataset,
     update_dataset_column,
     update_dataset_metric,
