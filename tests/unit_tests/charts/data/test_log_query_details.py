@@ -34,6 +34,7 @@ from superset import security_manager
 from superset.charts.data.api import ChartDataRestApi
 from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
+from superset.commands.chart.exceptions import ChartDataCacheLoadError
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     cache_age_seconds,
@@ -43,6 +44,7 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.query_context_factory import QueryContextFactory
+from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CacheRegion
 from superset.models.core import Database
@@ -181,15 +183,12 @@ def test_logging_does_not_change_the_response(
     assert with_logging == without_logging
 
 
-def test_all_records_totals_query_runs_on_a_cached_request(
+def test_all_records_totals_query_uses_the_result_cache(
     table: SqlaTable, data_cache: Cache
 ) -> None:
     """
-    A contribution query over all records gets its totals from a separate query
-    that ``ensure_totals_available`` sends to the database on every request,
-    outside the result cache. That query's time is not in ``query_ms``: a
-    request served from the cache is logged as all hits, with no ``query_ms``,
-    although one database query ran.
+    Totals populate the shared result cache before the chart queries run.
+    Their later read is a cache hit, including on the first request.
     """
     contribution = {
         **GROUPED,
@@ -206,8 +205,9 @@ def test_all_records_totals_query_runs_on_a_cached_request(
     totals = {"columns": [], "metrics": ["revenue_sum"]}
 
     cold, _ = _request(table, [contribution, totals])
-    assert cold["is_cached"] == [None, None]
-    assert all(isinstance(value, float) for value in cold["query_ms"])
+    assert cold["is_cached"] == [None, True]
+    assert isinstance(cold["query_ms"][0], float)
+    assert cold["query_ms"][1] is None
 
     get_query_result = SqlaTable.get_query_result
     with patch.object(
@@ -218,7 +218,230 @@ def test_all_records_totals_query_runs_on_a_cached_request(
     assert cached["is_cached"] == [True, True]
     assert cached["query_ms"] == [None, None]
     assert cached["row_count"] == [len(SALES), 1]
-    assert spy.call_count == 1
+    spy.assert_not_called()
+
+
+def test_all_records_totals_refresh_on_page_miss(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """
+    A cached all-records totals entry refreshes when a dependent page misses
+    the result cache, while a fully cached page still skips database reads.
+    """
+
+    def paged_queries(offset: int) -> list[dict[str, Any]]:
+        return [
+            {
+                **GROUPED,
+                "orderby": [("region", True)],
+                "row_limit": 1,
+                "row_offset": offset,
+                "post_processing": [
+                    {
+                        "operation": "contribution",
+                        "options": {
+                            "columns": ["revenue_sum"],
+                            "rename_columns": ["%revenue_sum"],
+                        },
+                    }
+                ],
+            },
+            {"columns": [], "metrics": ["revenue_sum"]},
+        ]
+
+    _, cold_body = _request(table, paged_queries(0))
+    page_one = cold_body["result"][0]["data"][0]
+    assert page_one["region"] == "A"
+    assert page_one["revenue_sum"] == 40
+    assert page_one["%revenue_sum"] == pytest.approx(40 / 115)
+    assert cold_body["result"][1]["data"][0]["revenue_sum"] == 115
+
+    get_query_result = SqlaTable.get_query_result
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=get_query_result
+    ) as spy:
+        cached, cached_body = _request(table, paged_queries(0))
+    assert cached["is_cached"] == [True, True]
+    assert cached_body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(
+        40 / 115
+    )
+    spy.assert_not_called()
+
+    connection = sqlite3.connect(
+        table.database.sqlalchemy_uri.removeprefix("sqlite:///")
+    )
+    try:
+        connection.execute("INSERT INTO sales VALUES (?, ?)", ("E", 150))
+        connection.commit()
+    finally:
+        connection.close()
+
+    logged, miss_body = _request(table, paged_queries(4))
+    page_five = miss_body["result"][0]["data"][0]
+    assert page_five["region"] == "E"
+    assert page_five["revenue_sum"] == 150
+    assert page_five["%revenue_sum"] == pytest.approx(150 / 265)
+    assert miss_body["result"][1]["data"][0]["revenue_sum"] == 265
+    assert logged["is_cached"] == [None, True]
+
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=get_query_result
+    ) as spy:
+        reloaded, reloaded_body = _request(table, paged_queries(4))
+    assert reloaded["is_cached"] == [True, True]
+    assert reloaded_body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(
+        150 / 265
+    )
+    spy.assert_not_called()
+
+    returned_log, returned_body = _request(table, paged_queries(0))
+    returned_page_one = returned_body["result"][0]["data"][0]
+    assert returned_page_one["region"] == "A"
+    assert returned_page_one["revenue_sum"] == 40
+    assert returned_body["result"][1]["data"][0]["revenue_sum"] == 265
+    assert returned_page_one["%revenue_sum"] == pytest.approx(40 / 265)
+    assert returned_log["is_cached"] == [None, True]
+
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=get_query_result
+    ) as spy:
+        returned_cached, returned_cached_body = _request(table, paged_queries(0))
+    assert returned_cached["is_cached"] == [True, True]
+    assert returned_cached_body["result"][0]["data"][0][
+        "%revenue_sum"
+    ] == pytest.approx(40 / 265)
+    spy.assert_not_called()
+
+
+def test_cached_pages_survive_float_drift_in_the_totals(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """A last-digit difference between totals runs doesn't expire cached pages."""
+    contribution = {
+        "operation": "contribution",
+        "options": {
+            "columns": ["revenue_sum"],
+            "rename_columns": ["%revenue_sum"],
+        },
+    }
+    totals_runs = 0
+    get_query_result = SqlaTable.get_query_result
+
+    def drifting(self: SqlaTable, query: Any) -> Any:
+        nonlocal totals_runs
+        result = get_query_result(self, query)
+        if not query.columns:
+            totals_runs += 1
+            result.df = result.df.astype(float) * (1 + totals_runs * 2.3e-16)
+        return result
+
+    def load(offset: int) -> list[bool | None]:
+        page = {
+            **GROUPED,
+            "orderby": [("region", True)],
+            "row_limit": 1,
+            "row_offset": offset,
+            "post_processing": [contribution],
+        }
+        logged, _ = _request(table, [page, {"columns": [], "metrics": ["revenue_sum"]}])
+        return logged["is_cached"]
+
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=drifting
+    ):
+        assert load(0) == [None, True]
+        assert load(1) == [None, True]
+        assert totals_runs == 2
+        assert load(0) == [True, True]
+        assert totals_runs == 2
+
+
+def test_null_contribution_totals_use_the_frame_sums(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """An explicit null means no separate totals, so the frame's sums apply."""
+    query = {
+        **GROUPED,
+        "orderby": [("region", True)],
+        "post_processing": [
+            {
+                "operation": "contribution",
+                "options": {
+                    "columns": ["revenue_sum"],
+                    "rename_columns": ["%revenue_sum"],
+                    "contribution_totals": None,
+                },
+            }
+        ],
+    }
+    _, body = _request(table, [query])
+    assert body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(40 / 115)
+
+
+def _paged_contribution(offset: int) -> list[dict[str, Any]]:
+    """One page of a contribution chart plus its all-records totals query."""
+    contribution = {
+        "operation": "contribution",
+        "options": {"columns": ["revenue_sum"], "rename_columns": ["%revenue_sum"]},
+    }
+    page = {
+        **GROUPED,
+        "orderby": [("region", True)],
+        "row_limit": 1,
+        "row_offset": offset,
+        "post_processing": [contribution],
+    }
+    return [page, {"columns": [], "metrics": ["revenue_sum"]}]
+
+
+def _write(table: SqlaTable, statement: str) -> None:
+    connection = sqlite3.connect(
+        table.database.sqlalchemy_uri.removeprefix("sqlite:///")
+    )
+    try:
+        connection.execute(statement)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_cache_only_read_misses_a_page_computed_against_other_totals(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """The async path must not serve shares of totals it no longer holds."""
+    _request(table, _paged_contribution(0))
+    _write(table, "INSERT INTO sales VALUES ('E', 150)")
+    _request(table, _paged_contribution(4))
+
+    with pytest.raises(ChartDataCacheLoadError):
+        _command(table, _paged_contribution(0)).execute(force_cached=True)
+
+    _request(table, _paged_contribution(0))
+    with patch.object(SqlaTable, "get_query_result") as spy:
+        _command(table, _paged_contribution(0)).execute(force_cached=True)
+    spy.assert_not_called()
+
+
+def test_declined_totals_write_keeps_the_response_consistent(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """The totals returned are the ones the percentages were computed against."""
+    _request(table, _paged_contribution(0))
+    _write(table, "INSERT INTO sales VALUES ('E', 150)")
+    _request(table, _paged_contribution(4))
+    _write(table, "UPDATE sales SET revenue = 200 WHERE region = 'E'")
+    store = QueryCacheManager.set
+
+    def decline_totals(**kwargs: Any) -> bool:
+        if list(kwargs["value"]["df"].columns) == ["revenue_sum"]:
+            return False
+        return store(**kwargs)
+
+    with patch.object(QueryCacheManager, "set", side_effect=decline_totals):
+        _, body = _request(table, _paged_contribution(0))
+
+    assert body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(40 / 315)
+    assert body["result"][1]["data"][0]["revenue_sum"] == 315
 
 
 def test_window_totals_query_is_logged_as_a_hit(

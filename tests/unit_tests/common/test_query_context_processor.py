@@ -1894,7 +1894,9 @@ def test_ensure_totals_available_updates_cache_values():
     mock_query_result.df = mock_df
 
     with patch.object(
-        mock_query_context, "get_query_result", return_value=mock_query_result
+        processor,
+        "get_df_payload",
+        return_value={"df": mock_query_result.df, "status": QueryStatus.SUCCESS},
     ):
         # Call ensure_totals_available
         processor.ensure_totals_available()
@@ -2027,7 +2029,9 @@ def test_ensure_totals_available_contribution_without_options():
     mock_query_result.df = pd.DataFrame({"Amount In": [40771550101.81883]})
 
     with patch.object(
-        mock_query_context, "get_query_result", return_value=mock_query_result
+        processor,
+        "get_df_payload",
+        return_value={"df": mock_query_result.df, "status": QueryStatus.SUCCESS},
     ):
         # Must not raise KeyError: 'options'.
         processor.ensure_totals_available()
@@ -2105,21 +2109,23 @@ def test_ensure_totals_available_skips_datasource_metadata_queries(
     processor = QueryContextProcessor(mock_query_context)
     processor._qc_datasource = mock_datasource
 
-    mock_query_result = MagicMock()
-    mock_query_result.df = pd.DataFrame({"Amount In": [10.0]})
-
     with patch.object(
-        mock_query_context, "get_query_result", return_value=mock_query_result
-    ) as get_query_result:
+        processor,
+        "get_df_payload",
+        return_value={
+            "df": pd.DataFrame({"Amount In": [10.0]}),
+            "status": QueryStatus.SUCCESS,
+        },
+    ) as get_df_payload:
         processor.ensure_totals_available()
 
     if runs_totals:
-        get_query_result.assert_called_once_with(totals_query)
+        get_df_payload.assert_called_once_with(totals_query)
         assert main_query.post_processing[0]["options"]["contribution_totals"] == {
             "Amount In": 10.0
         }
     else:
-        get_query_result.assert_not_called()
+        get_df_payload.assert_not_called()
         assert main_query.post_processing == [{"operation": "contribution"}]
 
 
@@ -2285,7 +2291,9 @@ def test_cache_values_sync_after_ensure_totals_available():
 
     # Patch methods to isolate the test
     with patch.object(
-        mock_query_context, "get_query_result", return_value=mock_query_result
+        processor,
+        "get_df_payload",
+        return_value={"df": mock_query_result.df, "status": QueryStatus.SUCCESS},
     ):
         # Mock cache management to prevent actual caching
         with patch(
@@ -2593,13 +2601,18 @@ def test_force_cached_normalizes_totals_query_row_limit():
                 cache.sql_rowcount = len(df)
                 cache.cache_dttm = "2024-01-01T00:00:00"
                 cache.bq_memory_limited = False
+                # The totals the cached page was computed against.
+                cache.contribution_totals = {"sales": 100}
                 return cache
 
             mock_cache_manager.get.side_effect = cache_get
 
             processor.get_payload(cache_query_context=False, force_cached=True)
 
-    assert captured_limits == [None], "Totals query should be normalized before caching"
+    # The totals key is built once to load them and once for the totals query.
+    assert set(captured_limits) == {None}, (
+        "Totals query should be normalized before caching"
+    )
     mock_query_context.get_query_result.assert_not_called()
 
 
@@ -3703,7 +3716,9 @@ def test_ensure_totals_available_includes_decimal_metrics():
     processor._qc_datasource = mock_datasource
 
     with patch.object(
-        mock_query_context, "get_query_result", return_value=mock_query_result
+        processor,
+        "get_df_payload",
+        return_value={"df": mock_query_result.df, "status": QueryStatus.SUCCESS},
     ):
         processor.ensure_totals_available()
 
@@ -5014,10 +5029,18 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
     query_context = MagicMock()
     query_context.client_id = "client-1"
     query_context.honor_stop_intent = False
+    query_context.force = False
+    query_context.result_type = ChartDataResultType.FULL
     query_context.queries = [totals_query]
-    query_context.get_query_result.return_value = _stub_result()
     processor = QueryContextProcessor(query_context)
     processor._qc_datasource = mock_datasource
+    mock_datasource.column_names = ["state"]
+    cache = MagicMock(
+        is_loaded=False,
+        df=pd.DataFrame({"state": ["total"]}),
+        status=QueryStatus.SUCCESS,
+        bq_memory_limited=False,
+    )
 
     scope = MagicMock()
     with (
@@ -5028,6 +5051,11 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
         patch.object(processor, "get_cache_timeout", return_value=300),
         patch.object(processor, "query_cache_key", return_value="key"),
         patch.object(processor, "_resolve_forced_query", return_value=False),
+        patch.object(processor, "_read_result_cache", return_value=cache),
+        patch.object(processor, "get_annotation_data", return_value={}),
+        patch.object(
+            processor, "get_query_result", return_value=_stub_result()
+        ) as execute,
     ):
         processor.ensure_totals_available(queries_needing_totals=[0], totals_idx=0)
 
@@ -5035,7 +5063,247 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
         "client-1", mock_datasource.database, honor_stop_intent=False
     )
     scope.return_value.__enter__.assert_called_once()
-    query_context.get_query_result.assert_called_once_with(totals_query)
+    execute.assert_called_once_with(totals_query)
+
+
+@pytest.mark.parametrize("error_message", ["Query timeout", "", None])
+@pytest.mark.parametrize("window", [False, True])
+def test_ensure_totals_available_raises_when_totals_query_fails(
+    error_message: str | None, window: bool
+) -> None:
+    """A failed totals query must raise instead of caching page totals."""
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    mock_datasource.database = MagicMock()
+    page_options: dict[str, Any] = {"columns": ["metric"]}
+    page_pp: list[dict[str, Any] | None] = [
+        {"operation": "contribution", "options": page_options}
+    ]
+    page_query = QueryObject(
+        datasource=mock_datasource,
+        columns=["state"],
+        metrics=["metric"],
+        post_processing=page_pp,
+    )
+    totals_query = QueryObject(
+        datasource=mock_datasource, metrics=["metric"], is_window_totals=window
+    )
+    query_context = MagicMock()
+    query_context.client_id = "client-1"
+    query_context.honor_stop_intent = False
+    query_context.result_type = ChartDataResultType.FULL
+    query_context.queries = [page_query, totals_query]
+    processor = QueryContextProcessor(query_context)
+    processor._qc_datasource = mock_datasource
+
+    expected_exc = (
+        QueryObjectValidationError if window else SupersetGenericDBErrorException
+    )
+    expected_msg = (
+        f"Could not compute percentages over the row limit: "
+        f"{error_message or 'Unknown error'}"
+        if window
+        else (error_message or "Totals query failed")
+    )
+    with (
+        patch.object(
+            processor,
+            "get_df_payload",
+            return_value={
+                "df": pd.DataFrame(),
+                "status": QueryStatus.FAILED,
+                "error": error_message,
+            },
+        ),
+        pytest.raises(expected_exc, match=expected_msg),
+    ):
+        processor.ensure_totals_available(queries_needing_totals=[0], totals_idx=1)
+
+    assert "contribution_totals" not in page_options
+
+
+@pytest.mark.parametrize("window", [False, True])
+@pytest.mark.parametrize(
+    "context_type,query_type,needs_totals",
+    [
+        (ChartDataResultType.QUERY, None, False),
+        (ChartDataResultType.FULL, ChartDataResultType.QUERY, False),
+        (ChartDataResultType.QUERY, ChartDataResultType.FULL, True),
+    ],
+)
+def test_ensure_totals_available_skips_view_query(
+    window: bool,
+    context_type: ChartDataResultType,
+    query_type: ChartDataResultType | None,
+    needs_totals: bool,
+) -> None:
+    page = QueryObject(
+        metrics=["metric"],
+        result_type=query_type,
+        post_processing=[{"operation": "contribution", "options": {}}],
+    )
+    totals = QueryObject(metrics=["metric"], is_window_totals=window)
+    context = MagicMock(queries=[page, totals], result_type=context_type)
+    processor = QueryContextProcessor(context)
+    with patch.object(
+        processor,
+        "get_df_payload",
+        return_value={
+            "df": pd.DataFrame(),
+            "status": QueryStatus.FAILED,
+            "error": "Query timeout",
+        },
+    ) as acquire:
+        if needs_totals:
+            expected_exc = (
+                QueryObjectValidationError
+                if window
+                else SupersetGenericDBErrorException
+            )
+            with pytest.raises(expected_exc, match="Query timeout"):
+                processor.ensure_totals_available([0], 1)
+            acquire.assert_called_once_with(totals)
+        else:
+            processor.ensure_totals_available([0], 1)
+            acquire.assert_not_called()
+    assert "contribution_totals" not in page.post_processing[0]["options"]
+
+
+@pytest.mark.parametrize("window", [False, True])
+def test_ensure_totals_available_leaves_stopped_queries_to_the_payload_path(
+    window: bool,
+) -> None:
+    page = QueryObject(
+        metrics=["metric"],
+        post_processing=[{"operation": "contribution", "options": {}}],
+    )
+    totals = QueryObject(metrics=["metric"], is_window_totals=window)
+    context = MagicMock(queries=[page, totals], result_type=ChartDataResultType.FULL)
+    processor = QueryContextProcessor(context)
+    with (
+        patch.object(
+            processor,
+            "get_df_payload",
+            return_value={"status": QueryStatus.FAILED, "error": "Query was stopped"},
+        ),
+        patch.object(processor, "_honor_recorded_stop") as honor,
+        patch.object(processor, "_stop_requested", return_value=True),
+    ):
+        processor.ensure_totals_available([0], 1)
+    honor.assert_called_once_with()
+    assert "contribution_totals" not in page.post_processing[0]["options"]
+
+
+@pytest.mark.parametrize("window", [False, True])
+def test_ensure_totals_available_reads_cached_totals_without_querying(
+    window: bool,
+) -> None:
+    datasource = MagicMock()
+    page = QueryObject(
+        datasource=datasource,
+        metrics=["metric"],
+        post_processing=[{"operation": "contribution", "options": {}}],
+    )
+    totals = QueryObject(
+        datasource=datasource, metrics=["metric"], is_window_totals=window
+    )
+    context = MagicMock(
+        queries=[page, totals],
+        result_type=ChartDataResultType.FULL,
+        force=False,
+        is_async_execution=False,
+    )
+    processor = QueryContextProcessor(context)
+    processor._qc_datasource = datasource
+    cache = MagicMock(
+        is_loaded=True,
+        is_cached=True,
+        applied_filter_columns=[],
+        rejected_filter_columns=[],
+        df=pd.DataFrame({"metric": [100.0]}),
+        status=QueryStatus.SUCCESS,
+        bq_memory_limited=False,
+        contribution_totals={"metric": 100.0},
+    )
+    with (
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "query_cache_key", return_value="totals-key"),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+        patch(
+            "superset.common.query_context_processor.QueryCacheManager.get",
+            return_value=cache,
+        ) as read,
+        patch.object(
+            processor, "get_query_result", side_effect=AssertionError("Database read")
+        ) as execute,
+    ):
+        processor.ensure_totals_available([0], 1)
+        processor.ensure_totals_available([0], 1)
+    execute.assert_not_called()
+    assert read.call_count == (2 if window else 4)
+    assert page.post_processing[0]["options"]["contribution_totals"] == {
+        "metric": 100.0
+    }
+
+
+def test_ensure_totals_available_raises_when_refreshed_totals_fail_on_page_miss() -> (
+    None
+):
+    page_options: dict[str, Any] = {"columns": ["metric"]}
+    page = QueryObject(
+        metrics=["metric"],
+        post_processing=[{"operation": "contribution", "options": page_options}],
+    )
+    totals = QueryObject(metrics=["metric"], is_window_totals=False)
+    totals.force_query = False
+    context = MagicMock(
+        queries=[page, totals],
+        result_type=ChartDataResultType.FULL,
+        honor_stop_intent=False,
+        client_id="client-1",
+    )
+    processor = QueryContextProcessor(context)
+    payloads = [
+        {
+            "df": pd.DataFrame({"metric": [100.0]}),
+            "status": QueryStatus.SUCCESS,
+            "is_cached": True,
+        },
+        {
+            "df": pd.DataFrame(),
+            "status": QueryStatus.FAILED,
+            "error": "Query timeout",
+        },
+    ]
+
+    def fake_get_df_payload(
+        query_obj: QueryObject,
+        force_cached: bool | None = False,
+        *,
+        force_query: bool = False,
+    ) -> dict[str, Any]:
+        if force_query:
+            query_obj.force_query = True
+            return payloads[1]
+        return payloads[0]
+
+    with (
+        patch.object(
+            processor, "get_df_payload", side_effect=fake_get_df_payload
+        ) as acquire,
+        patch.object(processor, "_is_query_cached", return_value=False),
+        pytest.raises(
+            SupersetGenericDBErrorException,
+            match="Query timeout",
+        ),
+    ):
+        processor.ensure_totals_available([0], 1)
+
+    assert acquire.call_count == 2
+    assert acquire.call_args_list[1].kwargs == {"force_query": True}
+    assert totals.force_query is False
+    assert "contribution_totals" not in page_options
 
 
 def test_main_query_runs_inside_the_cancel_scope() -> None:
@@ -5210,6 +5478,15 @@ def test_failed_totals_stop_payload_before_caching(error: str | None) -> None:
     processor._qc_datasource = datasource
     context.get_payload.side_effect = processor.get_payload
     with (
+        patch.object(
+            processor,
+            "get_df_payload",
+            return_value={
+                "df": pd.DataFrame(),
+                "status": QueryStatus.FAILED,
+                "error": error,
+            },
+        ),
         patch.object(processor, "get_cache_timeout", return_value=300),
         patch.object(processor, "query_cache_key", return_value="totals-key"),
         patch.object(processor, "_resolve_forced_query", return_value=False),
@@ -5256,9 +5533,40 @@ def test_successful_totals_preserve_empty_and_populated_results(
     processor = QueryContextProcessor(context)
     processor._qc_datasource = datasource
     with (
+        patch.object(
+            processor,
+            "get_df_payload",
+            return_value={
+                "df": pd.DataFrame({"count": values}) if values else pd.DataFrame(),
+                "status": QueryStatus.SUCCESS,
+            },
+        ),
         patch.object(processor, "get_cache_timeout", return_value=300),
         patch.object(processor, "query_cache_key", return_value="totals-key"),
         patch.object(processor, "_resolve_forced_query", return_value=False),
     ):
         processor.ensure_totals_available([0], 0)
     assert query.post_processing[0]["options"]["contribution_totals"] == expected
+
+
+@pytest.mark.parametrize(
+    ("cached", "expected", "matches"),
+    [
+        (115.00000000000001, 115.0, True),
+        (np.float64(115.0), 115.00000000000001, True),
+        (float("inf"), float("inf"), True),
+        (np.nan, np.nan, True),
+        (115.0, 265.0, False),
+        (0.0, 1e-12, False),
+        (10**12, 10**12 + 1, False),
+    ],
+)
+def test_contribution_totals_match_tolerates_only_float_drift(
+    cached: float, expected: float, matches: bool
+) -> None:
+    assert (
+        QueryContextProcessor._contribution_totals_match(
+            {"metric": cached}, {"metric": expected}
+        )
+        is matches
+    )

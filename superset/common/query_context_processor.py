@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import re
 import time
 from collections.abc import Sequence
@@ -614,12 +615,20 @@ class QueryContextProcessor:
 
     cache_type: ClassVar[str] = "df"
     enforce_numerical_metrics: ClassVar[bool] = True
+    # The totals query, its payload and the sums its pages were computed with.
+    _applied_totals: tuple[QueryObject, dict[str, Any], dict[str, Any]] | None = None
 
     def get_df_payload(
-        self, query_obj: QueryObject, force_cached: bool | None = False
+        self,
+        query_obj: QueryObject,
+        force_cached: bool | None = False,
+        *,
+        force_query: bool = False,
     ) -> dict[str, Any]:
         """Return the historical dataframe payload without timing metadata."""
-        return self.get_df_payload_result(query_obj, force_cached).payload
+        return self.get_df_payload_result(
+            query_obj, force_cached, force_query=force_query
+        ).payload
 
     @staticmethod
     def _force_marker_key(nonce: str, cache_key: str) -> str:
@@ -712,17 +721,39 @@ class QueryContextProcessor:
             logger.warning("Force-nonce marker write failed; may recompute once more")
 
     def get_df_payload_result(
-        self, query_obj: QueryObject, force_cached: bool | None = False
+        self,
+        query_obj: QueryObject,
+        force_cached: bool | None = False,
+        *,
+        force_query: bool = False,
     ) -> QueryAcquisitionResult:
         """Acquire a dataframe and return timing as a typed sidecar."""
         metrics_start_ns = now_ns()
         phases: dict[str, int] = {}
         tags = self._metric_tags()
         try:
-            result = self._get_df_payload_result(query_obj, force_cached, phases, tags)
+            result = self._get_df_payload_result(
+                query_obj, force_cached, phases, tags, force_query=force_query
+            )
         finally:
             self._emit_acquisition_metrics(phases, metrics_start_ns, tags)
-        return result
+        return self._answer_with_applied_totals(query_obj, result)
+
+    def _answer_with_applied_totals(
+        self, query_obj: QueryObject, acquired: QueryAcquisitionResult
+    ) -> QueryAcquisitionResult:
+        """Answer the totals query with the totals the percentages came from.
+
+        The result cache can hold other ones, e.g. after a declined write.
+        """
+        if self._applied_totals is None or query_obj is not self._applied_totals[0]:
+            return acquired
+        _, payload, totals = self._applied_totals
+        if self._contribution_totals_match(
+            self._extract_contribution_totals(acquired.payload["df"]), totals
+        ):
+            return acquired
+        return QueryAcquisitionResult(payload=payload, timing=acquired.timing)
 
     def _metric_tags(self) -> dict[str, str] | None:
         """Chart tags for the existing cache/query metrics (opt-in, see chart_tags)."""
@@ -737,6 +768,8 @@ class QueryContextProcessor:
         force_cached: bool | None,
         phases: dict[str, int],
         tags: dict[str, str] | None = None,
+        *,
+        force_query: bool = False,
     ) -> QueryAcquisitionResult:
         """
         Acquire a dataframe, recording phase starts and durations in ``phases``
@@ -756,7 +789,8 @@ class QueryContextProcessor:
             cache_key = self.query_cache_key(query_obj)
         timeout = self.get_cache_timeout()
         force_query = (
-            self._resolve_forced_query(query_obj, cache_key)
+            force_query
+            or self._resolve_forced_query(query_obj, cache_key)
             or timeout == CACHE_DISABLED_TIMEOUT
         )
         if query_obj:
@@ -795,6 +829,11 @@ class QueryContextProcessor:
             and len(query_obj.filter) > 0
         ):
             cache.is_loaded = False
+
+        expected_totals = (
+            self._query_contribution_totals(query_obj) if query_obj else None
+        )
+        self._invalidate_stale_contribution_cache(cache, expected_totals, force_cached)
 
         cache_resolution_ns = max(0, time.perf_counter_ns() - cache_resolution_start_ns)
         self._emit_cache_outcome(
@@ -876,6 +915,7 @@ class QueryContextProcessor:
                     timeout=self.get_cache_timeout(),
                     datasource_uid=self._qc_datasource.uid,
                     region=CacheRegion.DATA,
+                    contribution_totals=expected_totals,
                 )
                 # Record — only if the fresh result was actually persisted — that
                 # this forced refresh ran, so a follow-up request carrying the same
@@ -1716,71 +1756,212 @@ class QueryContextProcessor:
             writer.write_table(table)
         return sink.getvalue().to_pybytes()
 
+    @classmethod
+    def _invalidate_stale_contribution_cache(
+        cls,
+        cache: QueryCacheManager,
+        expected_totals: dict[str, Any] | None,
+        force_cached: bool | None,
+    ) -> None:
+        """Drop a cached page entry computed against different contribution totals."""
+        if (
+            cache.is_loaded
+            and expected_totals is not None
+            and not cls._contribution_totals_match(
+                cache.contribution_totals, expected_totals
+            )
+        ):
+            if force_cached:
+                # This path runs no SQL: the caller recomputes the page.
+                raise CacheLoadError("Error loading data from cache")
+            cache.is_loaded = False
+            cache.is_cached = None
+            cache.cache_dttm = None
+
+    @staticmethod
+    def _raise_for_failed_totals(
+        totals_query: QueryObject, payload: dict[str, Any]
+    ) -> None:
+        """Raise the matching error when a contribution totals payload failed."""
+        if payload["status"] != QueryStatus.FAILED:
+            return
+        if totals_query.is_window_totals:
+            error = payload["error"] or _("Unknown error")
+            raise QueryObjectValidationError(
+                _(
+                    "Could not compute percentages over the row limit: %(error)s",
+                    error=error,
+                )
+            )
+        raise SupersetGenericDBErrorException(
+            payload["error"] or _("Totals query failed")
+        )
+
+    @staticmethod
+    def _extract_contribution_totals(df: pd.DataFrame) -> dict[str, Any]:
+        """Sum all summable columns of a contribution totals frame."""
+        return {col: df[col].sum() for col in df.columns if is_summable(df[col])}
+
+    @staticmethod
+    def _query_contribution_totals(query_obj: QueryObject) -> dict[str, Any] | None:
+        """Return injected ``contribution_totals`` from ``query_obj``, if present."""
+        for pp in getattr(query_obj, "post_processing", None) or ():
+            if pp.get("operation") == "contribution":
+                options = pp.get("options")
+                if (
+                    isinstance(options, dict)
+                    and options.get("contribution_totals") is not None
+                ):
+                    return dict(options["contribution_totals"])
+        return None
+
+    @staticmethod
+    def _contribution_totals_match(
+        cached: dict[str, Any] | None, expected: dict[str, Any]
+    ) -> bool:
+        """Whether cached contribution totals match the expected totals."""
+        if cached is None or cached.keys() != expected.keys():
+            return False
+        for key, expected_value in expected.items():
+            cached_value = cached[key]
+            if pd.isna(cached_value) and pd.isna(expected_value):
+                continue
+            # Float sums can differ in the last digits between runs.
+            if isinstance(cached_value, float) and isinstance(expected_value, float):
+                if not math.isclose(cached_value, expected_value, rel_tol=1e-9):
+                    return False
+            elif cached_value != expected_value:
+                return False
+        return True
+
+    def _is_query_cached(
+        self,
+        query_obj: QueryObject,
+        *,
+        expected_totals: dict[str, Any] | None = None,
+    ) -> bool:
+        """Whether ``query_obj`` has a usable entry in the data result cache."""
+        query_obj.validate()
+        cache_key = self.query_cache_key(query_obj)
+        if not cache_key:
+            return False
+        timeout = self.get_cache_timeout()
+        if (
+            self._resolve_forced_query(query_obj, cache_key)
+            or timeout == CACHE_DISABLED_TIMEOUT
+        ):
+            return False
+        cache = QueryCacheManager.get(key=cache_key, region=CacheRegion.DATA)
+        if (
+            cache.is_loaded
+            and not cache.applied_filter_columns
+            and not cache.rejected_filter_columns
+            and query_obj.filter
+        ):
+            return False
+        if (
+            cache.is_loaded
+            and expected_totals is not None
+            and not self._contribution_totals_match(
+                cache.contribution_totals, expected_totals
+            )
+        ):
+            return False
+        return cache.is_loaded
+
+    def _get_totals_payload(
+        self,
+        totals_query: QueryObject,
+        queries_needing_totals: Sequence[int],
+    ) -> dict[str, Any]:
+        """Load totals, refreshing cached all-records totals on any page miss."""
+        payload = self.get_df_payload(totals_query)
+        if (
+            not totals_query.is_window_totals
+            and payload.get("is_cached") is True
+            and payload.get("status") != QueryStatus.FAILED
+        ):
+            expected_totals = self._extract_contribution_totals(payload["df"])
+            if not all(
+                self._is_query_cached(
+                    self._query_context.queries[idx],
+                    expected_totals=expected_totals,
+                )
+                for idx in queries_needing_totals
+            ):
+                prior_force = totals_query.force_query
+                try:
+                    payload = self.get_df_payload(totals_query, force_query=True)
+                finally:
+                    totals_query.force_query = prior_force
+        return payload
+
     def ensure_totals_available(
         self,
         queries_needing_totals: Sequence[int] | None = None,
         totals_idx: int | None = None,
     ) -> None:
+        self._applied_totals = None
         if queries_needing_totals is None or totals_idx is None:
             queries_needing_totals, totals_idx = (
                 self._query_context.prepare_contribution_totals()
             )
 
-        # A query typed as datasource metadata (column or time grain options)
-        # is answered from the datasource and never runs its post-processing,
-        # so it needs no totals; don't run a totals query on its behalf.
-        queries_needing_totals = [
-            idx
-            for idx in queries_needing_totals or []
-            if (
-                self._query_context.queries[idx].result_type
-                or self._query_context.result_type
-            )
-            not in ChartDataResultType.datasource_metadata()
-        ]
-
+        queries_needing_totals = self._queries_using_totals(queries_needing_totals)
         if not queries_needing_totals or totals_idx is None:
             return
 
         totals_query = self._query_context.queries[totals_idx]
-        totals_timeout: int = self.get_cache_timeout()
-        totals_query.cache_timeout = totals_timeout
-        totals_query.force_query = (
-            self._resolve_forced_query(totals_query, self.query_cache_key(totals_query))
-            or totals_timeout == CACHE_DISABLED_TIMEOUT
-        )
+        # Totals share the chart result-cache path, including force and Stop handling.
+        payload = self._get_totals_payload(totals_query, queries_needing_totals)
+        self._honor_recorded_stop()
+        if self._stop_requested():
+            return
+        self._raise_for_failed_totals(totals_query, payload)
+        self._apply_totals(queries_needing_totals, totals_query, payload)
 
-        if totals_query.is_window_totals:
-            # Read through the result cache: every page of the window shares
-            # this one entry, and the request's own read of the window query
-            # below is a cache hit. A forced refresh, or a disabled cache, runs
-            # it twice, as it does the all-records totals query.
-            payload = self.get_df_payload(totals_query)
-            if payload["status"] == QueryStatus.FAILED:
-                raise QueryObjectValidationError(
-                    _(
-                        "Could not compute percentages over the row limit: %(error)s",
-                        error=payload["error"],
-                    )
-                )
-            df = payload["df"]
-        else:
-            # The totals query is a warehouse query of its own, run before the
-            # chart's main queries; give Stop the same reach over it.
-            with cancellable_chart_query(
-                self._query_context.client_id,
-                getattr(self._qc_datasource, "database", None),
-                honor_stop_intent=self._query_context.honor_stop_intent,
-            ):
-                result = self._query_context.get_query_result(totals_query)
-            self._honor_recorded_stop()
-            if result.status == QueryStatus.FAILED and not self._stop_requested():
-                raise SupersetGenericDBErrorException(
-                    result.error_message or _("Totals query failed")
-                )
-            df = result.df
+    def _load_cached_totals(
+        self, queries_needing_totals: Sequence[int], totals_idx: int | None
+    ) -> None:
+        """Give cached pages the cached totals to be checked against, without SQL."""
+        self._applied_totals = None
+        queries_needing_totals = self._queries_using_totals(queries_needing_totals)
+        if not queries_needing_totals or totals_idx is None:
+            return
 
-        totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
+        totals_query = self._query_context.queries[totals_idx]
+        payload = self.get_df_payload(totals_query, force_cached=True)
+        self._apply_totals(queries_needing_totals, totals_query, payload)
+
+    def _queries_using_totals(self, indices: Sequence[int] | None) -> list[int]:
+        """Drop the queries that never run their contribution post-processing.
+
+        A query typed as datasource metadata (column or time grain options) is
+        answered from the datasource, and View Query only renders SQL.
+        """
+        skipped = {
+            *ChartDataResultType.datasource_metadata(),
+            ChartDataResultType.QUERY,
+        }
+        return [
+            idx
+            for idx in indices or []
+            if (
+                self._query_context.queries[idx].result_type
+                or self._query_context.result_type
+            )
+            not in skipped
+        ]
+
+    def _apply_totals(
+        self,
+        queries_needing_totals: Sequence[int],
+        totals_query: QueryObject,
+        payload: dict[str, Any],
+    ) -> None:
+        """Inject the sums of ``payload`` into the contribution operations."""
+        totals = self._extract_contribution_totals(payload["df"])
+        self._applied_totals = (totals_query, payload, totals)
 
         for idx in queries_needing_totals:
             query = self._query_context.queries[idx]
@@ -1832,9 +2013,11 @@ class QueryContextProcessor:
             self._query_context.prepare_contribution_totals()
         )
 
-        # Skip ensure_totals_available when force_cached=True
-        # This prevents recalculating contribution_totals from cached results
-        if not force_cached:
+        # With force_cached=True no totals query may run: only the cached totals
+        # are loaded, to reject pages computed against other ones.
+        if force_cached:
+            self._load_cached_totals(queries_needing_totals, totals_idx)
+        else:
             if queries_needing_totals and totals_idx is not None:
                 with timed("chart_data.totals"):
                     self.ensure_totals_available(queries_needing_totals, totals_idx)
