@@ -673,7 +673,7 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
         />
       </Tooltip>
     );
-  }, [getMessageAndStatus]);
+  }, [getMessageAndStatus, theme.colorError, theme.colorIcon]);
 
   const previousSingleValue = useRef(enableSingleValue);
   useEffect(() => {

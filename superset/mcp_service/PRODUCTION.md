@@ -314,10 +314,12 @@ mcp_request_duration_seconds_bucket{tool="list_charts",le="1.0"} 1200
 # superset_config.py
 
 # Connection pool sizing
-SQLALCHEMY_POOL_SIZE = 10  # Connections per worker
-SQLALCHEMY_MAX_OVERFLOW = 10  # Additional connections allowed
-SQLALCHEMY_POOL_TIMEOUT = 30  # Seconds to wait for connection
-SQLALCHEMY_POOL_RECYCLE = 3600  # Recycle connections after 1 hour
+SQLALCHEMY_ENGINE_OPTIONS = {
+    "pool_size": 10,  # Connections per worker
+    "max_overflow": 10,  # Additional connections allowed
+    "pool_timeout": 30,  # Seconds to wait for connection
+    "pool_recycle": 3600,  # Recycle connections after 1 hour
+}
 
 # Query optimization
 SQLALCHEMY_ECHO = False  # Disable SQL logging in production
@@ -560,9 +562,11 @@ MCP_SESSION_CONFIG = {
 }
 
 # Database connection pool
-SQLALCHEMY_POOL_SIZE = 10
-SQLALCHEMY_MAX_OVERFLOW = 10
-SQLALCHEMY_POOL_TIMEOUT = 30
+SQLALCHEMY_ENGINE_OPTIONS = {
+    "pool_size": 10,
+    "max_overflow": 10,
+    "pool_timeout": 30,
+}
 
 # Superset webserver address (for screenshot generation)
 SUPERSET_WEBSERVER_ADDRESS = "https://superset.yourcompany.com"
@@ -1274,7 +1278,7 @@ journalctl -u superset-mcp | grep -i pool
 ```
 
 **Solution**:
-- Increase `SQLALCHEMY_POOL_SIZE`
+- Increase `pool_size` in `SQLALCHEMY_ENGINE_OPTIONS`
 - Add database indexes on frequently queried columns
 - Enable query result caching
 - Optimize dataset queries
@@ -1324,8 +1328,10 @@ superset fab list-users | grep -A 5 username
 **Optimal Settings** (4 workers):
 
 ```python
-SQLALCHEMY_POOL_SIZE = 5  # 5 connections per worker
-SQLALCHEMY_MAX_OVERFLOW = 5  # 5 extra connections when busy
+SQLALCHEMY_ENGINE_OPTIONS = {
+    "pool_size": 5,  # 5 connections per worker
+    "max_overflow": 5,  # 5 extra connections when busy
+}
 # Total: 4 workers × (5 + 5) = 40 max connections
 ```
 

@@ -58,6 +58,13 @@ class SybaseEngineSpec(MssqlEngineSpec):
             types.TIMESTAMP(),
             GenericDataType.TEMPORAL,
         ),
+        # The N prefix that SQL Server needs for non-ASCII text is not documented
+        # for SAP ASE, which picks the Unicode type of a literal by itself.
+        (
+            re.compile(r"^string", re.IGNORECASE),
+            types.String(),
+            GenericDataType.STRING,
+        ),
     ) + MssqlEngineSpec.column_type_mappings
 
     @classmethod
