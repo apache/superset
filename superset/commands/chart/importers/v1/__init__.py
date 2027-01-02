@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from flask_babel import gettext as _
 from marshmallow import Schema
 
 from superset import db
@@ -37,6 +38,7 @@ from superset.commands.importers.v1 import ImportModelsCommand
 from superset.commands.importers.v1.errors import (
     import_databases,
     import_error_context,
+    ImportBundleError,
 )
 from superset.commands.importers.v1.utils import import_tag
 from superset.commands.utils import update_chart_config_dataset
@@ -100,6 +102,46 @@ class ImportChartsCommand(ImportModelsCommand):
         for file_name, config in configs.items():
             if file_name.startswith("datasets/") and config["uuid"] in dataset_uuids:
                 database_uuids.add(config["database_uuid"])
+
+        # A chart whose dataset (or that dataset's database) is missing from
+        # the bundle cannot be imported. Fail before writing anything rather
+        # than reporting success while silently dropping the chart, matching
+        # the dashboard importer. Charts referencing an existing semantic
+        # view carry ``datasource_ref`` instead of ``dataset_uuid``, and
+        # obsolete filter-box charts are skipped below, so neither requires
+        # a bundled dataset.
+        required_datasets = {
+            str(config["dataset_uuid"])
+            for file_name, config in configs.items()
+            if file_name.startswith("charts/")
+            and "dataset_uuid" in config
+            and config.get("viz_type") != "filter_box"
+        }
+        required_databases = {
+            str(config["database_uuid"])
+            for file_name, config in configs.items()
+            if file_name.startswith("datasets/")
+            and str(config["uuid"]) in required_datasets
+        }
+        for prefix, required, asset_type in (
+            ("datasets/", required_datasets, _("dataset")),
+            ("databases/", required_databases, _("database")),
+        ):
+            supplied = {
+                str(config["uuid"])
+                for file_name, config in configs.items()
+                if file_name.startswith(prefix)
+            }
+            if required - supplied:
+                raise ImportBundleError(
+                    _(
+                        "The bundle is missing a %(asset_type)s required by an "
+                        "imported "
+                        "asset. Re-export the chart with its dependencies from a "
+                        "compatible Superset version, then retry.",
+                        asset_type=asset_type,
+                    )
+                )
 
         # import related databases
         database_ids, database_configs = import_databases(configs, database_uuids)

@@ -1203,6 +1203,64 @@ def test_import_charts_command_never_overwrites_databases(
     assert import_charts.call_args.kwargs["overwrite"] is True
 
 
+@pytest.mark.parametrize(
+    "omitted,asset_type",
+    [
+        ("datasets/examples/video_game_sales.yaml", "dataset"),
+        ("databases/examples.yaml", "database"),
+    ],
+)
+def test_import_charts_command_missing_dependency_is_a_format_error(
+    mocker: MockerFixture, session: Session, omitted: str, asset_type: str
+) -> None:
+    """A chart bundle missing a required dataset/database file fails with a
+    400 before writing anything, instead of reporting success while silently
+    importing no chart (the dashboard importer already behaves this way)."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportBundleError
+
+    configs = _chart_bundle_configs()
+    del configs[omitted]
+    create_database = mocker.patch(
+        "superset.commands.database.importers.v1.utils.import_database"
+    )
+    import_dataset = mocker.patch("superset.commands.chart.importers.v1.import_dataset")
+
+    with pytest.raises(ImportBundleError) as caught:
+        ImportChartsCommand._import(configs)
+
+    assert caught.value.status == 400
+    assert f"missing a {asset_type}" in caught.value.message
+    assert "Re-export" in caught.value.message
+    create_database.assert_not_called()
+    import_dataset.assert_not_called()
+
+
+def test_import_charts_command_ignores_filter_box_without_dataset(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """Obsolete filter-box charts are skipped on import, so a bundle holding
+    only one of them (without its dataset) is not a format error."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+
+    configs = _chart_bundle_configs()
+    del configs["datasets/examples/video_game_sales.yaml"]
+    del configs["databases/examples.yaml"]
+    for config in configs.values():
+        config["viz_type"] = "filter_box"
+    mocker.patch(
+        "superset.commands.chart.importers.v1.get_default_viewers_for_current_user",
+        return_value=[],
+    )
+    import_charts = mocker.patch(
+        "superset.commands.chart.importers.v1.import_charts", return_value=[]
+    )
+
+    ImportChartsCommand._import(configs)
+
+    assert import_charts.call_args.args[0] == []
+
+
 DATASET_FILE = "datasets/imported_dataset.yaml"
 
 
@@ -1269,6 +1327,27 @@ def test_import_v1_chart_bundle_rejects_a_looser_dataset_extra(
 
     ImportChartsCommand(chart_bundle(12)).run()
     assert count_rows(session_with_schema) == (1, 1, 1)
+
+
+def test_import_v1_chart_bundle_without_dataset_file_fails(
+    limits: None, session_with_schema: Session
+) -> None:
+    """End to end: a bundle whose chart file references a dataset that is
+    not in the bundle is a 400 and persists nothing, not a silent success
+    that imports no chart."""
+    from superset.commands.chart.importers.v1 import ImportChartsCommand
+    from superset.commands.importers.v1.errors import ImportBundleError
+
+    contents = chart_bundle(6)
+    del contents[DATASET_FILE]
+    del contents["databases/imported_database.yaml"]
+
+    with pytest.raises(ImportBundleError) as caught:
+        ImportChartsCommand(contents).run()
+
+    assert caught.value.status == 400
+    assert "missing a dataset" in caught.value.message
+    assert count_rows(session_with_schema) == (0, 0, 0)
 
 
 def test_import_v1_chart_bundle_bad_global_is_unavailable(
