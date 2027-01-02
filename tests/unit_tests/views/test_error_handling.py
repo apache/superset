@@ -23,6 +23,7 @@ from unittest.mock import patch
 import pytest
 import sshtunnel
 from flask import abort, Flask, Response, session
+from flask_appbuilder.exceptions import ApplyFilterException
 from flask_babel import Babel
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_wtf.csrf import CSRFProtect, generate_csrf
@@ -94,6 +95,32 @@ class TestHandleApiExceptionSSHTunnelError:
         assert any(
             record.levelno == logging.WARNING
             and "BaseSSHTunnelForwarderError" in record.message
+            for record in caplog.records
+        )
+
+
+class TestHandleApiExceptionApplyFilterException:
+    def test_returns_400_with_no_error_log(self, app, caplog: pytest.LogCaptureFixture):
+        """
+        A malformed list-filter value (e.g. a non-numeric id filtering a
+        relation) surfaces as `ApplyFilterException` wrapping a SQLAlchemy
+        `DataError`. This is a bad request, not a server fault, so it must not
+        fall through to the generic 500 handler.
+        """
+
+        @handle_api_exception
+        def view(self: object) -> FlaskResponse:
+            raise ApplyFilterException(exception=Exception("invalid input syntax"))
+
+        with app.test_request_context():
+            with caplog.at_level(logging.WARNING):
+                response = cast(Response, view(self=object()))
+
+        assert response.status_code == 400
+        assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+        assert any(
+            record.levelno == logging.WARNING
+            and "ApplyFilterException" in record.message
             for record in caplog.records
         )
 
