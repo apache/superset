@@ -25,3 +25,4 @@ class CommandParameters:
     datasource_id: Optional[int]
     datasource_type: Optional[str]
     slice_id: Optional[int]
+    dashboard_id: Optional[int] = None

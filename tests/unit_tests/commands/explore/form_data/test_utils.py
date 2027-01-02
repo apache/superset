@@ -67,4 +67,6 @@ def test_check_access_maps_exceptions(
     with pytest.raises(expected) as excinfo:
         check_access(1, None, DatasourceType.QUERY)
     assert excinfo.value.__cause__ is error
-    explore_check.assert_called_once_with(1, None, DatasourceType.QUERY)
+    explore_check.assert_called_once_with(
+        1, None, DatasourceType.QUERY, dashboard_id=None
+    )

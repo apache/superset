@@ -45,6 +45,14 @@ class CreateFormDataCommand(BaseCommand):
         return session.get("_id")
 
     def run(self) -> str:
+        """
+        Store the form data and return its key.
+
+        Access-denied is raised, not returned as a missing key: callers
+        that degrade gracefully on cache failures (for example the
+        Explore redirect helper) must not silently swallow a permission
+        failure, and the REST caller maps it to a 403.
+        """
         self.validate()
         try:
             datasource_id = self._cmd_params.datasource_id
@@ -52,7 +60,12 @@ class CreateFormDataCommand(BaseCommand):
             chart_id = self._cmd_params.chart_id
             tab_id = self._cmd_params.tab_id
             form_data = self._cmd_params.form_data
-            check_access(datasource_id, chart_id, datasource_type)
+            check_access(
+                datasource_id,
+                chart_id,
+                datasource_type,
+                dashboard_id=self._cmd_params.dashboard_id,
+            )
             contextual_key = cache_key(
                 self._get_session_id(), tab_id, datasource_id, chart_id, datasource_type
             )
@@ -66,6 +79,7 @@ class CreateFormDataCommand(BaseCommand):
                     "datasource_type": DatasourceType(datasource_type),
                     "chart_id": chart_id,
                     "form_data": form_data,
+                    "dashboard_id": self._cmd_params.dashboard_id,
                 }
                 state = self._prepare_state(state)
                 timeout = app.config["EXPLORE_FORM_DATA_CACHE_CONFIG"].get(

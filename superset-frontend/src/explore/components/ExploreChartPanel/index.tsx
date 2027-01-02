@@ -175,6 +175,7 @@ const ExploreChartPanel = ({
   datasource,
   errorMessage,
   form_data: formData,
+  dashboardId,
   onQuery,
   actions,
   timeout,
@@ -192,10 +193,24 @@ const ExploreChartPanel = ({
   timeRangeReason,
   samplesDashboardId,
 }: ExploreChartPanelProps) => {
-  const incomingFormData = requestFormData ?? formData;
+  const requestOrFormData = requestFormData ?? formData;
+  // The form data rebuilt from the registered controls drops
+  // `dashboardId` (it is not a control), so a dashboard-bound Explore
+  // session would send an unbound chart-data request and a dashboard
+  // viewer would be denied. Add it back for the query, the way
+  // addHistory does for the stored form data.
+  const incomingFormData = useMemo(
+    () =>
+      dashboardId && requestOrFormData
+        ? { ...requestOrFormData, dashboardId }
+        : requestOrFormData,
+    [dashboardId, requestOrFormData],
+  );
   // form_data is rebuilt on every store update. Keep the previous object while
   // its contents are unchanged, so an unrelated update leaves the chart alone.
-  // Each incoming object is compared once.
+  // Each incoming object is compared once. Stabilizing the dashboard-bound
+  // form data keeps the chart query carrying `dashboardId` for a dashboard
+  // viewer.
   const chartFormDataRef = useRef({
     incoming: incomingFormData,
     stable: incomingFormData,

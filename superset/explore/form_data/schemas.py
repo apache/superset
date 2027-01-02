@@ -30,6 +30,14 @@ class FormDataPostSchema(Schema):
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
     chart_id = fields.Integer(required=False, metadata={"description": "The chart ID"})
+    dashboard_id = fields.Integer(
+        required=False,
+        allow_none=True,
+        metadata={
+            "description": "Dashboard the Explore session is bound to, when "
+            "the chart was opened from that dashboard"
+        },
+    )
     form_data = fields.String(
         required=True,
         allow_none=False,
@@ -48,6 +56,14 @@ class FormDataPutSchema(Schema):
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
     chart_id = fields.Integer(required=False, metadata={"description": "The chart ID"})
+    dashboard_id = fields.Integer(
+        required=False,
+        allow_none=True,
+        metadata={
+            "description": "Dashboard the Explore session is bound to, when "
+            "the chart was opened from that dashboard"
+        },
+    )
     form_data = fields.String(
         required=True,
         allow_none=False,

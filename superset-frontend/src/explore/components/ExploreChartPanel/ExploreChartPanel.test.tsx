@@ -297,6 +297,34 @@ test('shows the legacy aggregation notice for a tagged saved pivot table', async
   ).toBeInTheDocument();
 });
 
+test('dashboard-bound session queries with dashboardId in the form data', async () => {
+  const setForceQuery = jest.fn();
+  const postChartFormData = jest.fn();
+  const updateQueryFormData = jest.fn();
+  const props = createProps({
+    actions: {
+      setForceQuery,
+      postChartFormData,
+      updateQueryFormData,
+    },
+    dashboardId: 7,
+    form_data: {
+      viz_type: VizType.Histogram,
+      datasource: '49__table',
+      slice_id: 318,
+    },
+  });
+  render(<ChartContainer {...props} />, { useRedux: true });
+
+  const cached = await screen.findByText('Cached');
+  await userEvent.click(cached);
+
+  expect(postChartFormData).toHaveBeenCalledTimes(1);
+  expect(postChartFormData.mock.calls[0][0]).toEqual(
+    expect.objectContaining({ slice_id: 318, dashboardId: 7 }),
+  );
+});
+
 test('the time range reason Retry shows loading while it retries', async () => {
   const props = createProps({
     timeRangeReason: 'Range is longer than 90 days.',

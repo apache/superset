@@ -389,7 +389,7 @@ def test_explore_caches_chart_id_for_access_revalidation(
         )
         with pytest.raises(TemporaryCacheAccessDeniedError):
             GetFormDataCommand(CommandParameters(key=key)).run()
-        access.assert_called_once_with(7, 42, DatasourceType.TABLE)
+        access.assert_called_once_with(7, 42, DatasourceType.TABLE, dashboard_id=None)
         chart_lookup.assert_called_once_with(42, skip_base_filter=True)
 
 

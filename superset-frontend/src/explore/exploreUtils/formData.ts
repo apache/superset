@@ -24,6 +24,7 @@ type Payload = {
   datasource_type: string;
   form_data: string;
   chart_id?: number;
+  dashboard_id?: number;
 };
 
 const assembleEndpoint = (key?: string, tabId?: string) => {
@@ -48,6 +49,14 @@ const assemblePayload = (
   };
 
   if (chartId) payload.chart_id = chartId;
+
+  // A dashboard-bound Explore session carries `dashboardId` in its form
+  // data; send it as its own field so the backend can bind the
+  // form-data store to that dashboard.
+  const dashboardId = Number(formData.dashboardId);
+  if (Number.isFinite(dashboardId) && dashboardId > 0) {
+    payload.dashboard_id = dashboardId;
+  }
 
   return payload;
 };

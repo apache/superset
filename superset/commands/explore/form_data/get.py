@@ -55,6 +55,11 @@ class GetFormDataCommand(BaseCommand, ABC):
                     state["datasource_id"],
                     state["chart_id"],
                     DatasourceType(state["datasource_type"]),
+                    dashboard_id=(
+                        self._cmd_params.dashboard_id
+                        if self._cmd_params.dashboard_id is not None
+                        else state.get("dashboard_id")
+                    ),
                 )
                 if self._refresh_timeout:
                     cache_manager.explore_form_data_cache.set(key, state)

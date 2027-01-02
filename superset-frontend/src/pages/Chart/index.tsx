@@ -136,10 +136,9 @@ const getDashboardContextFormData = (search: string) => {
       extraControls: {},
       ...(activeFilters && { activeFilters }),
     });
-    Object.assign(dashboardContextWithFilters, {
-      dashboardId,
-    });
-    return dashboardContextWithFilters;
+    // Spread rather than Object.assign so the returned type carries
+    // `dashboardId` alongside the form data.
+    return { ...dashboardContextWithFilters, dashboardId };
   }
   return null;
 };
@@ -166,6 +165,15 @@ export default function ExplorePage() {
       const generation = fetchGeneration.current;
       const exploreUrlParams = getParsedExploreURLParams(loc);
       const dashboardContextFormData = getDashboardContextFormData(loc.search);
+
+      // The dashboard context stored under the per-page id carries the
+      // real numeric dashboard id; send it as its own param so the
+      // backend can bind this bootstrap to that dashboard. The page id
+      // in the URL is a per-page nanoid, not the dashboard's id.
+      const dashboardId = dashboardContextFormData?.dashboardId;
+      if (isDefined(dashboardId)) {
+        exploreUrlParams.set(URL_PARAMS.dashboardId.name, String(dashboardId));
+      }
 
       // A superseded fetch and an aborted one are equally unusable: the abort
       // fires on unmount without touching `fetchGeneration`, so results must be
