@@ -95,10 +95,16 @@ const toAceAnnotation = (annotation: EditorAnnotation) => ({
 
 /**
  * Creates an EditorHandle implementation backed by an Ace editor instance.
+ *
+ * `flushPendingChange` delivers any document change the provider is still
+ * holding for its batched onChange. Methods that edit the document call it
+ * before returning, so a caller that edits and then reads consumer state
+ * (e.g. `editor.setValue(sql)` followed by running the query) sees the edit.
  */
 const createAceEditorHandle = (
   aceEditorRef: React.RefObject<AceEditor>,
   completionProviders: React.MutableRefObject<Map<string, CompletionProvider>>,
+  flushPendingChange: () => void,
 ): EditorHandle => ({
   focus: () => {
     aceEditorRef.current?.editor?.focus();
@@ -108,6 +114,7 @@ const createAceEditorHandle = (
 
   setValue: (value: string) => {
     aceEditorRef.current?.editor?.setValue(value, -1);
+    flushPendingChange();
   },
 
   getCursorPosition: (): Position => {
@@ -155,12 +162,14 @@ const createAceEditorHandle = (
 
   insertText: (text: string) => {
     aceEditorRef.current?.editor?.insert(text);
+    flushPendingChange();
   },
 
   executeCommand: (commandName: string) => {
     const editor = aceEditorRef.current?.editor;
     if (editor?.commands) {
       editor.commands.exec(commandName, editor, {});
+      flushPendingChange();
     }
   },
 
@@ -278,6 +287,60 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
       new Map(),
     );
 
+    // Ace emits one session change event per cursor while several cursors are
+    // active: a two-cursor keystroke produces an intermediate document value
+    // (first cursor applied) followed by the final one. Each emission is a
+    // candidate React state update; when React renders with an intermediate
+    // value while the editor already holds the final one, react-ace's
+    // componentDidUpdate sees getValue() !== props.value and calls
+    // editor.setValue() mid-keystroke, collapsing the multi-selection and
+    // moving a cursor to the document end. Buffer the latest value and flush
+    // once per task so only the final document value reaches the consumer.
+    // Edits made through the imperative handle flush before returning, since
+    // their callers expect consumer state to reflect the edit straight away.
+    const pendingValueRef = useRef<string | null>(null);
+    const flushScheduledRef = useRef(false);
+    const onChangeRef = useRef(onChange);
+
+    useEffect(() => {
+      onChangeRef.current = onChange;
+    }, [onChange]);
+
+    const flushPendingValue = useCallback(() => {
+      flushScheduledRef.current = false;
+      const pending = pendingValueRef.current;
+      pendingValueRef.current = null;
+      if (pending !== null) {
+        onChangeRef.current(pending);
+      }
+    }, []);
+
+    useEffect(
+      () => () => {
+        // A keystroke can be in flight when the editor unmounts (tab switch);
+        // deliver its value rather than dropping it silently.
+        if (flushScheduledRef.current) {
+          if (typeof queueMicrotask === 'function') {
+            queueMicrotask(flushPendingValue);
+          } else {
+            flushPendingValue();
+          }
+        }
+      },
+      [flushPendingValue],
+    );
+
+    const handleChange = useCallback(
+      (nextValue: string) => {
+        pendingValueRef.current = nextValue;
+        if (!flushScheduledRef.current) {
+          flushScheduledRef.current = true;
+          queueMicrotask(flushPendingValue);
+        }
+      },
+      [flushPendingValue],
+    );
+
     // Use refs to store latest callbacks to avoid stale closures in event listeners
     const onCursorPositionChangeRef = useRef(onCursorPositionChange);
     const onSelectionChangeRef = useRef(onSelectionChange);
@@ -293,8 +356,13 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
 
     // Create the handle (memoized to prevent recreation on every render)
     const handle = useMemo(
-      () => createAceEditorHandle(aceEditorRef, completionProviders),
-      [],
+      () =>
+        createAceEditorHandle(
+          aceEditorRef,
+          completionProviders,
+          flushPendingValue,
+        ),
+      [flushPendingValue],
     );
 
     // Expose handle via ref
@@ -361,12 +429,24 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
       [hotkeys, handle, onReady],
     );
 
-    // Handle blur
+    // Handle blur. A keystroke still buffered for the microtask flush is newer
+    // than the `value` prop, so deliver it first and hand onBlur that value.
     const handleBlur = useCallback(() => {
+      const latestValue = pendingValueRef.current ?? value;
+      flushPendingValue();
       if (onBlur) {
-        onBlur(value);
+        onBlur(latestValue);
       }
-    }, [onBlur, value]);
+    }, [flushPendingValue, onBlur, value]);
+
+    // Some edits move the cursor before changing the document (Backspace
+    // selects left, then removes), so a consumer re-render driven by the
+    // cursor event can land before the flush with a `value` prop that lacks
+    // the edit. Passing that stale value would make react-ace replace the
+    // document with it, then replace it again once the flush arrives, adding
+    // whole-document changes to the undo stack. While a value is buffered it
+    // is the editor's own latest document, so keep the controlled value on it.
+    const editorValue = pendingValueRef.current ?? value;
 
     // Get the appropriate editor component
     const EditorComponent = getEditorComponent(language);
@@ -382,8 +462,8 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
         ref={aceEditorRef as Ref<never>}
         name={id}
         mode={language}
-        value={value}
-        onChange={onChange}
+        value={editorValue}
+        onChange={handleChange}
         onBlur={handleBlur}
         onLoad={onEditorLoad}
         height={height}
