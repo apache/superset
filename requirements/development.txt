@@ -658,7 +658,7 @@ multidict==6.9.1
     #   yarl
 mysqlclient==2.3.2
     # via apache-superset
-nh3==0.3.7
+nh3==0.3.8
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
