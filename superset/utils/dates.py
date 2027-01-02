@@ -209,13 +209,32 @@ def is_valid_python_date_format(
     ) is not None and engine_spec.is_string_column_type(column_type)
 
 
+def _strftime_directives(fmt: str | None) -> list[str]:
+    """The directive letters in a strftime format, ignoring escaped percents."""
+    return re.findall(r"%[-_0^#:]*\d*[EO]?([a-zA-Z+])", (fmt or "").replace("%%", ""))
+
+
 def is_date_only_format(fmt: str | None) -> bool:
     """Recognize calendar-only strftime formats without time or epoch fields."""
-    directives = re.findall(
-        r"%[-_0^#:]*\d*[EO]?([a-zA-Z+])", (fmt or "").replace("%%", "")
-    )
+    directives = _strftime_directives(fmt)
     return bool(directives) and all(
         char in "aAbBdehjmuUwWxyYDCFgGV" for char in directives
+    )
+
+
+def is_day_resolution_format(fmt: str | None) -> bool:
+    """Whether a date-only format holds a whole day, the finest it can compare.
+
+    ``%Y-%m-%d`` and ``%F`` do; a month-only (``%Y-%m``), year-only (``%Y``),
+    month/year (``%m/%Y``) or week-only (``%G-W%V``) format compares coarser
+    than a day. Rounding an end bound up to the next day on the last day of
+    such a period would carry it into the next month, year or week and widen
+    a range that used to compare at the format's own resolution, so only
+    day-resolution formats round outward. ``%d``/``%e`` (day of month), ``%j``
+    (day of year), ``%D``, ``%F`` and ``%x`` each hold a day.
+    """
+    return is_date_only_format(fmt) and bool(
+        set(_strftime_directives(fmt)) & set("dejDFx")
     )
 
 
@@ -246,6 +265,63 @@ def normalize_time_bound(
             .replace(tzinfo=None)
         )
     return value - timedelta(hours=offset_hours)
+
+
+def round_date_bound(value: datetime, *, is_end: bool) -> datetime:
+    """Round a calendar-date bound outward to a whole day.
+
+    A DATE value carries no time of day, so a bound such as
+    ``2024-06-15T12:00:00`` cannot be compared as an instant against it.
+    Truncating both bounds to midnight drops the end bound's day from the
+    ``column < end`` comparison. Rounding the start bound down and the end
+    bound up instead keeps every day the range touches, and midnight bounds
+    are already whole days, so they pass through unchanged.
+
+    Callers pass naive wall-clock bounds (offset-aware bounds are resolved
+    to their calendar date first); an aware value rounds on its own
+    calendar date and keeps its tzinfo. An end bound on the last
+    representable day cannot round up past ``9999-12-31``, so it is
+    returned unchanged rather than overflowing.
+    """
+    midnight = value.replace(hour=0, minute=0, second=0, microsecond=0)
+    if is_end and value != midnight:
+        try:
+            return midnight + timedelta(days=1)
+        except OverflowError:
+            return value
+    return midnight
+
+
+def has_time_of_day(value: datetime | None) -> bool:
+    """Whether a bound carries a time of day rather than sitting at midnight."""
+    return value is not None and bool(
+        value.hour or value.minute or value.second or value.microsecond
+    )
+
+
+def round_date_bounds_outward(
+    start: datetime | None,
+    end: datetime | None,
+    *,
+    round_start: bool = True,
+    round_end: bool = True,
+) -> tuple[datetime | None, datetime | None]:
+    """Round a start/end pair outward to whole days, keeping ``None`` bounds.
+
+    A bound whose ``round_*`` flag is false passes through unchanged. The
+    chart and Jinja filters clear the flag for a bound that sat at midnight
+    before the dataset timezone or Hour Offset shifted it: that shift alone
+    must not widen a midnight range by a day, so such a bound renders
+    exactly as it did before whole-day rounding existed. The partition
+    mirror leaves both flags set, since rounding the adjusted bounds keeps
+    it at least as wide as the predicate it stands in for.
+    """
+    return (
+        round_date_bound(start, is_end=False)
+        if start is not None and round_start
+        else start,
+        round_date_bound(end, is_end=True) if end is not None and round_end else end,
+    )
 
 
 def _total_seconds(delta: timedelta) -> float:

@@ -82,7 +82,7 @@ def test_convert_dttm_midnight(
         (
             datetime(2026, 9, 20, 12),
             datetime(2026, 9, 22, 12),
-            ["2026-09-21", "2026-09-22"],
+            ["2026-09-20", "2026-09-21", "2026-09-22"],
         ),
     ],
 )
@@ -98,8 +98,8 @@ def test_time_filter_on_date_column(
     Test that a time filter on a DATE column stored as text returns the right days.
 
     The filter comes from ``get_time_filter``, as in a chart query. D1 is SQLite,
-    so both run on an in-memory SQLite database. Each day counts as its midnight,
-    as it would in a comparison of dates.
+    so both run on an in-memory SQLite database. DATE bounds round outward
+    to whole days, so a bound with a time of day keeps the day it touches.
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.models.core import Database
