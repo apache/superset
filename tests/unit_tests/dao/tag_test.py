@@ -15,7 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Any
+
 import pytest
+from pytest_mock import MockerFixture
+from sqlalchemy.orm import Session
 
 
 def test_user_favorite_tag(mocker):
@@ -38,27 +42,54 @@ def test_user_favorite_tag(mocker):
     assert mock_TagDAO.find_by_id().users_favorited == [mock_g.user]
 
 
-def test_remove_user_favorite_tag(mocker):
+@pytest.fixture
+def favorite_tag_setup(
+    session: Session, mocker: MockerFixture
+) -> tuple[Session, Any, Any]:
+    from superset import security_manager
+    from superset.tags.models import Tag, TagType
+
+    Tag.metadata.create_all(session.get_bind())
+    user = security_manager.user_model(
+        first_name="a", last_name="b", username="fav_user", email="fav@example.com"
+    )
+    tag = Tag(name="fav_tag", type=TagType.custom)
+    session.add_all([user, tag])
+    session.flush()
+    mocker.patch("superset.daos.tag.g", user=user)
+    return session, user, tag
+
+
+def _favorite_rows(session: Session, tag_id: int) -> int:
+    from superset.tags.models import user_favorite_tag_table
+
+    return len(
+        session.execute(
+            user_favorite_tag_table.select().where(
+                user_favorite_tag_table.c.tag_id == tag_id
+            )
+        ).fetchall()
+    )
+
+
+@pytest.mark.parametrize("existing_rows", [0, 1, 2])
+def test_remove_user_favorite_tag(
+    favorite_tag_setup: tuple[Session, Any, Any], existing_rows: int
+) -> None:
     from superset.daos.tag import TagDAO
+    from superset.tags.models import user_favorite_tag_table
 
-    # Mock the behavior of TagDAO and g
-    mock_TagDAO = mocker.patch("superset.daos.tag.TagDAO")  # noqa: N806
-    mock_tag = mocker.MagicMock(users_favorited=[])
-    mock_TagDAO.find_by_id.return_value = mock_tag
+    session, user, tag = favorite_tag_setup
+    if existing_rows:
+        session.execute(
+            user_favorite_tag_table.insert(),
+            [{"user_id": user.id, "tag_id": tag.id}] * existing_rows,
+        )
 
-    mock_g = mocker.patch("superset.daos.tag.g")  # Replace with the actual path to g
-    mock_user = mocker.MagicMock()
-    mock_g.user = mock_user
+    TagDAO.remove_user_favorite_tag(tag.id)
+    session.flush()
 
-    # Append the mock user to the tag's list of favorited users
-    mock_tag.users_favorited.append(mock_user)
-
-    # Call the function with a test tag_id
-    TagDAO.remove_user_favorite_tag(123)
-
-    mock_TagDAO.find_by_id.assert_called_once_with(123)
-
-    assert mock_user not in mock_tag.users_favorited
+    assert _favorite_rows(session, tag.id) == 0
 
 
 def test_remove_user_favorite_tag_no_user(mocker):
@@ -92,8 +123,7 @@ def test_remove_user_favorite_tag_exc_raise(mocker):
         "superset.daos.tag.g"
     )  # Replace with the actual path to g  # noqa: F841
 
-    # Test that exception is raised when commit fails
-    mock_session.commit.side_effect = Exception("DB Error")
+    mock_session.execute.side_effect = Exception("DB Error")
     with pytest.raises(Exception):  # noqa: B017, PT011
         TagDAO.remove_user_favorite_tag(1)
 
@@ -129,8 +159,7 @@ def test_user_favorite_tag_exc_raise(mocker):
         "superset.daos.tag.g"
     )  # Replace with the actual path to g  # noqa: F841
 
-    # Test that exception is raised when commit fails
-    mock_session.commit.side_effect = Exception("DB Error")
+    mock_session.execute.side_effect = Exception("DB Error")
     with pytest.raises(Exception):  # noqa: B017, PT011
         TagDAO.remove_user_favorite_tag(1)
 
