@@ -70,37 +70,6 @@ github:
   ghp_path: /
 
   protected_branches:
-    master:
-      required_status_checks:
-        # strict means "Require branches to be up to date before merging".
-        strict: false
-        # contexts are the names of checks that must pass
-        # unfortunately AFAICT for `matrix:` jobs, we have to itemize every
-        # combination here.
-        contexts:
-          - lint-check
-          - babel-extract
-          - check-hold-label
-          - dependency-review
-          - enforce-single-migration-head
-          - frontend-build
-          - playwright-tests-required
-          - pre-commit (current)
-          - test-mysql
-          - test-postgres-required
-          - test-postgres-hive
-          - test-postgres-presto
-          - test-sqlite
-          - unit-tests-required
-          - frontend-tests-required
-          - asf-allowlist-check
-
-      required_pull_request_reviews:
-        dismiss_stale_reviews: false
-        require_code_owner_reviews: true
-        required_approving_review_count: 1
-
-      required_signatures: false
     gh-pages:
       required_pull_request_reviews:
         dismiss_stale_reviews: false
@@ -109,20 +78,20 @@ github:
 
       required_signatures: false
 
-  # Repository rulesets, unlike classic branch protection, can be read without
-  # admin rights, so tools that audit the repository (OpenSSF / LFX Insights,
-  # OSPS-AC-03) can see that master is protected. This mirrors the classic
-  # `protected_branches.master` rules above, which can be removed once this
-  # ruleset is confirmed active; GitHub applies both in the meantime.
+  # master is protected by the ruleset below and has no `protected_branches`
+  # entry. Repository rulesets, unlike classic branch protection, can be read
+  # without admin rights, so tools that audit the repository (OpenSSF / LFX
+  # Insights, OSPS-AC-03) can see that master is protected.
   #
   # Raw payload syntax, so repository and organization admins (ASF Infra) can
   # bypass it only through a pull request, e.g. to merge a fix for a broken
-  # required check. bypass_mode `pull_request` keeps the deletion and
-  # non_fast_forward rules in force for admins, so they can't force-push to or
-  # delete master, matching the classic rule.
+  # required check. bypass_mode `pull_request` keeps every rule in force for
+  # them outside a pull request, so they can't push directly to, force-push to
+  # or delete master.
   #
-  # Keep required_status_checks in sync with `protected_branches.master` until
-  # that entry is removed. integration_id is left out because asfyaml sends it
+  # required_status_checks is the only list of required checks for master.
+  # Each context is the name of a check that must pass; `matrix:` jobs need one
+  # entry per combination. integration_id is left out because asfyaml sends it
   # to the API as a string, which GitHub rejects.
   rulesets:
     - name: "Protect master"

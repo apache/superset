@@ -28,13 +28,13 @@ This page covers what has to happen before a pull request can merge into `master
 
 ## What a merge needs
 
-Branch protection for `master` lives in [`.asf.yaml`](https://github.com/apache/superset/blob/master/.asf.yaml), which ASF Infra applies to the repository. A PR needs:
+Branch protection for `master` is the "Protect master" ruleset in [`.asf.yaml`](https://github.com/apache/superset/blob/master/.asf.yaml), which ASF Infra applies to the repository. A PR needs:
 
 - at least one approving review, including a code owner's where [`.github/CODEOWNERS`](https://github.com/apache/superset/blob/master/.github/CODEOWNERS) names one for a changed path;
 - every required status check passing (listed [below](#required-checks));
 - no label containing `hold` (see [Labels that block a merge](#labels-that-block-a-merge)).
 
-PRs are squash-merged; merge commits and rebase merges are turned off. The branch does not need to be up to date with `master` (`strict: false`), but the **Update branch** button is enabled if you want to bring it up to date.
+PRs are squash-merged; merge commits and rebase merges are turned off. The branch does not need to be up to date with `master` (`strict_required_status_checks_policy: false`), but the **Update branch** button is enabled if you want to bring it up to date.
 
 ## Labels that block a merge
 
@@ -86,7 +86,7 @@ A section on a wiki page can also list reviewers. The labeler requests their rev
 
 ## Required checks
 
-These are the required contexts in `.asf.yaml` and the workflows that report them:
+These are the required contexts in the `.asf.yaml` ruleset and the workflows that report them:
 
 | Check | Workflow |
 | --- | --- |
