@@ -10,6 +10,19 @@ name: Testcontainers
 # only PRs that actually touch this test suite or the workflow itself, so
 # unrelated PRs across the repo are never affected.
 #
+# On pull_request, compute-matrix narrows the matrix to the dialects whose
+# tests import a changed engine spec, directly or through the spec modules
+# and helpers they import (scripts/testcontainers_matrix.py): a change to
+# one engine runs that engine and the ones built on it, and a change to an
+# engine no suite imports runs none. A spec module the rest of the app
+# imports as it loads (exceptions.py, for one) runs them all. The suites
+# also load every spec module at run time (load_engine_specs), which the
+# selector does not follow: that path is left to the unit tests and the
+# nightly run. Shared files (this
+# workflow, the selector, pyproject.toml, requirements/, shared test
+# helpers) run the full matrix, as does any selector error. Nightly and
+# manual runs always run the full matrix.
+#
 # A matrix entry can set `nightly_only: true` to run only on the cron (or a
 # manual workflow_dispatch), never on pull_request -- for a dialect whose
 # image is too heavy (a multi-service cluster, a many-GB image, a slow
@@ -26,6 +39,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/testcontainers.yml"
+      - "scripts/testcontainers_matrix.py"
       - "tests/testcontainers/**"
       - "!tests/testcontainers/versioning/**"
       - "superset/db_engine_specs/**"
@@ -57,7 +71,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
-      include: ${{ steps.filter.outputs.include }}
+      include: ${{ steps.select.outputs.include || steps.filter.outputs.include }}
     steps:
       - name: Filter nightly-only dialects
         id: filter
@@ -104,9 +118,50 @@ jobs:
             include="$(jq -c '[.[] | select(.nightly_only != true)]' <<<"$FULL_MATRIX")"
           fi
           echo "include=${include}" >> "$GITHUB_OUTPUT"
+      # The merge commit GitHub builds for a pull request has the base tip as
+      # its first parent, so depth 2 is enough to diff the PR's changes.
+      # A failed checkout (no merge commit for a conflicted PR, a fetch
+      # error) must not fail this job, which would skip every dialect: the
+      # next step then finds no selector and runs the full matrix.
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # Parses the PR's engine spec and test files with `ast` (nothing is
+      # imported or run) and falls back to the full matrix on any error, so
+      # a broken selector costs runner time, never coverage. --no-renames
+      # lists a renamed file under its old name too: a renamed
+      # test_<dialect>.py still runs that dialect.
+      - name: Keep the dialects this pull request touches
+        id: select
+        if: github.event_name == 'pull_request'
+        env:
+          FULL_MATRIX: ${{ steps.filter.outputs.include }}
+        run: |
+          changed="${RUNNER_TEMP}/changed-files.txt"
+          if ! git diff --name-only --no-renames HEAD^1 HEAD > "$changed"; then
+            echo "::warning::Could not diff the pull request; running the full matrix."
+            : > "$changed"
+          fi
+          if ! include="$(python3 scripts/testcontainers_matrix.py --changed-files "$changed" 2> "${RUNNER_TEMP}/reason.txt")"; then
+            echo "full matrix: the selector exited with an error" >> "${RUNNER_TEMP}/reason.txt"
+            include="${FULL_MATRIX}"
+          fi
+          cat "${RUNNER_TEMP}/reason.txt"
+          {
+            echo "### Testcontainers dialects"
+            cat "${RUNNER_TEMP}/reason.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "include=${include}" >> "$GITHUB_OUTPUT"
 
   testcontainers:
     needs: [compute-matrix]
+    # An empty matrix is an error, and a PR whose engine changes no suite
+    # here loads has nothing to run.
+    if: needs.compute-matrix.outputs.include != '[]'
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false

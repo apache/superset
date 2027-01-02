@@ -22,7 +22,9 @@ Different sets of images are built and/or published at different times:
 - **Showtime pull request environments**: maintainer-triggered ephemeral
   environments publish images tagged like `pr-5252-a1b2c3d-ci`.
 - **Merges to the `master` branch** (`push`): published using commit-addressable
-  SHA tags and the `master` tag family.
+  SHA tags and the `master` tag family. When several commits merge while a
+  build is running or queued, only the newest one is built, so not every
+  commit on `master` has its own SHA tag.
 - **Merges to release branches** (`push`): built locally for validation only.
   Official release images are published by the release manager after a release
   vote completes and the release is signed off.

@@ -121,11 +121,15 @@ jobs:
       # "py311"/"py312" presets that logic protects. It runs last, and the
       # builds gate on `!cancelled()`, so a failure here doesn't hold back
       # the builds: the outputs above are already set.
+      # A push run that the freshness check found superseded builds nothing,
+      # so it skips the check too: while the queue is backed up, most master
+      # push runs end that way, and the check was most of their runner time.
+      # The run for the branch's newest commit still checks before it builds.
       - name: Setup supersetbot
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.freshness.outputs.is-current != 'false' }}
         uses: $/.github/actions/setup-supersetbot/
       - name: Assert generated docker build command
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.freshness.outputs.is-current != 'false' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
