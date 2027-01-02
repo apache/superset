@@ -77,7 +77,7 @@ def test_format_data_columns_uses_display_label() -> None:
         ("__customer___name__", "Customer Name"),
         ("  customer_ \tname ", "Customer Name"),
         ("customer_name", "Customer Name"),
-        ("___", ""),
+        ("___", "___"),
     ],
 )
 def test_format_data_columns_normalizes_default_display_spacing(

@@ -256,6 +256,7 @@ function ReportModal({
         await dispatch(
           editReport(currentReport.id, {
             ...commonFields,
+            active: report.active,
             creation_method: creationMethod,
             ...(currentUserSubjectId === undefined
               ? {}
