@@ -1020,3 +1020,34 @@ def test_sub_hour_time_grain_floors_pre_1970_timestamps(
         f"{epoch_seconds} - MOD(MOD({epoch_seconds}, {seconds}) + {seconds}, {seconds})"
         ") AS TIMESTAMP)"
     )
+
+
+@pytest.mark.parametrize(
+    ("parameters", "encrypted_extra"),
+    [
+        ({}, None),
+        ({}, {}),
+        ({}, {"access_token": "tok"}),
+        ({}, {"credentials_info": None}),
+        ({}, {"credentials_info": "{bad"}),
+        ({}, {"credentials_info": "[]"}),
+        ({}, {"credentials_info": ["not", "a", "dict"]}),
+        ({}, {"credentials_info": 123}),
+        ({}, {"credentials_info": {"project_id": ""}}),
+        ({}, {"credentials_info": {"project_id": 123}}),
+        ([], {"credentials_info": {"project_id": "my-proj"}}),
+        ({"query": "bad"}, {"credentials_info": {"project_id": "my-proj"}}),
+        ({}, "not-a-dict"),
+    ],
+)
+def test_build_sqlalchemy_uri_invalid_inputs(
+    parameters: object,
+    encrypted_extra: object,
+) -> None:
+    from marshmallow import ValidationError
+
+    with pytest.raises(ValidationError):
+        DatastoreEngineSpec.build_sqlalchemy_uri(
+            parameters,  # type: ignore[arg-type]
+            encrypted_extra,  # type: ignore[arg-type]
+        )
