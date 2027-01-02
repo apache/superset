@@ -9,6 +9,10 @@ on:
     # Not on ready_for_review: no job here skips drafts, and results stay
     # on the commit, so marking a draft ready has nothing to re-check.
     types: [synchronize, opened, reopened]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
   # Nightly full-tree sweep. Per-PR runs only lint changed files, so a change
   # that invalidates an untouched file (e.g. a type change that breaks an
   # importing test) can pass every PR yet leave master red. This catches that.
@@ -66,6 +70,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           # Lists this workflow's earlier push runs (needs `actions: read`).
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -107,6 +112,11 @@ jobs:
             # kernel's per-variable size limit and kill the step with
             # "Argument list too long" before bash even starts.
             base="$(git rev-parse HEAD^1 2>/dev/null || true)"
+          elif [ "${EVENT_NAME}" = "merge_group" ]; then
+            # The commit this queue entry was built on: the base branch plus
+            # every entry ahead in the queue. The diff from there is what
+            # this entry adds.
+            base="${MERGE_GROUP_BASE_SHA:-}"
           elif [ -n "${BEFORE_SHA:-}" ] && \
                [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
             base="${BEFORE_SHA}"

@@ -9,6 +9,10 @@ on:
     # Not on ready_for_review: no job here skips drafts, and results stay
     # on the commit, so marking a draft ready has nothing to re-check.
     types: [synchronize, opened, reopened]
+  # Merge queue builds. No effect until a merge queue is enabled for the
+  # branch: GitHub only sends this event for queue entries.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read

@@ -1,5 +1,5 @@
 name: Change Detector
-description: Detects file changes for pull request and push events
+description: Detects file changes for pull request, push and merge queue events
 inputs:
   token:
     description: GitHub token for authentication
