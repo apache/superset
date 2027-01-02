@@ -56,11 +56,18 @@ jobs:
   # change, so a regression from outside the group still shows up on master.
   # When a PR skips these legs, or they fail on a break the PR didn't make,
   # check the latest master run of this workflow.
+  # Both legs also run when `changes` itself failed: a broken detector runs
+  # the suites rather than letting the required checks pass unseen. A skipped
+  # `changes` (draft PRs) still skips both.
   test-postgres-presto:
     needs: changes
     if: >-
-      needs.changes.outputs.python == 'true' &&
-      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         (needs.changes.outputs.python == 'true' &&
+          (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')))
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -140,8 +147,12 @@ jobs:
     needs: changes
     # See test-postgres-presto.
     if: >-
-      needs.changes.outputs.python == 'true' &&
-      (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')
+      ${{
+        !cancelled() &&
+        (needs.changes.result == 'failure' ||
+         (needs.changes.outputs.python == 'true' &&
+          (github.event_name != 'pull_request' || needs.changes.outputs.db-engines == 'true')))
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
