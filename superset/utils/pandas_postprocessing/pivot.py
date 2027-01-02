@@ -274,6 +274,115 @@ def _fill_dimension_column(df: DataFrame, col: str, fill_value: str) -> None:
             df[col] = s.fillna(value=fill_value)
 
 
+def _add_marginal_totals(
+    df: DataFrame,
+    source: DataFrame,
+    index: list[str],
+    columns: Optional[list[str]],
+    aggregates: list[tuple[str, str, Any]],
+    margins_name: str,
+) -> DataFrame:
+    """Append margin row/column totals computed from the original input.
+
+    ``aggregates`` holds one ``(values column, metric name, aggfunc)``
+    triple per metric. Totals are aggregated per metric over the input
+    rows, so a NULL in one metric cannot remove a row from another
+    metric's totals. Delegating this to ``pivot_table(margins=True)``
+    cannot guarantee that: with ``dropna=True`` pandas excludes every
+    input row holding a NaN in any metric from the margin calculation,
+    and forcing ``dropna=False`` instead expands sparse multi-level
+    groupings into the Cartesian product of their levels. Computing the
+    margins separately leaves the detail pivot exactly as it would be
+    without margins.
+
+    The margin column is kept even when it is all-NaN: the caller asked
+    for totals, and dropping it would leave a margin row with no
+    matching column. ``metric_fill_value`` is not applied to margins,
+    matching ``pivot_table``.
+    """
+    if df.empty:
+        return df
+
+    aggfunc = {values_column: func for values_column, _, func in aggregates}
+    metric_of = {values_column: metric for values_column, metric, _ in aggregates}
+    row_totals = (
+        source.groupby(index, dropna=False, observed=False)
+        .agg(aggfunc)
+        .rename(columns=metric_of)
+        .reindex(df.index)
+    )
+    grand_totals = {
+        metric: source[values_column].agg(func)
+        for values_column, metric, func in aggregates
+    }
+
+    margin_column: dict[str, tuple[Any, ...]] = {}
+    if columns:
+        column_totals = (
+            source.groupby(columns, dropna=False, observed=False)
+            .agg(aggfunc)
+            .rename(columns=metric_of)
+        )
+        # Insert each metric's margin column after its last detail
+        # column, where pivot_table places it.
+        ordered_columns: list[Any] = []
+        for position, column in enumerate(df.columns):
+            ordered_columns.append(column)
+            metric = column[0]
+            next_metric = (
+                df.columns[position + 1][0] if position + 1 < len(df.columns) else None
+            )
+            if next_metric != metric:
+                margin_column[metric] = (
+                    metric,
+                    margins_name,
+                    *[""] * (len(columns) - 1),
+                )
+                ordered_columns.append(margin_column[metric])
+        for _values_column, metric, _aggfunc in aggregates:
+            if metric not in margin_column:
+                margin_column[metric] = (
+                    metric,
+                    margins_name,
+                    *[""] * (len(columns) - 1),
+                )
+                ordered_columns.append(margin_column[metric])
+        for metric, column in margin_column.items():
+            df[column] = row_totals[metric]
+        df = df[ordered_columns]
+    else:
+        column_totals = None
+
+    margin_values: dict[Any, Any] = {}
+    if columns and column_totals is not None:
+        for _values_column, metric, _aggfunc in aggregates:
+            detail_columns = [
+                column
+                for column in df.columns
+                if column[0] == metric and column != margin_column[metric]
+            ]
+            keys = [
+                column[1] if len(columns) == 1 else column[1:]
+                for column in detail_columns
+            ]
+            totals = column_totals.reindex(keys)[metric].tolist()
+            margin_values.update(zip(detail_columns, totals, strict=False))
+            margin_values[margin_column[metric]] = grand_totals[metric]
+    else:
+        margin_values = {column: grand_totals[column] for column in df.columns}
+    margin_row = [margin_values[column] for column in df.columns]
+    margin_key: Any = (
+        (margins_name, *[""] * (len(index) - 1)) if len(index) > 1 else margins_name
+    )
+    margin_frame = DataFrame([margin_row], columns=df.columns)
+    margin_frame.index = (
+        pd.MultiIndex.from_tuples([margin_key], names=df.index.names)
+        if isinstance(df.index, pd.MultiIndex)
+        else pd.Index([margin_key], name=df.index.name)
+    )
+    return pd.concat([df, margin_frame])
+
+
 @validate_column_args("index", "columns")
 def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
     df: DataFrame,
@@ -444,6 +553,11 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
     # the common case where no metric is entirely all-NaN.
     # https://github.com/apache/superset/issues/15956
     # https://github.com/pandas-dev/pandas/issues/18030
+    # The chart-data schema documents ``All`` as the default margin name,
+    # but pandas rejects ``margins_name=None`` instead of defaulting it.
+    margins_name = (
+        marginal_distribution_name if marginal_distribution_name is not None else "All"
+    )
     pivot_key_set: set[tuple[Any, ...]] = set()
     if not drop_missing_columns and columns:
         # Only the distinct combinations matter, so don't visit every row.
@@ -451,7 +565,14 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
             for metric in metric_names:
                 pivot_key_set.add((metric, *row[1:]))
     orig_columns_df = df[columns] if columns else None
+    source_df = df
 
+    # The detail pivot never asks pandas for margins: its margin
+    # calculation drops input rows holding a NaN in any metric when
+    # ``dropna=True``, shrinking the other metrics' totals, while
+    # ``dropna=False`` expands sparse multi-level groupings into their
+    # Cartesian product. Totals are appended from the input below
+    # instead, so the detail grouping is unchanged by enabling margins.
     df = df.pivot_table(
         values=list(aggfunc),
         index=index,
@@ -459,8 +580,7 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
         aggfunc=aggfunc,
         fill_value=metric_fill_value,
         dropna=drop_missing_columns,
-        margins=marginal_distributions,
-        margins_name=marginal_distribution_name,
+        margins=False,
     )
 
     if rename_map:
@@ -475,6 +595,43 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
         df = _restore_dropped_metric_columns(df, metric_names, orig_columns_df)
     elif pivot_key_set and not df.empty:
         df = df.drop(df.columns.difference(pivot_key_set), axis=PandasAxis.COLUMN)
+
+    if marginal_distributions and not df.empty:
+        # pivot_table refuses a margin name that already occurs in a
+        # grouping dimension; keep that guard so a genuine category is
+        # never silently overwritten by, or merged into, the totals.
+        for dimension in [*index, *(columns or [])]:
+            if source_df[dimension].eq(margins_name).any():
+                raise ValueError(f'Conflicting name "{margins_name}" in margins')
+        if not drop_missing_columns:
+            # ``dropna=False`` expands the row axis into the Cartesian
+            # product of the index levels, just as it does the columns
+            # filtered above. Keep only the index combinations present
+            # in the input so enabling margins does not invent rows.
+            observed = source_df[index].drop_duplicates()
+            observed_keys = (
+                list(observed.itertuples(index=False, name=None))
+                if len(index) > 1
+                else observed[index[0]].tolist()
+            )
+            df = df[df.index.isin(observed_keys)]
+        margin_source = source_df
+        if columns and drop_missing_columns:
+            # Rows whose column grouping is missing (only possible when
+            # ``column_fill_value=None``) contribute no detail column
+            # under ``dropna=True``, so they stay out of the totals too.
+            margin_source = source_df.dropna(subset=columns)
+        df = _add_marginal_totals(
+            df,
+            margin_source,
+            index,
+            columns,
+            [
+                (values_column, metric, aggfunc[values_column])
+                for values_column, metric in zip(aggfunc, metric_names, strict=True)
+            ],
+            margins_name,
+        )
 
     # Apply the ``show_values_as`` percent transform BEFORE the
     # ``combine_value_with_metric`` reshape, not after. The reshape below
