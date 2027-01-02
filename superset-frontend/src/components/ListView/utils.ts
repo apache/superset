@@ -107,11 +107,11 @@ function mergeCreateFilterValues(list: Filter[], updateObj: QueryFilterState) {
   });
 }
 
-// convert filters from UI objects to data objects
 /** False for the open end of a range that has only a start or only an end. */
 export const hasBound = (value: unknown): boolean =>
   value !== null && value !== undefined && value !== '';
 
+// convert filters from UI objects to data objects
 export function convertFilters(fts: InternalFilter[]): FilterValue[] {
   return fts
     .filter(
