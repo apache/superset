@@ -2567,6 +2567,28 @@ FAB_ADD_SECURITY_PERMISSION_VIEWS_VIEW = False
 FAB_API_KEY_ENABLED = False
 FAB_API_KEY_PREFIXES = ["sst_"]
 
+# Inactive users: the ``users.inactivity`` Celery task emails users who have
+# not used Superset for USER_INACTIVITY_DAYS and, if they still have not used
+# it after the longest of USER_INACTIVITY_NOTICE_DAYS, removes their access.
+# The task is not scheduled by default: add it to ``beat_schedule``. See the
+# "User Inactivity" admin documentation.
+# Days without a login, API key use or Action Log row. None disables the task.
+USER_INACTIVITY_DAYS: int | None = None
+# An email goes out this many days before the removal. The largest is the first
+# email and the grace period, and must be shorter than the above.
+USER_INACTIVITY_NOTICE_DAYS: list[int] = [14, 7, 1]
+# None deactivates the account. A role name keeps the account active with only
+# that role and no groups, so the user can log in and ask for access again. The
+# admin role and USER_INACTIVITY_EXCLUDED_ROLES are refused.
+USER_INACTIVITY_ROLE: str | None = None
+# When True the task only logs the user ids it would act on.
+USER_INACTIVITY_DRY_RUN: bool = True
+# The run changes nothing when more users than this would be emailed or changed.
+USER_INACTIVITY_MAX_PER_RUN: int = 10
+# Users holding one of these roles, directly or through a group, are reported
+# and never emailed or changed.
+USER_INACTIVITY_EXCLUDED_ROLES: list[str] = ["Admin"]
+
 # The link to a page containing common errors and their resolutions
 # It will be appended at the bottom of sql_lab errors.
 TROUBLESHOOTING_LINK = ""
