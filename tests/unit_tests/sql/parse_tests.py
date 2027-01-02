@@ -8775,6 +8775,129 @@ def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) ->
 
 
 @pytest.mark.parametrize(
+    "sql, engine",
+    [
+        pytest.param("COPY a TO STDOUT", "postgresql", id="copy-table-to"),
+        pytest.param("COPY a (x, y) TO STDOUT", "postgresql", id="copy-columns-to"),
+        pytest.param("COPY a TO 'out.csv'", "duckdb", id="copy-table-to-file"),
+        pytest.param(
+            "UNLOAD ('SELECT * FROM a WHERE s = ''v''') TO 's3://b/p' IAM_ROLE 'r'",
+            "redshift",
+            id="unload-query",
+        ),
+        pytest.param(
+            "unload ('select * from b join a on a.x = b.x') to 's3://b/p'",
+            "redshift",
+            id="unload-query-join",
+        ),
+        pytest.param(
+            "UNLOAD (SELECT * FROM a) TO 's3://b/p' WITH (format = 'PARQUET')",
+            "awsathena",
+            id="unload-unquoted-query",
+        ),
+        pytest.param(
+            "UNLOAD (WITH c AS (SELECT count(x) AS n FROM a) SELECT n FROM c) "
+            "TO 's3://b/p' WITH (format = 'PARQUET')",
+            "awsathena",
+            id="unload-unquoted-cte",
+        ),
+        pytest.param(
+            "UNLOAD (SELECT ')' AS p FROM a) TO 's3://b/p' WITH (format = 'JSON')",
+            "awsathena",
+            id="unload-unquoted-parenthesis-in-literal",
+        ),
+    ],
+)
+@pytest.mark.parametrize("method", [RLSMethod.AS_PREDICATE, RLSMethod.AS_SUBQUERY])
+def test_rls_opaque_read_with_rule(sql: str, engine: str, method: RLSMethod) -> None:
+    """
+    A table read with no query around it, which no predicate can be attached
+    to, is reported and refused when it has a rule.
+    """
+    statement = SQLStatement(sql, engine)
+    assert Table("a") in statement.opaque_reads
+    with pytest.raises(ValueError, match="no query to filter"):
+        statement.apply_rls(None, None, {Table("a"): [parse_one("r = 1")]}, method)
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        pytest.param("COPY a TO STDOUT", "postgresql", id="copy-table-to"),
+        pytest.param("COPY a FROM STDIN", "postgresql", id="copy-table-from"),
+        pytest.param(
+            "UNLOAD ('SELECT * FROM a') TO 's3://b/p' IAM_ROLE 'r'",
+            "redshift",
+            id="unload-query",
+        ),
+        pytest.param(
+            "UNLOAD (SELECT * FROM a) TO 's3://b/p' WITH (format = 'PARQUET')",
+            "awsathena",
+            id="unload-unquoted-query",
+        ),
+    ],
+)
+def test_rls_opaque_read_without_rule(sql: str, engine: str) -> None:
+    """
+    A statement whose tables carry no rule runs as written.
+    """
+    statement = SQLStatement(sql, engine)
+    assert not statement.apply_rls(
+        None,
+        None,
+        {Table("other"): [parse_one("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+    )
+    assert SQLStatement(sql, engine).format() == statement.format()
+
+
+def test_rls_opaque_reads_of_other_statements() -> None:
+    """
+    Tables read inside a query, or written by ``COPY ... FROM``, are not opaque.
+    """
+    assert SQLStatement("SELECT * FROM a", "postgresql").opaque_reads == set()
+    assert SQLStatement("COPY a FROM STDIN", "postgresql").opaque_reads == set()
+    assert (
+        SQLStatement("COPY (SELECT * FROM a) TO STDOUT", "postgresql").opaque_reads
+        == set()
+    )
+    assert KustoKQLStatement("foo | take 100", "kustokql").opaque_reads == set()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("UNLOAD foo TO 's3://b/p'", id="no-parenthesis"),
+        pytest.param("UNLOAD (a) TO 's3://b/p'", id="no-string-query"),
+        pytest.param("UNLOAD (a TO 's3://b/p'", id="unclosed-parenthesis"),
+        pytest.param("UNLOAD ('SELECT * FROM (') TO 's3://b/p'", id="unparsable"),
+    ],
+)
+def test_rls_opaque_reads_of_unload_without_a_query(sql: str) -> None:
+    """
+    An ``UNLOAD`` whose body is not a parsable quoted query reports no reads.
+    """
+    assert SQLStatement(sql, "redshift").opaque_reads == set()
+
+
+def test_rls_opaque_reads_of_unquoted_unload() -> None:
+    """
+    The query Athena writes without quotes reports the tables it reads, qualified
+    as written, and not its CTEs or the ``UNLOAD`` options.
+    """
+    statement = SQLStatement(
+        "UNLOAD (WITH c AS (SELECT x FROM s.a) SELECT * FROM c JOIN b ON c.x = b.x) "
+        "TO 's3://b/p' WITH (format = 'PARQUET')",
+        "awsathena",
+    )
+    assert statement.opaque_reads == {Table("a", "s"), Table("b")}
+    assert (
+        SQLStatement("UNLOAD (SELECT 1) TO 's3://b/p'", "awsathena").opaque_reads
+        == set()
+    )
+
+
+@pytest.mark.parametrize(
     "sql, table, expected",
     [
         (
