@@ -255,6 +255,46 @@ const seedSavedDashboardFilters = () => {
   localStorage.setItem('unrelated', 'kept');
 };
 
+// --- AbortError unhandledrejection suppression -----------------------------
+// Dashboard navigation cancels in-flight chart data requests via
+// AbortController, which some callsites leave as an unhandled rejection.
+// That gets reported by global error monitors (e.g. Sentry) as noise, so
+// initPreamble installs a window-level filter for it.
+
+test('suppresses an unhandledrejection whose reason is an AbortError', async () => {
+  mockGetBootstrapData.mockReturnValue(bootstrapData());
+
+  await runPreamble();
+
+  const abortError = Object.assign(new Error('The user aborted a request.'), {
+    name: 'AbortError',
+  });
+  const event = new Event('unhandledrejection', {
+    cancelable: true,
+  }) as PromiseRejectionEvent & { reason: unknown };
+  Object.defineProperty(event, 'reason', { value: abortError });
+
+  const wasNotCancelled = window.dispatchEvent(event);
+
+  expect(wasNotCancelled).toBe(false);
+});
+
+test('does not suppress an unhandledrejection for a non-abort error', async () => {
+  mockGetBootstrapData.mockReturnValue(bootstrapData());
+
+  await runPreamble();
+
+  const otherError = new Error('Something else went wrong');
+  const event = new Event('unhandledrejection', {
+    cancelable: true,
+  }) as PromiseRejectionEvent & { reason: unknown };
+  Object.defineProperty(event, 'reason', { value: otherError });
+
+  const wasNotCancelled = window.dispatchEvent(event);
+
+  expect(wasNotCancelled).toBe(true);
+});
+
 test("keeps only the signed-in user's saved dashboard filters", async () => {
   seedSavedDashboardFilters();
   mockGetBootstrapData.mockReturnValue({
