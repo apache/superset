@@ -146,6 +146,33 @@ Error: %(text)s
             text=__("Contact the report owner for error details."),
         )
 
+    @staticmethod
+    def _flatten_axis(axis: pd.Index) -> list[Any]:
+        return [
+            (
+                " ".join(str(name) for name in item).strip()
+                if isinstance(item, tuple)
+                else item
+            )
+            for item in axis
+        ]
+
+    @staticmethod
+    def _format_markdown_table(
+        df: pd.DataFrame, *, truncated: bool = False, disable_numparse: bool = False
+    ) -> str:
+        if disable_numparse and not df.empty:
+            columns = zip(*df.itertuples(name=None), strict=True)
+            tabulated = df.to_markdown(
+                disable_numparse=True,
+                colalign=[_column_alignment(cells) for cells in columns],
+            )
+        else:
+            tabulated = df.to_markdown()
+        tabulated = tabulated.replace("``", "`\u200b`")
+        suffix = "\n\n(table was truncated)" if truncated else ""
+        return f"```\n{tabulated}\n```{suffix}"
+
     def _get_body(self, content: NotificationContent) -> str:
         if content.text:
             return self._error_template(
@@ -161,24 +188,12 @@ Error: %(text)s
 
         # Embed data in the message (copy so we do not mutate shared embedded_data)
         df = content.embedded_data.copy()
+        if df.empty and len(df.columns) == 0:
+            return self._message_template(table="", content=content)
 
         # Flatten columns/index so they show up nicely in the table
-        df.columns = [
-            (
-                " ".join(str(name) for name in column).strip()
-                if isinstance(column, tuple)
-                else column
-            )
-            for column in df.columns
-        ]
-        df.index = [
-            (
-                " ".join(str(name) for name in index).strip()
-                if isinstance(index, tuple)
-                else index
-            )
-            for index in df.index
-        ]
+        df.columns = self._flatten_axis(df.columns)
+        df.index = self._flatten_axis(df.index)
 
         # Blank out nulls and drop the ".0" that Python adds to whole floats
         df = (
@@ -192,31 +207,25 @@ Error: %(text)s
         truncated_row = pd.DataFrame(
             [["..."] * len(df.columns)], columns=df.columns, index=["..."]
         )
+        last_fitting_table = "(table was too large to include)"
         for i in range(len(df) - 1):
             truncated_df = pd.concat([df[: i + 1], truncated_row])
-            tabulated = truncated_df.to_markdown()
-            table = f"```\n{tabulated}\n```\n\n(table was truncated)"
+            table = self._format_markdown_table(truncated_df, truncated=True)
             message = self._message_template(table=table, content=content)
             if len(message) > MAXIMUM_MESSAGE_SIZE:
-                # Decrement i and build a message that is under the limit
-                truncated_df = pd.concat([df[:i], truncated_row])
-                tabulated = truncated_df.to_markdown()
-                table = (
-                    f"```\n{tabulated}\n```\n\n(table was truncated)"
-                    if len(truncated_df) > 0
-                    else ""
-                )
+                table = last_fitting_table
                 break
+            last_fitting_table = table
 
         # Send full data
         else:
-            # tabulate would parse the cells as numbers and rewrite them, e.g.
-            # "1,234,567.80" as "1.23457e+06"
-            columns = zip(*df.itertuples(name=None), strict=True)
-            tabulated = df.to_markdown(
-                disable_numparse=True,
-                colalign=[_column_alignment(cells) for cells in columns],
+            table = self._format_markdown_table(
+                df, truncated=False, disable_numparse=True
             )
-            table = f"```\n{tabulated}\n```"
+            if (
+                len(self._message_template(table=table, content=content))
+                > MAXIMUM_MESSAGE_SIZE
+            ):
+                table = last_fitting_table
 
         return self._message_template(table=table, content=content)
