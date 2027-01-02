@@ -117,7 +117,7 @@ def test_resolve_auto_currency_prefers_cell_context_and_detects_mixed() -> None:
         is currency
     )
     # Blank or malformed entries alongside one valid code still resolve to
-    # that code, wherever they sit in the (unordered) context.
+    # that code, wherever they sit in the context.
     for context, expected in (
         (["", "USD"], "USD"),
         (["USD", ""], "USD"),
