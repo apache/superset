@@ -39,6 +39,7 @@ import {
   sanitizeSchema,
   buildUiSchema,
   getDynamicDependencies,
+  initializeAnyOptions,
   areDependenciesSatisfied,
   serializeDependencyValues,
   SCHEMA_REFRESH_DEBOUNCE_MS,
@@ -625,7 +626,10 @@ export default function useSemanticLayerConnect({
           }
         }
         if (Object.keys(cleared).length > 0) {
-          const data = { ...next.data, ...cleared };
+          const clearedData = { ...next.data, ...cleared };
+          const data = configSchema
+            ? initializeAnyOptions(configSchema, clearedData)
+            : clearedData;
           next = reduce(
             next,
             Actions.update('', () => data),
@@ -635,7 +639,7 @@ export default function useSemanticLayerConnect({
       if (isRecord(next.data)) formSnapshots.add(next.data);
       return next;
     },
-    [formSnapshots],
+    [formSnapshots, configSchema],
   );
 
   const handleFormChange = useCallback(
@@ -648,16 +652,23 @@ export default function useSemanticLayerConnect({
     }) => {
       // A notification queued by a dismissed form must not undo its reset.
       if (formSession !== formSessionRef.current) return;
+      const nextData =
+        !isEditMode && configSchema
+          ? initializeAnyOptions(configSchema, data)
+          : data;
       // A save error describes the values as they were; editing clears it.
-      if (lastFormDataRef.current && !isEqual(lastFormDataRef.current, data))
+      if (
+        lastFormDataRef.current &&
+        !isEqual(lastFormDataRef.current, nextData)
+      )
         setSaveError(null);
-      lastFormDataRef.current = data;
-      setFormData(data);
+      lastFormDataRef.current = nextData;
+      setFormData(nextData);
       errorsRef.current = errors ?? [];
       setHasErrors(errorsRef.current.length > 0);
-      maybeRefreshSchema(data);
+      maybeRefreshSchema(nextData);
     },
-    [maybeRefreshSchema, formSession],
+    [maybeRefreshSchema, formSession, configSchema, isEditMode],
   );
 
   return {
