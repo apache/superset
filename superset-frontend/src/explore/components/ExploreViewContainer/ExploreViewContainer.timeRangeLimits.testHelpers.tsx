@@ -354,7 +354,10 @@ export const state = ({
       chartStatus: queriesResponse ? 'rendered' : null,
     },
   },
-  user: { userId: 1 },
+  user: {
+    userId: 1,
+    roles: { Gamma: [['can_force_refresh', 'Superset']] },
+  },
   common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
   datasources: {},
   saveModal: { isVisible: false },
