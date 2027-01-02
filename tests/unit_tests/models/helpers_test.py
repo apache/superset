@@ -9862,3 +9862,450 @@ def test_get_sqla_query_reads_column_names_at_most_once(
     assert result.rejected_filter_columns == [
         col for col in filter_columns if col == "missing"
     ]
+
+
+def _make_resample_sqlite_table(
+    database: Database,
+    *,
+    with_row: bool = False,
+    extra: str | None = None,
+) -> SqlaTable:
+    """Create a SQLite-backed table for end-to-end resample query tests."""
+    from sqlalchemy import text
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    with database.get_sqla_engine() as engine, engine.begin() as conn:
+        conn.execute(
+            text("CREATE TABLE resample_events (ds TEXT, city TEXT, val REAL)")
+        )
+        if with_row:
+            conn.execute(
+                text(
+                    "INSERT INTO resample_events (ds, city, val) "
+                    "VALUES ('2024-01-02 00:00:00', 'NYC', 5.0)"
+                )
+            )
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="resample_events",
+        main_dttm_col="ds",
+        extra=extra,
+        columns=[
+            TableColumn(column_name="ds", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="city", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="total", expression="SUM(val)")],
+    )
+
+
+def test_get_query_result_resample_fill_time_range_empty_sql_result(
+    database: Database,
+) -> None:
+    """Zero-row SQL results with fill_time_range expand into daily buckets."""
+    import pandas as pd
+
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+    from superset.utils.core import DTTM_ALIAS
+
+    table = _make_resample_sqlite_table(database)
+    query_object = QueryObject(
+        datasource=table,
+        granularity="ds",
+        is_timeseries=True,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 5),
+        metrics=["total"],
+        post_processing=[
+            {
+                "operation": "pivot",
+                "options": {
+                    "index": [DTTM_ALIAS],
+                    "columns": [],
+                    "aggregates": {"total": {"operator": "mean"}},
+                },
+            },
+            {
+                "operation": "resample",
+                "options": {
+                    "rule": "1D",
+                    "method": "asfreq",
+                    "fill_value": 0,
+                    "fill_time_range": True,
+                },
+            },
+            {"operation": "flatten"},
+        ],
+    )
+
+    result = table.get_query_result(query_object)
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.sql_rowcount == 0
+    assert result.df[DTTM_ALIAS].tolist() == list(
+        pd.date_range("2024-01-01", "2024-01-04", freq="1D")
+    )
+    assert result.df["total"].tolist() == [0.0, 0.0, 0.0, 0.0]
+
+
+def test_get_query_result_resample_fill_time_range_empty_custom_fill_value(
+    database: Database,
+) -> None:
+    """A zero-row DatetimeIndex result respects the configured asfreq fill_value."""
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.helpers import QueryResult
+    from superset.utils.core import DTTM_ALIAS
+
+    table = SqlaTable(table_name="t", database=database)
+    empty_df = pd.DataFrame(
+        {"total": pd.Series([], dtype="float64")},
+        index=pd.DatetimeIndex([], name=DTTM_ALIAS),
+    )
+    query_object = QueryObject(
+        datasource=table,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 4),
+        metrics=["total"],
+        post_processing=[
+            {
+                "operation": "resample",
+                "options": {
+                    "rule": "1D",
+                    "method": "asfreq",
+                    "fill_value": 42,
+                    "fill_time_range": True,
+                },
+            }
+        ],
+    )
+
+    with patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=empty_df,
+            query="SELECT 1",
+            duration=timedelta(0),
+            status=QueryStatus.SUCCESS,
+        ),
+    ):
+        result = table.get_query_result(query_object)
+
+    assert result.df.index.equals(pd.date_range("2024-01-01", "2024-01-03", freq="1D"))
+    assert result.df["total"].tolist() == [42.0, 42.0, 42.0]
+
+
+@pytest.mark.parametrize(
+    "post_processing,pivot_cols",
+    [
+        (
+            [
+                {
+                    "operation": "resample",
+                    "options": {
+                        "rule": "1D",
+                        "method": "asfreq",
+                        "fill_value": 0,
+                        "fill_time_range": False,
+                    },
+                }
+            ],
+            [],
+        ),
+        (
+            [
+                {
+                    "operation": "rolling",
+                    "options": {
+                        "rolling_type": "mean",
+                        "window": 2,
+                        "min_periods": 1,
+                        "columns": {"total": "total"},
+                    },
+                }
+            ],
+            [],
+        ),
+        (
+            [
+                {
+                    "operation": "custom_empty_op",
+                    "options": {},
+                },
+                {
+                    "operation": "resample",
+                    "options": {
+                        "rule": "1D",
+                        "method": "asfreq",
+                        "fill_value": 0,
+                        "fill_time_range": True,
+                    },
+                },
+            ],
+            [],
+        ),
+        (
+            [
+                {
+                    "operation": "pivot",
+                    "options": {
+                        "index": ["__timestamp"],
+                        "columns": ["city"],
+                        "aggregates": {"total": {"operator": "mean"}},
+                    },
+                },
+                {
+                    "operation": "resample",
+                    "options": {
+                        "rule": "1D",
+                        "method": "asfreq",
+                        "fill_value": 0,
+                        "fill_time_range": True,
+                    },
+                },
+            ],
+            ["city"],
+        ),
+    ],
+)
+def test_get_query_result_empty_skips_non_fill_or_unsupported_pipelines(
+    app: Any,
+    database: Database,
+    post_processing: list[dict[str, Any] | None],
+    pivot_cols: list[str],
+) -> None:
+    """Ordinary empty queries and custom/unsupported ops keep empty behavior."""
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+
+    custom_called = False
+
+    def custom_empty_op(df: Any) -> Any:
+        nonlocal custom_called
+        custom_called = True
+        return df
+
+    table = _make_resample_sqlite_table(database)
+    query_object = QueryObject(
+        datasource=table,
+        granularity="ds",
+        is_timeseries=True,
+        columns=["__timestamp", *pivot_cols] if pivot_cols else [],
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 5),
+        metrics=["total"],
+        post_processing=post_processing,
+    )
+
+    with patch.dict(
+        app.config,
+        {"EXTRA_PANDAS_POSTPROCESSING_OPS": [custom_empty_op]},
+    ):
+        result = table.get_query_result(query_object)
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.df.empty
+    assert not custom_called
+
+
+def test_get_query_result_failed_empty_query_does_not_fill_resample(
+    database: Database,
+) -> None:
+    """A failed query must not synthesize time buckets even with fill_time_range."""
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.utils.core import DTTM_ALIAS
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="missing_resample_table",
+        main_dttm_col="ds",
+        columns=[TableColumn(column_name="ds", type="DATETIME", is_dttm=True)],
+        metrics=[SqlMetric(metric_name="total", expression="SUM(val)")],
+    )
+    query_object = QueryObject(
+        datasource=table,
+        granularity="ds",
+        is_timeseries=True,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 5),
+        metrics=["total"],
+        post_processing=[
+            {
+                "operation": "pivot",
+                "options": {
+                    "index": [DTTM_ALIAS],
+                    "columns": [],
+                    "aggregates": {"total": {"operator": "mean"}},
+                },
+            },
+            {
+                "operation": "resample",
+                "options": {
+                    "rule": "1D",
+                    "method": "asfreq",
+                    "fill_value": 0,
+                    "fill_time_range": True,
+                },
+            },
+            {"operation": "flatten"},
+        ],
+    )
+
+    result = table.get_query_result(query_object)
+
+    assert result.status == QueryStatus.FAILED
+    assert result.df.empty
+
+
+def test_get_query_result_resample_fill_time_range_empty_timezone_bounds(
+    database: Database,
+) -> None:
+    """Empty resample preserves dataset display timezone and exclusive upper bound."""
+    from datetime import timezone
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.utils.core import DTTM_ALIAS
+
+    table = _make_resample_sqlite_table(
+        database, extra='{"timezone": "America/New_York"}'
+    )
+    query_object = QueryObject(
+        datasource=table,
+        granularity="ds",
+        is_timeseries=True,
+        from_dttm=datetime(2024, 1, 1, 5, tzinfo=timezone.utc),
+        to_dttm=datetime(2024, 1, 5, 5, tzinfo=timezone.utc),
+        metrics=["total"],
+        post_processing=[
+            {
+                "operation": "pivot",
+                "options": {
+                    "index": [DTTM_ALIAS],
+                    "columns": [],
+                    "aggregates": {"total": {"operator": "mean"}},
+                },
+            },
+            {
+                "operation": "resample",
+                "options": {
+                    "rule": "1D",
+                    "method": "asfreq",
+                    "fill_value": 0,
+                    "fill_time_range": True,
+                },
+            },
+            {"operation": "flatten"},
+        ],
+    )
+
+    result = table.get_query_result(query_object)
+
+    assert result.df[DTTM_ALIAS].tolist() == list(
+        pd.date_range("2024-01-01", "2024-01-04", freq="1D")
+    )
+    assert result.df["total"].tolist() == [0.0, 0.0, 0.0, 0.0]
+
+
+def test_get_query_result_resample_fill_time_range_empty_validates_max_rows(
+    database: Database,
+) -> None:
+    """Empty resample path still enforces MAX_RESAMPLE_ROWS validation."""
+    from superset.common.query_object import QueryObject
+    from superset.exceptions import QueryObjectValidationError
+    from superset.utils.core import DTTM_ALIAS
+
+    table = _make_resample_sqlite_table(database)
+    query_object = QueryObject(
+        datasource=table,
+        granularity="ds",
+        is_timeseries=True,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 2, 1),
+        metrics=["total"],
+        post_processing=[
+            {
+                "operation": "pivot",
+                "options": {
+                    "index": [DTTM_ALIAS],
+                    "columns": [],
+                    "aggregates": {"total": {"operator": "mean"}},
+                },
+            },
+            {
+                "operation": "resample",
+                "options": {
+                    "rule": "1s",
+                    "method": "asfreq",
+                    "fill_value": 0,
+                    "fill_time_range": True,
+                },
+            },
+            {"operation": "flatten"},
+        ],
+    )
+
+    with pytest.raises(QueryObjectValidationError):
+        table.get_query_result(query_object)
+
+
+def test_get_query_result_resample_fill_time_range_non_empty_unchanged(
+    database: Database,
+) -> None:
+    """Non-empty query results keep existing fill_time_range resample behavior."""
+    import pandas as pd
+
+    from superset.common.db_query_status import QueryStatus
+    from superset.common.query_object import QueryObject
+    from superset.utils.core import DTTM_ALIAS
+
+    table = _make_resample_sqlite_table(database, with_row=True)
+    query_object = QueryObject(
+        datasource=table,
+        granularity="ds",
+        is_timeseries=True,
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 1, 5),
+        metrics=["total"],
+        post_processing=[
+            {
+                "operation": "pivot",
+                "options": {
+                    "index": [DTTM_ALIAS],
+                    "columns": [],
+                    "aggregates": {"total": {"operator": "mean"}},
+                },
+            },
+            {
+                "operation": "resample",
+                "options": {
+                    "rule": "1D",
+                    "method": "asfreq",
+                    "fill_value": 0,
+                    "fill_time_range": True,
+                },
+            },
+            {"operation": "flatten"},
+        ],
+    )
+
+    result = table.get_query_result(query_object)
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.df[DTTM_ALIAS].tolist() == list(
+        pd.date_range("2024-01-01", "2024-01-04", freq="1D")
+    )
+    assert result.df["total"].tolist() == [0.0, 5.0, 0.0, 0.0]

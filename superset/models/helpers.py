@@ -2459,6 +2459,82 @@ def _epoch_value(dttm: datetime, units_per_second: int) -> int:
     )
 
 
+_EMPTY_RESAMPLE_FOLLOWUP_OPS = frozenset(
+    {
+        "rolling",
+        "cum",
+        "diff",
+        "contribution",
+        "rename",
+        "sort",
+        "select",
+        "flatten",
+    }
+)
+
+
+def _is_supported_pre_resample_step(
+    operation: Any,
+    options: dict[str, Any],
+    *,
+    has_datetime_index: bool,
+    saw_pivot: bool,
+) -> tuple[bool, bool, bool]:
+    """Validate one pre-resample step and return ``(ok, saw_pivot, saw_resample)``."""
+    if operation == "pivot" and not saw_pivot:
+        # Dynamic category breakdown columns cannot be enumerated from zero rows.
+        return (not options.get("columns"), True, False)
+    if operation == "resample" and bool(options.get("fill_time_range")):
+        return (saw_pivot or has_datetime_index, saw_pivot, True)
+    return (False, saw_pivot, False)
+
+
+def _can_fill_empty_resample_time_range(
+    query_object: QueryObject,
+    df: pd.DataFrame,
+) -> bool:
+    """
+    Return whether an empty successful query should run resample time-range filling.
+
+    Restricts empty-frame post-processing to requests that have column schema
+    or a ``DatetimeIndex``, no time offsets, an optional ``pivot`` without
+    dynamic breakdown columns, a ``resample`` operation with ``fill_time_range``
+    enabled, and only safe built-in timeseries follow-up operations.
+    """
+    if not query_object.post_processing or query_object.time_offsets:
+        return False
+    has_datetime_index = isinstance(df.index, pd.DatetimeIndex)
+    if df.columns.empty and not has_datetime_index:
+        return False
+
+    saw_fill_resample = False
+    saw_pivot = False
+    for post_process in query_object.post_processing:
+        if not isinstance(post_process, dict):
+            return False
+        raw_options = post_process.get("options", {})
+        options = {} if raw_options is None else raw_options
+        if not isinstance(options, dict):
+            return False
+
+        operation = post_process.get("operation")
+        if saw_fill_resample:
+            if operation not in _EMPTY_RESAMPLE_FOLLOWUP_OPS:
+                return False
+            continue
+
+        ok, saw_pivot, saw_fill_resample = _is_supported_pre_resample_step(
+            operation,
+            options,
+            has_datetime_index=has_datetime_index,
+            saw_pivot=saw_pivot,
+        )
+        if not ok:
+            return False
+
+    return saw_fill_resample
+
+
 class ExploreMixin:  # pylint: disable=too-many-public-methods
     """
     Allows any flask_appbuilder.Model (Query, Table, etc.)
@@ -3611,9 +3687,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         result = self.query(query_object.to_dict())
         query = result.query + ";\n\n" if result.query else ""
 
-        # Process the dataframe if not empty
+        # Process non-empty results, or successful empty time-series results
+        # whose resample operation requests fill_time_range expansion.
         df = result.df
-        if not df.empty:
+        if not df.empty or (
+            result.status == QueryStatus.SUCCESS
+            and _can_fill_empty_resample_time_range(query_object, df)
+        ):
             # Normalize datetime columns and metrics
             with timed("datasource.query.normalize"):
                 df = self.normalize_df(
