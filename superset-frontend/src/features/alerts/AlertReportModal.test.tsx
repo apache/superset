@@ -816,7 +816,7 @@ test('renders screenshot options when dashboard is selected', async () => {
     screen.getByRole('combobox', { name: /select content type/i }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole('combobox', { name: /dashboard/i }),
+    screen.getByRole('combobox', { name: /^dashboard(: |$)/i }),
   ).toBeInTheDocument();
   expect(screen.getByRole('spinbutton')).toBeInTheDocument();
   expect(
@@ -836,7 +836,7 @@ test('renders tab selection when Dashboard is selected', async () => {
     screen.getByRole('combobox', { name: /select content type/i }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole('combobox', { name: /dashboard/i }),
+    screen.getByRole('combobox', { name: /^dashboard(: |$)/i }),
   ).toBeInTheDocument();
   expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
 });
@@ -851,7 +851,7 @@ test('changes to content options when chart is selected', async () => {
     name: /select content type/i,
   });
   await comboboxSelect(contentTypeSelector, 'Chart', () =>
-    screen.getByRole('combobox', { name: /chart/i }),
+    screen.getByRole('combobox', { name: /^chart(: |$)/i }),
   );
   expect(
     screen.getByRole('combobox', {
@@ -1460,7 +1460,7 @@ test('dashboard switching resets tab and filter selections', async () => {
 
   // Switch to "Other Dashboard"
   const dashboardSelect = screen.getByRole('combobox', {
-    name: /dashboard/i,
+    name: /^dashboard(: |$)/i,
   });
   // Open the async dashboard select, wait for the options to load, then click
   // "Other Dashboard". Opening the AsyncSelect triggers an async fetch of the
@@ -1667,7 +1667,7 @@ test('switching content type to chart hides tab and filter sections', async () =
     name: /select content type/i,
   });
   await comboboxSelect(contentTypeSelector, 'Chart', () =>
-    screen.getByRole('combobox', { name: /chart/i }),
+    screen.getByRole('combobox', { name: /^chart(: |$)/i }),
   );
 
   // Tab and filter sections should be hidden
@@ -2051,7 +2051,7 @@ test('create mode submits POST and calls onAdd with response', async () => {
 
   // Select a chart from the chart combobox
   const chartSelect = await screen.findByRole('combobox', {
-    name: /chart/i,
+    name: /^chart(: |$)/i,
   });
   await userEvent.type(chartSelect, 'table');
   const tableChart = await screen.findByText('table chart');
@@ -2133,10 +2133,10 @@ test('create mode defaults to dashboard content type with chart null', async () 
 
   // Dashboard selector should be rendered (not chart selector)
   expect(
-    screen.getByRole('combobox', { name: /dashboard/i }),
+    screen.getByRole('combobox', { name: /^dashboard(: |$)/i }),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('combobox', { name: /chart/i }),
+    screen.queryByRole('combobox', { name: /^chart(: |$)/i }),
   ).not.toBeInTheDocument();
 });
 
@@ -4710,7 +4710,7 @@ test('Run As fields default to the current user for admins on new alerts', async
   ).toBeInTheDocument();
   await userEvent.click(screen.getByTestId('alert-condition-panel'));
   expect(
-    screen.getByRole('combobox', { name: 'Run alert query as type' }),
+    screen.getByRole('combobox', { name: /^Run alert query as type(: |$)/ }),
   ).toBeEnabled();
 });
 
@@ -4725,13 +4725,13 @@ test('non-admins cannot search for users or choose executor rules', async () => 
     await screen.findByText('Content and permissions'),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('combobox', { name: 'Run as type' }),
+    screen.queryByRole('combobox', { name: /^Run as type(: |$)/ }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('combobox', { name: /^run as:/i }),
   ).not.toBeInTheDocument();
   expect(
-    screen.queryByRole('combobox', { name: 'Run alert query as type' }),
+    screen.queryByRole('combobox', { name: /^Run alert query as type(: |$)/ }),
   ).not.toBeInTheDocument();
 });
 
@@ -4779,7 +4779,7 @@ test('admins can return a specific user to the application default', async () =>
 
   await userEvent.click(screen.getByTestId('contents-panel'));
   const typePicker = await screen.findByRole('combobox', {
-    name: 'Run as type',
+    name: /^Run as type(: |$)/,
   });
   expect(
     within(screen.getByTestId('run-as-field')).getByText('Specific user'),
@@ -4811,7 +4811,7 @@ test('alerts toggle attachment controls and restore their selected format', asyn
   await userEvent.click(await screen.findByText('Send as PDF'));
   await userEvent.click(toggle);
   expect(
-    screen.queryByRole('combobox', { name: 'Select content type' }),
+    screen.queryByRole('combobox', { name: /^Select content type(: |$)/ }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('combobox', { name: /select format/i }),
@@ -4827,7 +4827,7 @@ test('admins can choose only a specific user or application default', async () =
   });
   await userEvent.click(screen.getByTestId('contents-panel'));
   const typePicker = await screen.findByRole('combobox', {
-    name: 'Run as type',
+    name: /^Run as type(: |$)/,
   });
   await userEvent.click(typePicker);
   expect(await screen.findAllByText('Specific user')).not.toHaveLength(0);
@@ -4927,7 +4927,7 @@ test('an alert without an asset can save only while attachments are off', async 
   const toggle = screen.getByRole('switch', { name: 'Include attachment' });
   expect(toggle).not.toBeChecked();
   expect(
-    screen.queryByRole('combobox', { name: 'Select content type' }),
+    screen.queryByRole('combobox', { name: /^Select content type(: |$)/ }),
   ).not.toBeInTheDocument();
   await userEvent.click(toggle);
   await waitFor(() =>
@@ -4977,7 +4977,7 @@ test('an attachment-free alert cannot select a missing content executor', async 
 
   await userEvent.click(screen.getByTestId('contents-panel'));
   const typePicker = await screen.findByRole('combobox', {
-    name: 'Run as type',
+    name: /^Run as type(: |$)/,
   });
   await userEvent.click(typePicker);
   await userEvent.click(await screen.findByText('Specific user'));
@@ -4997,7 +4997,7 @@ test('reports always show content controls without an attachment toggle', async 
     screen.queryByRole('switch', { name: 'Include attachment' }),
   ).not.toBeInTheDocument();
   expect(
-    screen.getByRole('combobox', { name: 'Select content type' }),
+    screen.getByRole('combobox', { name: /^Select content type(: |$)/ }),
   ).toBeInTheDocument();
 });
 
@@ -5023,7 +5023,7 @@ test('global attachment policy hides both the alert toggle and attachment contro
       screen.queryByRole('switch', { name: 'Include attachment' }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('combobox', { name: 'Select content type' }),
+      screen.queryByRole('combobox', { name: /^Select content type(: |$)/ }),
     ).not.toBeInTheDocument();
     expect(
       screen.getByRole('checkbox', {
@@ -5087,7 +5087,7 @@ test('Changing the first Teams method preserves the following destination', asyn
       await screen.findByText('Finance (Bot installation required)'),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByRole('combobox', { name: 'Teams destination' }),
+      screen.getAllByRole('combobox', { name: /^Teams destination(: |$)/ }),
     ).toHaveLength(2);
     expect(
       screen.getByText(/Add another notification method/i),
@@ -5293,7 +5293,7 @@ test('Teams unavailable saved keys can be replaced without losing inactive state
       await screen.findByText('removed-key (Unavailable)'),
     ).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole('combobox', { name: 'Teams destination' }),
+      screen.getByRole('combobox', { name: /^Teams destination(: |$)/ }),
     );
     await userEvent.click(
       await screen.findByText('Operations (Bot installation required)'),
@@ -5356,7 +5356,7 @@ test('Teams saved recipients stay visible and replaceable when the optional SDK 
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('combobox', { name: 'Teams destination' }),
+      screen.getByRole('combobox', { name: /^Teams destination(: |$)/ }),
     ).toBeDisabled();
     const save = screen.getByRole('button', { name: /save/i });
     await waitFor(() => expect(save).toBeEnabled());
@@ -5371,7 +5371,7 @@ test('Teams saved recipients stay visible and replaceable when the optional SDK 
     );
     await userEvent.click(await screen.findByText('Email'));
     expect(
-      screen.queryByRole('combobox', { name: 'Teams destination' }),
+      screen.queryByRole('combobox', { name: /^Teams destination(: |$)/ }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText('ops (Unavailable)')).not.toBeInTheDocument();
   } finally {
@@ -5438,7 +5438,7 @@ test.each(['PNG', 'CSV'])(
       );
       await userEvent.click(await screen.findByText('Teams'));
       await userEvent.click(
-        screen.getByRole('combobox', { name: 'Teams destination' }),
+        screen.getByRole('combobox', { name: /^Teams destination(: |$)/ }),
       );
       await userEvent.click(await screen.findByText('Operations'));
       await waitFor(() =>
@@ -5508,7 +5508,7 @@ test('A blank Teams destination blocks saving alongside a valid Email recipient'
       }),
     );
     const destination = await screen.findByRole('combobox', {
-      name: 'Teams destination',
+      name: /^Teams destination(: |$)/,
     });
     await waitFor(() => expect(save).toBeDisabled());
     await userEvent.click(destination);
@@ -5583,7 +5583,7 @@ test('dashboard picker marks drafts without marking published dashboards', async
   });
   await userEvent.click(screen.getByTestId('contents-panel'));
   await userEvent.click(
-    await screen.findByRole('combobox', { name: /dashboard/i }),
+    await screen.findByRole('combobox', { name: /^dashboard(: |$)/i }),
   );
   await waitFor(() =>
     expect(screen.getByText('Unpublished example (Draft)')).toBeVisible(),
@@ -5911,7 +5911,9 @@ test('with limits on, the report time range picker hides No filter and shows the
     expect(
       await screen.findByText('Limit on this dashboard: up to 365 days'),
     ).toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Range type' }));
+    fireEvent.mouseDown(
+      screen.getByRole('combobox', { name: /^Range type(: |$)/ }),
+    );
     expect(
       screen.queryByRole('option', { name: 'No filter' }),
     ).not.toBeInTheDocument();
@@ -5974,7 +5976,7 @@ test.each(['off', 'on without a rule'])(
 
       await userEvent.click(await screen.findByTestId('time-range-trigger'));
       fireEvent.mouseDown(
-        await screen.findByRole('combobox', { name: 'Range type' }),
+        await screen.findByRole('combobox', { name: /^Range type(: |$)/ }),
       );
       expect(
         await screen.findByRole('option', { name: 'No filter' }),
@@ -6240,7 +6242,7 @@ test('a dashboard alert with both flags on keeps the plain time range picker', a
 
     await userEvent.click(await screen.findByTestId('time-range-trigger'));
     fireEvent.mouseDown(
-      await screen.findByRole('combobox', { name: 'Range type' }),
+      await screen.findByRole('combobox', { name: /^Range type(: |$)/ }),
     );
     expect(
       await screen.findByRole('option', { name: 'No filter' }),
@@ -6271,7 +6273,7 @@ test.each([
 
     await userEvent.click(await screen.findByTestId('time-range-trigger'));
     const rangeType = await screen.findByRole('combobox', {
-      name: 'Range type',
+      name: /^Range type(: |$)/,
     });
     fireEvent.mouseDown(rangeType);
     await userEvent.click(await screen.findByRole('option', { name: 'Last' }));
