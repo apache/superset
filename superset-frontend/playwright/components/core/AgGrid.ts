@@ -71,6 +71,16 @@ export class AgGrid {
   }
 
   /**
+   * Get a data cell by row index (0-based) and column ID.
+   * Pinned row numbers can be in a separate row container.
+   */
+  getCellByColumnId(row: number, columnId: string): Locator {
+    return this.locator
+      .locator(`${AG_GRID_SELECTORS.BODY_ROW}[row-index="${row}"]`)
+      .locator(`${AG_GRID_SELECTORS.CELL}[col-id=${JSON.stringify(columnId)}]`);
+  }
+
+  /**
    * Get cell text at a specific row and column index (0-based)
    */
   async getCellText(row: number, col: number): Promise<string> {

@@ -641,9 +641,15 @@ restriction: it never grants a permission that the creating user does not
 already have through Superset RBAC. Write scopes also cover update and delete
 operations for that resource; `superset:sqllab:write` covers SQL execution.
 
-Keys created without scopes retain legacy RBAC-only behavior. The scoped-key
-restrictions described here are enforced by the MCP server; regular REST API
-routes continue to apply their existing Superset RBAC checks.
+Leaving scopes empty adds no per-tool scope restrictions. MCP checks role
+permissions unless `MCP_RBAC_ENABLED` is off. With the default auth factory
+and a nonempty
+[`MCP_REQUIRED_SCOPES`](../configuration/mcp-server.mdx#scoped-access), the
+MCP server rejects any key missing a required scope (HTTP 403), including a
+key without scopes, whether or not `MCP_AUTH_ENABLED` is on. For example, select `superset:dashboard:read` if the
+server requires that scope. The dialog does not offer general scopes such
+as `superset:read`. REST API routes continue to apply Superset RBAC and
+ignore MCP scopes.
 
 #### Use Cases
 
@@ -970,6 +976,11 @@ Flask-Session offers multiple backend session interfaces for Flask. See the
 [production hardening guide](/admin-docs/security/securing_superset#session-management-security-critical)
 for a complete Redis example.
 
+With `SESSION_TYPE = "sqlalchemy"`, the sessions are stored in the `sessions` table of the metadata
+database. Superset creates this table at startup if it doesn't exist, not in a database migration.
+Each Superset process uses a second connection pool for the sessions, with the same
+`SQLALCHEMY_ENGINE_OPTIONS` as the main one.
+
 #### Disabling an account ends its sessions
 
 When an account is disabled, for example by clearing **Is active?** in the user list or setting
@@ -1062,8 +1073,9 @@ These rules apply to passwords stored in Superset's metadata database:
   self-service change, an admin editing a user's password, and the
   `superset fab reset-password` command above. Every session for that account
   that signed in before the change is signed out on its next request. This
-  applies to browser (cookie) sessions only: API access tokens and API keys that
-  were already issued are not revoked.
+  applies to browser (cookie) sessions, JWT access and refresh tokens, API keys,
+  and MCP bearer tokens: credentials issued before the change are refused on
+  their next request.
 - **Ending a user's sessions without changing the password**: an admin can call
   `DELETE /api/v1/security/users/<pk>/sessions`. It needs the same permission as
   editing users through that API, leaves the account active, and records a
@@ -1148,6 +1160,17 @@ this warning using the `CONTENT_SECURITY_POLICY_WARNING` key in `config.py`.
   ```
 
   See [Map tiles](/admin-docs/configuration/map-tiles#vector-tiles) for the full setup.
+
+- Handlebars charts turn each template into a JavaScript function in the browser, which needs
+  `'unsafe-eval'` in `script-src`. The default `TALISMAN_CONFIG` leaves it out, so on a default
+  install these charts show an error saying the Content Security Policy blocked rendering, in
+  place of their content. A CSP applies to every page it is sent with, so adding the keyword
+  allows `eval()` and similar calls across all of Superset, not only in Handlebars charts.
+  Add it only if you accept that for the whole site:
+
+  ```
+  script-src 'self' 'strict-dynamic' 'unsafe-eval'
+  ```
 
 - Other CSP directives default to `'self'` to limit content to the same origin as the Superset server.
 

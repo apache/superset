@@ -25,10 +25,12 @@ import {
   StyledBulkActionsContainer,
   StyledHelperText,
   StyledLoadingText,
+  StyledNewOptionBadge,
   StyledSpin,
 } from './styles';
 import { Button } from '../Button';
 import {
+  AntdProps,
   CustomLabeledValue,
   RawValue,
   SelectOptionsType,
@@ -313,6 +315,19 @@ export const getSuffixIcon = (
   }
   return <Icons.DownOutlined iconSize="s" aria-label="down" />;
 };
+
+/** Renders a dropdown option, with a badge on the ones typed in by the user. */
+export const renderOption: NonNullable<AntdProps['optionRender']> = option =>
+  isNewOption(option.data) || isNewOption(option) ? (
+    <>
+      {option.label || option.value}
+      <StyledNewOptionBadge data-test="new-option-badge">
+        {t('New')}
+      </StyledNewOptionBadge>
+    </>
+  ) : (
+    option.label || option.value
+  );
 
 export const dropDownRenderHelper = (
   originNode: ReactElement & { ref?: RefObject<HTMLElement> },

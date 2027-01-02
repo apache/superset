@@ -29,7 +29,11 @@ from superset.commands.database.uploaders.columnar_reader import (
     ColumnarReader,
     ColumnarReaderOptions,
 )
-from tests.unit_tests.fixtures.common import create_columnar_file
+from tests.unit_tests.fixtures.common import (
+    create_columnar_file,
+    make_zip_with_bad_directory_offset,
+    make_zip_with_bad_utf8_name,
+)
 
 COLUMNAR_DATA: dict[str, list[Any]] = {
     "Name": ["name1", "name2", "name3"],
@@ -361,27 +365,48 @@ def _make_encrypted_zip() -> io.BytesIO:
     return io.BytesIO(bytes(raw))
 
 
-@pytest.mark.parametrize("make_zip", [_make_corrupt_deflate_zip, _make_encrypted_zip])
+def _make_bad_directory_offset_zip() -> io.BytesIO:
+    return io.BytesIO(make_zip_with_bad_directory_offset())
+
+
+def _make_bad_utf8_name_zip() -> io.BytesIO:
+    return io.BytesIO(make_zip_with_bad_utf8_name())
+
+
+UNREADABLE_ZIPS = pytest.mark.parametrize(
+    "make_zip",
+    [
+        _make_corrupt_deflate_zip,
+        _make_encrypted_zip,
+        _make_bad_directory_offset_zip,
+        _make_bad_utf8_name_zip,
+    ],
+    ids=["corrupt-deflate", "encrypted", "bad-directory-offset", "bad-utf8-name"],
+)
+
+
+@UNREADABLE_ZIPS
 def test_columnar_reader_unreadable_zip_member(make_zip):
     reader = ColumnarReader(
         options=ColumnarReaderOptions(),
     )
     with pytest.raises(DatabaseUploadFailed) as ex:
         reader.file_to_dataframe(FileStorage(make_zip(), "test.zip"))
-    assert str(ex.value) == "Not a valid ZIP file"
+    assert str(ex.value) == "ZIP file is corrupt or password-protected"
 
 
-@pytest.mark.parametrize("make_zip", [_make_corrupt_deflate_zip, _make_encrypted_zip])
+@UNREADABLE_ZIPS
 def test_columnar_reader_unreadable_zip_member_in_metadata(make_zip):
     reader = ColumnarReader(
         options=ColumnarReaderOptions(),
     )
     with pytest.raises(DatabaseUploadFailed) as ex:
         reader.file_metadata(FileStorage(make_zip(), "test.zip"))
-    assert str(ex.value) == "Not a valid ZIP file"
+    assert str(ex.value) == "ZIP file is corrupt or password-protected"
 
 
-def test_columnar_reader_consumer_error_not_misattributed():
+@pytest.mark.parametrize("error", [OSError, ValueError])
+def test_columnar_reader_consumer_error_not_misattributed(error):
     """
     Errors thrown into the generator by its consumer must not be reported as an
     invalid ZIP file.
@@ -392,8 +417,8 @@ def test_columnar_reader_consumer_error_not_misattributed():
     buffer.seek(0)
     gen = ColumnarReader._yield_files(FileStorage(buffer, "test.zip"))
     next(gen)
-    with pytest.raises(OSError, match="consumer failure"):
-        gen.throw(OSError("consumer failure"))
+    with pytest.raises(error, match="consumer failure"):
+        gen.throw(error("consumer failure"))
 
 
 def test_columnar_reader_metadata():

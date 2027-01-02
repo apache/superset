@@ -49,14 +49,36 @@ from superset.databases.utils import (
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.exceptions import (
+    OAuth2Error,
     OAuth2RedirectError,
     SupersetSecurityException,
 )
 from superset.models.core import Database
 from superset.security.analytics_db_safety import check_sqlalchemy_uri
 from superset.utils import json
+from superset.utils.oauth2 import defer_oauth2_dance
 
 logger = logging.getLogger(__name__)
+
+CONNECTION_CHANGE_REFUSED = (
+    "Import would change the connection of database '{database_name}' without "
+    "providing new credentials. Re-enter the database password to confirm the "
+    "change."
+)
+SECURE_EXTRA_REUSE_REFUSED = (
+    "Import would change the connection of database '{database_name}' while "
+    "keeping its stored Secure Extra. Include the Secure Extra in the file, or "
+    "update the connection first."
+)
+SSH_TUNNEL_CHANGE_REFUSED = (
+    "Import would change the SSH tunnel endpoint of database '{database_name}' "
+    "without providing new tunnel credentials. Re-enter them to confirm the "
+    "change."
+)
+OAUTH2_ENDPOINT_CHANGE_REFUSED = (
+    "Import would change the OAuth2 endpoints of database '{database_name}' "
+    "without providing a new client secret. Re-enter it to confirm the change."
+)
 
 
 def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> None:
@@ -78,11 +100,8 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
             None,
             PASSWORD_MASK,
         ):
-            raise ImportFailedError(
-                f"Import would change the connection of database "
-                f"'{existing.database_name}' without providing new "
-                "credentials. Re-enter the database password for the new "
-                "connection to confirm the change."
+            raise ImportRefusedError(
+                CONNECTION_CHANGE_REFUSED.format(database_name=existing.database_name)
             )
         # Same rule as the update command: a file without Secure Extra leaves
         # the stored one attached, so a connection change needs it supplied.
@@ -97,19 +116,12 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
             )
         ):
             raise ImportRefusedError(
-                f"Import would change the connection of database "
-                f"'{existing.database_name}' while keeping its stored Secure "
-                "Extra. Include the Secure Extra for the new connection in the "
-                "file, or update the database connection first, to confirm the "
-                "change."
+                SECURE_EXTRA_REUSE_REFUSED.format(database_name=existing.database_name)
             )
 
     if ssh_tunnel_rebind_unsafe(existing.ssh_tunnel, config.get("ssh_tunnel")):
-        raise ImportFailedError(
-            f"Import would change the SSH tunnel endpoint of database "
-            f"'{existing.database_name}' without providing new tunnel "
-            "credentials. Re-enter the SSH tunnel credentials to "
-            "confirm the change."
+        raise ImportRefusedError(
+            SSH_TUNNEL_CHANGE_REFUSED.format(database_name=existing.database_name)
         )
 
     # Same rule as the update command: an OAuth2 endpoint change needs a newly
@@ -117,10 +129,8 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
     if oauth2_endpoint_rebind_unsafe(
         existing.encrypted_extra, config.get("masked_encrypted_extra")
     ):
-        raise ImportFailedError(
-            f"Import would change the OAuth2 endpoints of database "
-            f"'{existing.database_name}' without providing a new client "
-            "secret. Re-enter the OAuth2 client secret to confirm the change."
+        raise ImportRefusedError(
+            OAUTH2_ENDPOINT_CHANGE_REFUSED.format(database_name=existing.database_name)
         )
 
 
@@ -287,7 +297,17 @@ def _sync_permissions_best_effort(database: Database) -> None:
     or OAuth2 failure rather than letting it fail the import.
     """
     try:
-        add_permissions(database, commit=False)
+        # The import is a single transaction that is committed once at the end,
+        # so nothing here may commit or roll back the whole session:
+        # - ``add_permissions`` scopes each permission write to a savepoint;
+        # - starting the OAuth2 dance would commit the import, so it is deferred
+        #   (the sign-in requirement is tolerated below);
+        # - an OAuth2 refresh-token rotation made during discovery stays in the
+        #   session and is committed with the import.
+        with defer_oauth2_dance():
+            add_permissions(database, commit=False)
+    except OAuth2Error as ex:
+        logger.warning("Skipped permission sync: %s", ex.error.message)
     except (SupersetDBAPIError, OAuth2RedirectError) as ex:
         # ``add_permissions()`` calls ``get_all_catalog_names()`` outside of
         # its own per-catalog error handling, so any DBAPI error mapped from
@@ -303,6 +323,12 @@ def _sync_permissions_best_effort(database: Database) -> None:
         # to translate. Treat these the same as a mapped connection error:
         # the credentials just imported are a user problem to fix later, not
         # a reason to fail -- and alert on -- the whole import.
+        #
+        # A ``DBAPIError`` (eg an ``IntegrityError`` from a duplicate
+        # ``ab_view_menu``/``ab_permission`` row) is rolled back to the
+        # savepoint of the failing write, so the session -- and the database
+        # row flushed before it -- stay usable for the log line below and for
+        # the rest of the import.
         logger.warning(
             "Error syncing catalog/schema permissions for database '%s'; "
             "the database was imported but permissions may be incomplete "
@@ -408,7 +434,7 @@ def import_database(  # noqa: C901
             payload,
             engine_spec.encrypted_extra_sensitive_field_paths(),
         ):
-            raise ImportFailedError(
+            raise ImportRefusedError(
                 "Must provide value for masked_encrypted_extra field: "
                 + ", ".join(still_masked)
             )

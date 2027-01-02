@@ -795,6 +795,76 @@ def test_import_legacy_sankey_with_one_groupby_leaves_query_context_null(
     assert chart.query_context is None
 
 
+@pytest.mark.parametrize(
+    "params,columns,metrics,orderby",
+    [
+        (
+            {
+                "viz_type": "funnel",
+                "groupby": ["status"],
+                "metric": "count",
+                "sort_by_metric": True,
+                "row_limit": 10,
+            },
+            ["status"],
+            ["count"],
+            [["count", False]],
+        ),
+        (
+            {
+                "viz_type": "radar",
+                "groupby": ["product_line"],
+                "metrics": ["count", "avg_sales"],
+                "row_limit": 10,
+            },
+            ["product_line"],
+            ["count", "avg_sales"],
+            [["count", False]],
+        ),
+        (
+            {
+                "viz_type": "word_cloud",
+                "series": "name",
+                "metric": "sum__num",
+                "row_limit": 50000,
+            },
+            ["name"],
+            ["sum__num"],
+            [["name", True]],
+        ),
+    ],
+    ids=["funnel", "radar", "word_cloud"],
+)
+def test_import_funnel_radar_word_cloud_synthesizes_query_context(
+    mocker: MockerFixture,
+    session_with_schema: Session,
+    params: dict[str, Any],
+    columns: list[str],
+    metrics: list[str],
+    orderby: list[list[Any]],
+) -> None:
+    """
+    Imported Funnel, Radar and Word Cloud charts (params as in the bundled
+    examples) get a query_context matching their frontend ``buildQuery``.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    config = copy.deepcopy(chart_config)
+    config["datasource_id"] = 1
+    config["datasource_type"] = "table"
+    config["viz_type"] = params["viz_type"]
+    config["params"] = params
+    config.pop("query_context", None)
+
+    chart = import_chart(config)
+
+    assert chart.query_context is not None
+    query = json.loads(chart.query_context)["queries"][0]
+    assert query["columns"] == columns
+    assert query["metrics"] == metrics
+    assert query["orderby"] == orderby
+
+
 def test_import_existing_chart_reuse_requires_read_access(
     mocker: MockerFixture,
     session_with_data: Session,
@@ -1280,7 +1350,8 @@ def test_import_command_reports_failed_deferred_data_load(
 ) -> None:
     """
     A data load that fails after the bundle's files are imported is reported
-    against the bundle with a reference, like a failure during the import step.
+    against its dataset file and database, like a failure during the import
+    step: a database error is a 400 with connection text and a reference.
     """
     from types import SimpleNamespace
 
@@ -1320,7 +1391,12 @@ def test_import_command_reports_failed_deferred_data_load(
 
     load_data.assert_called_once()
     assert excinfo.value.__cause__ is error
-    assert excinfo.value.status == 500
-    assert "Could not import chart bundle." in excinfo.value.message
+    assert excinfo.value.status == 400
+    assert (
+        f'Could not import {DATASET_FILE} (database "imported_database").'
+        in excinfo.value.message
+    )
+    assert "A database operation failed." in excinfo.value.message
+    assert "chart bundle" not in excinfo.value.message
     assert "Reference: " in excinfo.value.message
     assert "secret-driver-text" not in excinfo.value.message

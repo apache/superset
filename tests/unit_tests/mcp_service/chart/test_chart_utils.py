@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _add_adhoc_filters,
     _ensure_temporal_adhoc_filter,
     _humanize_column,
+    _summarize_filters,
     add_xy_sort_config,
     adhoc_filters_to_query_filters,
     configure_temporal_handling,
@@ -522,6 +523,23 @@ class TestMapFilterOperator:
 
 
 class TestMergeTableColumnConfig:
+    def test_currency_update_keeps_the_number_format(self) -> None:
+        currency = {"symbol": "AUTO", "symbolPosition": "prefix"}
+        existing = {
+            "viz_type": "table",
+            "column_config": {"Revenue": {"d3NumberFormat": ",.2f"}},
+        }
+        updated = {
+            "viz_type": "table",
+            "column_config": {"Revenue": {"currencyFormat": currency}},
+        }
+
+        merge_table_column_config(existing, updated)
+
+        assert updated["column_config"] == {
+            "Revenue": {"d3NumberFormat": ",.2f", "currencyFormat": currency}
+        }
+
     def test_partial_update_preserves_other_labels_and_settings(self) -> None:
         existing = {
             "viz_type": "table",
@@ -1615,6 +1633,20 @@ class TestGenerateChartName:
 
         result = generate_chart_name(config)
         assert result == "Sum(Revenue) Summary"
+
+    def test_name_collapses_repeated_underscores(self) -> None:
+        """Generated names keep single spaces for double-underscore names."""
+        config = TableChartConfig(
+            chart_type="table",
+            columns=[
+                ColumnRef(name="order__region"),
+                ColumnRef(name="order__total", aggregate="SUM"),
+            ],
+            filters=[FilterConfig(column="ship__country", op="=", value="US")],
+        )
+
+        result = generate_chart_name(config)
+        assert result == "Sum(Order Total) Summary \u2013 Ship Country US"
 
     def test_line_chart_over_time(self) -> None:
         """Line chart without group_by uses 'Over Time' format."""
@@ -2812,6 +2844,51 @@ class TestSqlExpressionMetrics:
         from superset.mcp_service.chart.schemas import _metric_display_label
 
         assert _metric_display_label(self._sql_metric()) == "Win Rate"
+
+
+@pytest.mark.parametrize(
+    ("column", "expected"),
+    [
+        (ColumnRef(name="order__total"), "Order Total"),
+        (ColumnRef(name="_order_total_"), "Order Total"),
+        (ColumnRef(name="order__total", aggregate="SUM"), "Sum(Order Total)"),
+        (ColumnRef(name="__net__revenue__", saved_metric=True), "Net Revenue"),
+        (ColumnRef(name="order__total", label="order__total"), "order__total"),
+    ],
+    ids=["plain", "edge_underscores", "aggregate", "saved_metric", "explicit_label"],
+)
+def test_humanize_column_collapses_repeated_underscores(
+    column: ColumnRef, expected: str
+) -> None:
+    assert _humanize_column(column) == expected
+
+
+def test_humanize_column_unlabelled_sql_expression_returns_sql() -> None:
+    """Schema validation requires a label; the helper still keeps SQL as-is."""
+    column = ColumnRef.model_construct(sql_expression="SUM(a__b)", label=None)
+    assert _humanize_column(column) == "SUM(a__b)"
+
+
+def test_humanize_column_empty_name_gives_empty_string() -> None:
+    column = ColumnRef(name="order_total")
+    column.name = None
+    assert _humanize_column(column) == ""
+
+
+def test_summarize_filters_collapses_repeated_underscores() -> None:
+    filters = [
+        FilterConfig(column="order__region", op="=", value="west__coast"),
+        FilterConfig(column="_status_", op="IN", value=["open", "a__b"]),
+    ]
+    assert _summarize_filters(filters) == "Order Region west__coast, Status open, a__b"
+
+
+def test_summarize_filters_keeps_raw_name_for_underscore_only_column() -> None:
+    filters = [
+        FilterConfig(column="status", op="=", value="open"),
+        FilterConfig(column="___", op="=", value="US"),
+    ]
+    assert _summarize_filters(filters) == "Status open, ___ US"
 
 
 class TestSqlExpressionAcrossChartMappers:

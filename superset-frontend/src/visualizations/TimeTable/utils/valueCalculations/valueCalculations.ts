@@ -71,6 +71,15 @@ export function calculateTimeValue(
   if (typeof laggedValue === 'number' && typeof recent === 'number') {
     if (column.comparisonType === 'diff')
       return { value: recent - laggedValue };
+
+    if (
+      (column.comparisonType === 'perc' ||
+        column.comparisonType === 'perc_change') &&
+      laggedValue === 0
+    ) {
+      return { value: null };
+    }
+
     if (column.comparisonType === 'perc')
       return { value: recent / laggedValue };
     if (column.comparisonType === 'perc_change')

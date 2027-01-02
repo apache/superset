@@ -44,10 +44,7 @@ class DremioEngineSpec(BaseEngineSpec):
     }
     default_driver = "flight"
     sqlalchemy_uri_placeholder = (
-        "dremio+flight://data.dremio.cloud:443/?"
-        "Token=<TOKEN>&"
-        "UseEncryption=true&"
-        "disableCertificateVerification=true"
+        "dremio+flight://data.dremio.cloud:443/?Token=<TOKEN>&UseEncryption=true"
     )
 
     metadata = {

@@ -28,7 +28,7 @@ import threading
 import time
 import weakref
 from ast import literal_eval
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterator
 from contextlib import (
     AbstractContextManager,
     contextmanager,
@@ -44,9 +44,7 @@ from inspect import signature
 from time import monotonic
 from typing import (
     Any,
-    Callable,
     cast,
-    Iterator,
     NoReturn,
     Optional,
     TYPE_CHECKING,
@@ -105,6 +103,7 @@ from superset.constants import (
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
+from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -149,6 +148,10 @@ T = TypeVar("T")
 # different kwargs naturally falls through to a fresh engine.
 _ENGINE_CACHE: dict[tuple[int, str, str], Engine] = {}
 _ENGINE_CACHE_LOCK = threading.Lock()
+# Some connections rarely or never repeat a key: an SSH tunnel gets a new local
+# port each time, and some engine specs pass a new token or login object. The
+# limit is per database so that they only push out their own engines.
+_ENGINE_CACHE_MAX_PER_DATABASE = 100
 _DEFAULT_SCHEMA_CACHE_TIMEOUT = 3600
 # Wall-clock discovery times can be compared across workers. Renewals retain the
 # original time, including when discovery precedes the first cache-key lookup.
@@ -641,7 +644,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def function_names(self) -> list[str]:
         try:
             return self.db_engine_spec.get_function_names(self)
-        except DBAPIError as ex:
+        except (DBAPIError, SupersetDBAPIError) as ex:
             # an unreachable database is an expected, transient condition
             logger.warning(
                 "Unable to fetch database function names: %s",
@@ -1319,7 +1322,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                 repr(sorted(engine_kwargs.items())),
             )
             with _ENGINE_CACHE_LOCK:
-                if cached := _ENGINE_CACHE.get(cache_key):
+                if cached := _ENGINE_CACHE.pop(cache_key, None):
+                    # Reinsert at the end: the first keys are the least recently used.
+                    _ENGINE_CACHE[cache_key] = cached
                     return cached
         try:
             engine = create_engine(sqlalchemy_url, **engine_kwargs)
@@ -1356,6 +1361,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         if cache_key is not None:
             with _ENGINE_CACHE_LOCK:
                 _ENGINE_CACHE[cache_key] = engine
+                keys = [k for k in _ENGINE_CACHE if k[0] == cache_key[0]]
+                evicted = [
+                    _ENGINE_CACHE.pop(k) for k in keys[:-_ENGINE_CACHE_MAX_PER_DATABASE]
+                ]
+            _dispose_evicted_engines(evicted)
         return engine
 
     def _log_rejected_embedded_credential(self, engine: Engine) -> None:
@@ -1856,8 +1866,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         # until fetching waits for the operation to finish.
                         description = cursor.description
                     else:
-                        # Consume results without storing
-                        cursor.fetchall()
+                        # Let the engine finish each intermediate statement before
+                        # the cursor is reused: asynchronous drivers (Impala) wait
+                        # and surface a failed setup here, and the base
+                        # `fetch_data` skips the fetch for statements such as `SET`
+                        # that return no result set.
+                        with timed(f"database.fetch.{engine_suffix}"):
+                            self.db_engine_spec.fetch_data(cursor)
             return cursor, rows, description
 
     def execute_sql_statements(
@@ -2004,6 +2019,20 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                 statement.set_limit_value(limit, limit_method)
 
         return script.format()
+
+    def get_zero_row_probe_sql(self, sql: str) -> str:
+        """
+        Wrap SQL so that it describes its columns but returns no rows.
+
+        Databases name a column without an alias after its text. The query is
+        formatted before it is wrapped, so that a multi-line expression keeps the
+        indentation, and thus the name, that it has in `apply_limit_to_sql`.
+        """
+        script = SQLScript(sql, self.db_engine_spec.engine)
+        return (
+            f"SELECT * FROM (\n{script.format()}\n) "  # noqa: S608
+            "AS __superset_probe WHERE 1 = 0"
+        )
 
     def get_column_description_limit_size(self) -> int:
         return self.db_engine_spec.get_column_description_limit_size()
@@ -2677,27 +2706,32 @@ sqla.event.listen(Database, "after_delete", security_manager.database_after_dele
 _EVICTED_DATABASE_IDS_KEY = "superset_evicted_database_ids"
 
 
-def _retire_cached_engines(database_id: int) -> None:
-    """Drop the cached engines of a database and dispose those on a QueuePool.
+def _dispose_evicted_engines(engines: list[Engine]) -> None:
+    """Dispose the engines on a QueuePool after they were dropped from the cache.
 
     Engines on pools whose disposal also closes checked-out connections
     (``StaticPool``, ``SingletonThreadPool``) are not disposed, so that a query
     running at that moment is not broken: their connection is released when the
     engine is garbage collected. Connections of a ``QueuePool`` that are checked
     out stay on its previous pool and are not released deterministically.
-    Disposal runs after the cache lock is released, and a failure to dispose
-    never propagates.
+    Call this after releasing the cache lock. A failure to dispose never
+    propagates.
     """
-    with _ENGINE_CACHE_LOCK:
-        stale = [k for k in _ENGINE_CACHE if k[0] == database_id]
-        evicted = [_ENGINE_CACHE.pop(k) for k in stale]
-    for engine in evicted:
+    for engine in engines:
         if not isinstance(engine.pool, QueuePool):
             continue
         try:
             engine.dispose()
         except Exception:  # pylint: disable=broad-except
             logger.warning("Failed to dispose an evicted engine", exc_info=True)
+
+
+def _retire_cached_engines(database_id: int) -> None:
+    """Drop the cached engines of a database and dispose those on a QueuePool."""
+    with _ENGINE_CACHE_LOCK:
+        stale = [k for k in _ENGINE_CACHE if k[0] == database_id]
+        evicted = [_ENGINE_CACHE.pop(k) for k in stale]
+    _dispose_evicted_engines(evicted)
 
 
 def _evict_engine_cache(
@@ -2714,7 +2748,7 @@ def _evict_engine_cache(
     which closes the connections their pool holds idle. Some databases, such as
     DuckDB, allow only one configuration per database file per process, so an
     idle connection kept by an engine with the previous settings would block
-    opening the edited ones. See ``_retire_cached_engines`` for which engines
+    opening the edited ones. See ``_dispose_evicted_engines`` for which engines
     are disposed.
 
     This runs when the change is flushed, before it is known to commit. The id

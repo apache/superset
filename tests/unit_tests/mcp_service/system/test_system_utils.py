@@ -27,6 +27,7 @@ from superset.mcp_service.system.system_utils import (
     calculate_dashboard_breakdown,
     calculate_database_breakdown,
     calculate_feature_availability,
+    calculate_instance_summary,
 )
 from superset.views.base import BaseFilter
 from tests.unit_tests.conftest import with_feature_flags
@@ -74,6 +75,50 @@ def test_calculate_dashboard_breakdown_counts_only_accessible_dashboards(
     assert result.unpublished == 0
     assert result.with_charts == 1
     assert result.without_charts == 2
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_calculate_instance_summary_averages_charts_on_accessible_dashboards(
+    session: Session,
+) -> None:
+    """The average counts the charts on the dashboards in ``total_dashboards``."""
+    from superset.daos.dashboard import DashboardDAO
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    class PublishedOnlyFilter(BaseFilter):
+        def apply(self, query: Query, value: Any) -> Query:
+            return query.filter(Dashboard.published.is_(True))
+
+    Model.metadata.create_all(session.get_bind())
+    charts = [
+        Slice(slice_name=name, datasource_id=1, datasource_type="table")
+        for name in ("first", "second", "trashed", "unplaced")
+    ]
+    charts[2].soft_delete()
+    session.add_all(
+        [
+            *charts,
+            Dashboard(dashboard_title="Two charts", published=True, slices=charts[:2]),
+            Dashboard(dashboard_title="Reused", published=True, slices=charts[:2]),
+            Dashboard(
+                dashboard_title="Trashed chart", published=True, slices=charts[2:3]
+            ),
+            Dashboard(dashboard_title="Empty", published=True),
+            Dashboard(dashboard_title="Hidden", published=False, slices=charts[:2]),
+        ]
+    )
+    session.flush()
+
+    with patch.object(DashboardDAO, "base_filter", PublishedOnlyFilter):
+        result = calculate_instance_summary(
+            {"total_dashboards": DashboardDAO.count(), "total_charts": 3},
+            {},
+            {"dashboards": DashboardDAO},
+        )
+
+    assert result.total_dashboards == 4
+    assert result.avg_charts_per_dashboard == 1.0
 
 
 def test_calculate_database_breakdown_counts_only_accessible_databases(

@@ -205,3 +205,59 @@ def test_query_cost_formatter() -> None:
 
 def test_get_allow_cost_estimate() -> None:
     assert RedshiftEngineSpec.get_allow_cost_estimate({}) is True
+
+
+def test_epoch_ms_to_dttm_keeps_milliseconds() -> None:
+    """
+    DB Eng Specs (redshift): ``bigint / 1000`` is INT8 / INT8, which Redshift
+    returns as INT8, so the inherited template dropped the milliseconds.
+    Dividing by a decimal literal keeps them.
+    """
+    assert RedshiftEngineSpec.epoch_ms_to_dttm() == (
+        "(timestamp 'epoch' + ({col}) / 1000.0 * interval '1 second')"
+    )
+    assert "/1000)" not in RedshiftEngineSpec.epoch_ms_to_dttm()
+
+
+def test_epoch_us_to_dttm_keeps_microseconds() -> None:
+    """
+    DB Eng Specs (redshift): the inherited microsecond template divided by
+    1000 twice in integer arithmetic and kept whole seconds only.
+    """
+    assert RedshiftEngineSpec.epoch_us_to_dttm() == (
+        "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+        " + (({col}) - floor(({col}) / 1000000.0) * 1000000) / 1000000.0"
+        " * interval '1 second')"
+    )
+    assert "/1000)" not in RedshiftEngineSpec.epoch_us_to_dttm()
+
+
+def test_epoch_to_dttm_unchanged() -> None:
+    """DB Eng Specs (redshift): epoch seconds keep the Postgres template."""
+    assert RedshiftEngineSpec.epoch_to_dttm() == (
+        "(timestamp 'epoch' + ({col}) * interval '1 second')"
+    )
+
+
+@pytest.mark.parametrize(
+    "pdf,expected",
+    [
+        (
+            "epoch_ms",
+            "DATE_TRUNC('second', "
+            "(timestamp 'epoch' + (ts) / 1000.0 * interval '1 second'))",
+        ),
+        (
+            "epoch_us",
+            "DATE_TRUNC('second', "
+            "(timestamp 'epoch' + floor((ts) / 1000000.0) * interval '1 second'"
+            " + ((ts) - floor((ts) / 1000000.0) * 1000000) / 1000000.0"
+            " * interval '1 second'))",
+        ),
+    ],
+)
+def test_get_timestamp_expr_epoch_subsecond(pdf: str, expected: str) -> None:
+    """DB Eng Specs (redshift): epoch_ms/epoch_us columns feed the time grain."""
+    col = sa.column("ts", type_=sa.BigInteger())
+    expr = RedshiftEngineSpec.get_timestamp_expr(col, pdf, "PT1S")
+    assert str(expr.compile(dialect=postgresql.dialect())) == expected
