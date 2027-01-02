@@ -29,6 +29,7 @@ from typing import Any, TYPE_CHECKING
 import pandas as pd
 from fastmcp import Context
 from jinja2.exceptions import TemplateError
+from sqlalchemy.exc import DataError, ProgrammingError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset_core.queries.types import (
     CacheOptions,
@@ -285,9 +286,10 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
     logger.info("Executing SQL query on database ID: %s", request.database_id)
 
+    database: Any = None
     try:
         # Import inside function to avoid initialization issues
-        from superset import db, is_feature_enabled
+        from superset import db
         from superset.models.core import Database
         from superset.sqllab.utils import render_and_authorize_sql
 
@@ -385,21 +387,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                     template_rendered=rendered_sql != request.sql
                 )
 
-        # Surface a warning when template_params is supplied but Jinja
-        # rendering is disabled — otherwise the params are silently dropped.
-        if request.template_params and not is_feature_enabled(
-            "ENABLE_TEMPLATE_PROCESSING"
-        ):
-            response.template_warning = (
-                "template_params was supplied but Jinja2 rendering is "
-                "disabled on this Superset instance "
-                "(ENABLE_TEMPLATE_PROCESSING feature flag is off). "
-                "Template variables in the SQL were NOT substituted; "
-                "the query was executed with literal '{{ var }}' placeholders."
-            )
-            await ctx.warning(
-                "template_params supplied but ENABLE_TEMPLATE_PROCESSING is off"
-            )
+        await _add_template_warning(request, response, ctx)
 
         await _log_execution_result(response, ctx)
 
@@ -426,6 +414,25 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             error=OAUTH2_CONFIG_ERROR_MESSAGE,
             error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR.value,
         )
+    except (ProgrammingError, DataError) as ex:
+        # A query the backend rejects (bad SQL or bad data for a column type)
+        # is an expected outcome, not a Superset bug. Connection-level
+        # errors such as OperationalError are left to propagate to the
+        # global error handler middleware.
+        error_message = (
+            database.db_engine_spec.extract_error_message(ex)
+            if database is not None
+            else str(ex.orig or ex)
+        )
+        await ctx.warning(
+            "SQL execution failed with a database-level error: error=%s, "
+            "database_id=%s" % (error_message, request.database_id)
+        )
+        return ExecuteSqlResponse(
+            success=False,
+            error=error_message,
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR.value,
+        )
     except Exception as e:
         await report_tool_error(
             ctx,
@@ -434,6 +441,28 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             database_id=request.database_id,
         )
         raise
+
+
+async def _add_template_warning(
+    request: ExecuteSqlRequest, response: ExecuteSqlResponse, ctx: Context
+) -> None:
+    """Warn when template_params is supplied but Jinja rendering is disabled.
+
+    Without the warning the params are silently dropped.
+    """
+    from superset import is_feature_enabled
+
+    if request.template_params and not is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
+        response.template_warning = (
+            "template_params was supplied but Jinja2 rendering is "
+            "disabled on this Superset instance "
+            "(ENABLE_TEMPLATE_PROCESSING feature flag is off). "
+            "Template variables in the SQL were NOT substituted; "
+            "the query was executed with literal '{{ var }}' placeholders."
+        )
+        await ctx.warning(
+            "template_params supplied but ENABLE_TEMPLATE_PROCESSING is off"
+        )
 
 
 async def _log_execution_result(
