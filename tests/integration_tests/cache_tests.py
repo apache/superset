@@ -20,7 +20,7 @@ import pytest
 from flask import current_app as app
 
 from superset.common.db_query_status import QueryStatus
-from superset.extensions import cache_manager
+from superset.extensions import cache_manager, db
 from superset.utils import json
 from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.constants import ADMIN_USERNAME
@@ -84,6 +84,23 @@ class TestCache(SupersetTestCase):
         cache_manager.init_app(app)
 
         slc = self.get_slice("Pivot Table v2")
+
+        # This test checks the fallback to the data cache's default timeout, so
+        # the dataset must not carry its own. Other files (e.g. datasource
+        # tests saving birth_names) can leave one behind on the shared table.
+        datasource = slc.datasource
+        datasource_cls, datasource_id = type(datasource), datasource.id
+        datasource_cache_timeout = datasource.cache_timeout
+        datasource.cache_timeout = None
+        db.session.commit()
+
+        def restore_datasource_cache_timeout() -> None:
+            db.session.get(
+                datasource_cls, datasource_id
+            ).cache_timeout = datasource_cache_timeout
+            db.session.commit()
+
+        self.addCleanup(restore_datasource_cache_timeout)
 
         # Get chart metadata
         metadata = self.get_json_resp(f"api/v1/chart/{slc.id}")

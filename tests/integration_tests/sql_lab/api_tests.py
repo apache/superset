@@ -531,6 +531,9 @@ class TestSqlLabApi(SupersetTestCase):
         app.config["RESULTS_BACKEND_USE_MSGPACK"] = use_msgpack
 
     @mock.patch("superset.models.sql_lab.Query.raise_for_access", lambda _: None)  # noqa: PT008
+    # Exercise the re-run path (`get_df`) whatever results backend state earlier
+    # tests left behind, rather than whatever a shared backend holds under the key.
+    @mock.patch("superset.commands.sql_lab.export.results_backend", None)
     @mock.patch("superset.models.core.Database.get_df")
     def test_export_results(self, get_df_mock: mock.Mock) -> None:
         self.login(ADMIN_USERNAME)
