@@ -1779,12 +1779,9 @@ because they may be intentional content.
 This opt-in contract is experimental and is not a stable client API. Its
 version, fields, and client rules may change before stabilization.
 
-Merge prerequisite: https://github.com/apache/superset/pull/48351 must land first
-so data tools can supply filter-enforcement and completeness evidence. Without
-that evidence, many results report `filters: unverified` or
-`completeness: unknown`, and strict reporting mode blocks use of their numbers.
-Keep `MCP_RESULT_CONTRACT_ENABLED = False` (the default) until that prerequisite
-is available; do not treat missing evidence as verified or complete. The default
+Some results don't come with filter-enforcement or completeness evidence. They report
+`filters: unverified` or `completeness: unknown`, and strict reporting mode blocks use
+of their numbers. Do not treat missing evidence as verified or complete. The default
 disables contract envelopes and capability advertisement, not the shared cache
 classification described in the configuration table.
 

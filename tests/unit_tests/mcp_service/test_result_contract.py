@@ -1012,21 +1012,21 @@ def test_documented_truncated_info_shape_matches_contract(tool: str) -> None:
     assert "`completeness` and `filters` are present for data tools only" not in section
 
 
-@pytest.mark.parametrize("requirement", ["dependency", "cache", "middleware-table"])
+@pytest.mark.parametrize("requirement", ["evidence", "cache", "middleware-table"])
 def test_result_contract_rollout_documentation(requirement: str) -> None:
-    """Keep rollout prerequisites and default-off cache semantics visible."""
+    """Keep missing-evidence guidance and default-off cache semantics visible."""
     from pathlib import Path
 
     docs = (
         Path(__file__).parents[3] / "docs/admin_docs/configuration/mcp-server.mdx"
     ).read_text()
-    if requirement == "dependency":
+    if requirement == "evidence":
         section = docs.split("### Result status contract", 1)[1].split(
             "### Error Sanitization", 1
         )[0]
-        assert "https://github.com/apache/superset/pull/48351" in section
-        assert "must land first" in section
         assert "strict reporting mode blocks" in section
+        assert "Merge prerequisite" not in section
+        assert "must land first" not in section
     elif requirement == "cache":
         row = next(
             line
