@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-28 06:39+0000\n"
+"POT-Creation-Date: 2026-12-30 22:12+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -504,6 +504,10 @@ msgid "%s (deleted)"
 msgstr ""
 
 #, python-format
+msgid "%s (local time)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -734,6 +738,14 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
+msgstr ""
+
+#, python-format
+msgid "%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest."
+msgstr ""
+
+#, python-format
 msgid "%s loaded chart freshly queried"
 msgid_plural "%s loaded charts freshly queried"
 msgstr[0] ""
@@ -812,6 +824,10 @@ msgid "%s s ago"
 msgid_plural "%s s ago"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "%s s · please keep this page open"
+msgstr ""
 
 #, python-format
 msgid "%s saved metric(s)"
@@ -4619,6 +4635,10 @@ msgid "Column \"%(column)s\" is not numeric or does not exists in the query resu
 msgstr ""
 
 #, python-format
+msgid "Column %(column)s has values with a fractional part, such as %(value)s, but the table stores it as %(type)s. They would be rounded, so nothing was uploaded."
+msgstr ""
+
+#, python-format
 msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
 msgstr ""
 
@@ -4657,6 +4677,10 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+#, python-format
+msgid "Column names must be unique, but these appear more than once: %(names)s"
 msgstr ""
 
 msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
@@ -5340,6 +5364,12 @@ msgid "Creating SSH Tunnel failed for an unknown reason"
 msgstr ""
 
 msgid "Creating a data source and creating a new tab"
+msgstr ""
+
+msgid "Creating the PDF…"
+msgstr ""
+
+msgid "Creating the screenshot…"
 msgstr ""
 
 msgid "Creator"
@@ -6839,6 +6869,10 @@ msgstr ""
 msgid "Downloading %(rows)s rows based on the LIMIT configuration. If you want the entire result set, you need to adjust the LIMIT."
 msgstr ""
 
+#, python-format
+msgid "Downloading the %s file…"
+msgstr ""
+
 msgid "Draft"
 msgstr ""
 
@@ -6952,6 +6986,9 @@ msgid "Dttm"
 msgstr ""
 
 msgid "Duplicate"
+msgstr ""
+
+msgid "Duplicate canvas"
 msgstr ""
 
 #, python-format
@@ -8337,7 +8374,15 @@ msgstr ""
 msgid "Fetching"
 msgstr ""
 
+#, python-format
+msgid "Fetching %s rows for the %s file…"
+msgstr ""
+
 msgid "Fetching data..."
+msgstr ""
+
+#, python-format
+msgid "Fetching rows for the %s file…"
 msgstr ""
 
 #, python-format
@@ -12473,6 +12518,9 @@ msgid "Pause auto refresh if tab is inactive"
 msgstr ""
 
 msgid "Pause auto-refresh"
+msgstr ""
+
+msgid "Paused: unit no longer available"
 msgstr ""
 
 msgid "Pending"
@@ -18053,6 +18101,10 @@ msgid "There was an issue deleting: %s"
 msgstr ""
 
 #, python-format
+msgid "There was an issue duplicating %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue duplicating the %s."
 msgstr ""
 
@@ -22567,28 +22619,4 @@ msgid "№"
 msgstr ""
 
 msgid "⌘ + click"
-msgstr ""
-
-msgid "%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest."
-msgstr ""
-
-msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
-msgstr ""
-
-msgid "Fetching %s rows for the %s file…"
-msgstr ""
-
-msgid "Fetching rows for the %s file…"
-msgstr ""
-
-msgid "Downloading the %s file…"
-msgstr ""
-
-msgid "Creating the screenshot…"
-msgstr ""
-
-msgid "Creating the PDF…"
-msgstr ""
-
-msgid "%s s · please keep this page open"
 msgstr ""

@@ -116,6 +116,18 @@ def test_resolve_auto_currency_prefers_cell_context_and_detects_mixed() -> None:
         )
         is currency
     )
+    # Blank or malformed entries alongside one valid code still resolve to
+    # that code, wherever they sit in the context.
+    for context, expected in (
+        (["", "USD"], "USD"),
+        (["USD", ""], "USD"),
+        ([None, "eur"], "EUR"),
+        (["n/a", "EUR"], "EUR"),
+    ):
+        assert resolve_auto_currency(currency, "GBP", currency_context=context) == {
+            "symbol": expected,
+            "symbolPosition": "prefix",
+        }
     assert resolve_auto_currency(currency, "GBP", currency_context=frozenset()) == {
         "symbol": "GBP",
         "symbolPosition": "prefix",
@@ -620,6 +632,15 @@ def test_unknown_types_format_like_no_type(
         (".2~e", 1000, "1e+3"),
         (",.2f", 1e21, "1e+21"),
         (",.1%", 1e20, "1e+22%"),
+        (".30f", 1.25, "1.25000000000000000000"),
+        (".30%", 0.125, "12.50000000000000000000%"),
+        (".30e", 1.25, "1.25000000000000000000e+0"),
+        (".30g", 1.25, "1.25000000000000000000"),
+        (".30s", 1250, "1.25000000000000000000k"),
+        (".30r", 1.25, "1.25000000000000000000"),
+        (".30p", 0.125, "12.5000000000000000000%"),
+        (".30n", 1.25, "1.25000000000000000000"),
+        (",.10f", 1e19, "10,000,000,000,000,000,000.0000000000"),
     ],
 )
 def test_additional_d3_parity_cases(

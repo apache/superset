@@ -129,7 +129,7 @@ test('dashboard Pre-filter subjects distinguish duplicate semantic labels by mem
       .getAllByTestId('semantic-member-id')
       .find(element => element.closest('.ant-select-content-has-value')),
   ).toHaveTextContent('ORDERS.REGION');
-  await userEvent.click(screen.getByLabelText('Select operator'));
+  await userEvent.click(screen.getByLabelText(/^Select operator/));
   await userEvent.click(screen.getByRole('option', { name: /Equal to/ }));
   await userEvent.type(screen.getByTestId('adhoc-filter-simple-value'), 'West');
   await userEvent.click(
@@ -245,7 +245,7 @@ test('should save a new simple filter built in the popover', async () => {
 
   await userEvent.click(await screen.findByTestId('select-element'));
   await userEvent.click(await screen.findByRole('option', { name: 'column1' }));
-  await userEvent.click(await screen.findByLabelText('Select operator'));
+  await userEvent.click(await screen.findByLabelText(/^Select operator/));
   await userEvent.click(
     await screen.findByRole('option', { name: /Equal to/ }),
   );

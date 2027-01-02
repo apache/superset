@@ -17,6 +17,7 @@
  * under the License.
  */
 import { act, renderHook } from '@testing-library/react';
+import { ChartCustomization, ChartCustomizationType } from '@superset-ui/core';
 import type { FormInstance } from '@superset-ui/core/components';
 import { NativeFiltersForm } from '../types';
 import { useModalSaveLogic, ModalSaveLogicParams } from './useModalSaveLogic';
@@ -197,4 +198,103 @@ test.each([
   // Resetting after a failed save would drop the unsaved items the user is
   // still looking at in the still-open modal.
   expect(resetForm).toHaveBeenCalledTimes(saveFails ? 0 : 1);
+});
+
+const buildCustomization = (id: string, name: string): ChartCustomization => ({
+  id,
+  type: ChartCustomizationType.ChartCustomization,
+  name,
+  filterType: 'dynamic_groupby',
+  targets: [],
+  scope: { rootPath: ['ROOT_ID'], excluded: [] },
+  defaultDataMask: {},
+  controlValues: {},
+  description: '',
+});
+
+test('excludes deleted display controls from customizationChanges.modified on save', async () => {
+  const onSave = jest.fn(async () => undefined);
+  const customization1 = buildCustomization(
+    'CHART_CUSTOMIZATION-1',
+    'Group By 1',
+  );
+  const params = buildParams({
+    form: {
+      getFieldValue: jest.fn(),
+      isFieldsTouched: jest.fn(() => true),
+      getFieldsError: jest.fn(() => []),
+      validateFields: jest.fn(async () => ({ filters: {} })),
+    } as unknown as FormInstance<NativeFiltersForm>,
+    chartCustomizationIds: ['CHART_CUSTOMIZATION-1'],
+    chartCustomizationConfigMap: {
+      'CHART_CUSTOMIZATION-1': customization1,
+    },
+    customizationState: buildItemState({
+      changes: {
+        modified: ['CHART_CUSTOMIZATION-1'],
+        deleted: ['CHART_CUSTOMIZATION-1'],
+        reordered: [],
+      },
+    }),
+    onSave,
+  });
+
+  const { result } = renderHook(() => useModalSaveLogic(params));
+  await act(async () => {
+    await result.current.handleSave();
+  });
+
+  expect(onSave).toHaveBeenCalledWith({
+    customizationChanges: {
+      modified: [],
+      deleted: ['CHART_CUSTOMIZATION-1'],
+      reordered: [],
+    },
+  });
+});
+
+test('keeps non-deleted modified display controls when another display control is deleted', async () => {
+  const onSave = jest.fn(async () => undefined);
+  const customization1 = buildCustomization(
+    'CHART_CUSTOMIZATION-1',
+    'Group By 1',
+  );
+  const customization2 = buildCustomization(
+    'CHART_CUSTOMIZATION-2',
+    'Group By 2',
+  );
+  const params = buildParams({
+    form: {
+      getFieldValue: jest.fn(),
+      isFieldsTouched: jest.fn(() => true),
+      getFieldsError: jest.fn(() => []),
+      validateFields: jest.fn(async () => ({ filters: {} })),
+    } as unknown as FormInstance<NativeFiltersForm>,
+    chartCustomizationIds: ['CHART_CUSTOMIZATION-1', 'CHART_CUSTOMIZATION-2'],
+    chartCustomizationConfigMap: {
+      'CHART_CUSTOMIZATION-1': customization1,
+      'CHART_CUSTOMIZATION-2': customization2,
+    },
+    customizationState: buildItemState({
+      changes: {
+        modified: ['CHART_CUSTOMIZATION-1', 'CHART_CUSTOMIZATION-2'],
+        deleted: ['CHART_CUSTOMIZATION-1'],
+        reordered: [],
+      },
+    }),
+    onSave,
+  });
+
+  const { result } = renderHook(() => useModalSaveLogic(params));
+  await act(async () => {
+    await result.current.handleSave();
+  });
+
+  expect(onSave).toHaveBeenCalledWith({
+    customizationChanges: {
+      modified: [expect.objectContaining({ id: 'CHART_CUSTOMIZATION-2' })],
+      deleted: ['CHART_CUSTOMIZATION-1'],
+      reordered: [],
+    },
+  });
 });

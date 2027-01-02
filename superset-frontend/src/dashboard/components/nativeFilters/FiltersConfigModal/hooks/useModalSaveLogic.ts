@@ -309,6 +309,14 @@ export function useModalSaveLogic({
 
       const actualCustomizationChanges = {
         ...customizationState.changes,
+        // Exclude deleted IDs so the backend does not append them back.
+        modified:
+          customizationState.changes.modified.length &&
+          customizationState.changes.deleted.length
+            ? customizationState.changes.modified.filter(
+                id => !customizationState.changes.deleted.includes(id),
+              )
+            : customizationState.changes.modified,
         reordered:
           customizationState.changes.reordered.length &&
           !isEqual(

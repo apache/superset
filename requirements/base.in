@@ -41,7 +41,7 @@ mako>=1.4.3,<2.0.0
 # IPC/Parquet readers; CVE-2026-25087 (HIGH) - Use-after-free in IPC file
 # reader with pre-buffering (GHSA-rgxp-2hwp-jwgg) (#45087);
 # above 26.0.1 for brotli CVE-2026-111497
-pyarrow>=26.0.1,<27.0.0
+pyarrow>=27.0.0,<28.0.0
 # Security: CVE-2026-27459 - pyopenssl certificate validation
 pyopenssl>=26.0.0,<27.0.0
 # Security: CVE-2026-25645 (MEDIUM) - Insecure Temporary File

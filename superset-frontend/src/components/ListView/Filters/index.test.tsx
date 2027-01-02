@@ -16,9 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useState } from 'react';
+import { SupersetClient } from '@superset-ui/core';
 import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import userEvent from '@testing-library/user-event';
-import { ListViewFilterOperator } from '../types';
+import { ListViewFilterOperator, type ListViewFilterValue } from '../types';
 import UIFilters from './index';
 
 const mockUpdateFilterValue = jest.fn();
@@ -764,4 +766,90 @@ test('a multiple select filter applies the picks when Escape closes it', async (
   expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, [
     { label: 'finance', value: 1 },
   ]);
+});
+
+test('datetime_range applies an open-ended range without crashing', async () => {
+  const filters = [
+    {
+      Header: 'Time range',
+      key: 'start_time',
+      id: 'start_time',
+      input: 'datetime_range' as const,
+      operator: ListViewFilterOperator.Between,
+    },
+  ];
+  const expectedStart = new Date('2020-01-01T00:00:00');
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: [{ since: '2020-01-01T00:00:00', until: '' }] },
+  } as never);
+
+  function StatefulFilters() {
+    const [value, setValue] =
+      useState<ListViewFilterValue['value']>('2020-01-01 : ');
+    return (
+      <UIFilters
+        filters={filters}
+        internalFilters={[
+          {
+            id: 'start_time',
+            operator: ListViewFilterOperator.Between,
+            value,
+          },
+        ]}
+        updateFilterValue={(_, nextValue) => {
+          mockUpdateFilterValue(0, nextValue);
+          setValue(nextValue);
+        }}
+      />
+    );
+  }
+
+  try {
+    render(<StatefulFilters />, { useRedux: true });
+    await userEvent.click(screen.getByTestId('compact-filter-pill'));
+    const apply = await screen.findByRole('button', { name: /apply/i });
+    await waitFor(() => expect(apply).toBeEnabled());
+    await userEvent.click(apply);
+
+    await waitFor(() =>
+      expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, [
+        expectedStart.getTime(),
+        null,
+      ]),
+    );
+    expect(screen.getByTestId('compact-filter-clear')).toBeInTheDocument();
+    await userEvent.hover(screen.getByTestId('compact-filter-pill'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      `${expectedStart.toISOString().replace('T', ' ').slice(0, 19)} – ∞`,
+    );
+  } finally {
+    getSpy.mockRestore();
+  }
+});
+
+test('datetime_range keeps a number that is not a valid date clearable', () => {
+  const tooLarge = Number.MAX_SAFE_INTEGER;
+  render(
+    <UIFilters
+      filters={[
+        {
+          Header: 'Time range',
+          key: 'start_time',
+          id: 'start_time',
+          input: 'datetime_range' as const,
+          operator: ListViewFilterOperator.Between,
+        },
+      ]}
+      internalFilters={[
+        {
+          id: 'start_time',
+          operator: ListViewFilterOperator.Between,
+          value: [null, tooLarge],
+        },
+      ]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+    { useRedux: true },
+  );
+  expect(screen.getByTestId('compact-filter-clear')).toBeInTheDocument();
 });

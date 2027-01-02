@@ -1057,9 +1057,20 @@ class DashboardDAO(BaseDAO[Dashboard]):
 
         ``set_dash_metadata`` runs the same check; this lets a command refuse
         the filters before any of its own side effects.
+
+        Stored metadata that is malformed JSON or not an object holds no
+        previous targets, so every target in *configuration* is validated.
         """
+        metadata: object
+        try:
+            metadata = dashboard.params_dict
+        except json.JSONDecodeError:
+            metadata = None
         _raise_for_unreadable_new_filter_targets(
-            configuration, dashboard.params_dict.get("native_filter_configuration")
+            configuration,
+            metadata.get("native_filter_configuration")
+            if isinstance(metadata, dict)
+            else None,
         )
 
     @staticmethod
@@ -1479,8 +1490,8 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dash.css = data.get("css")
         # A version fork must not mix in the source's live values.
         if not data.get("replace_metadata", False):
-            dash.description = original_dash.description
-            dash.theme_id = original_dash.theme_id
+            dash.description = data.get("description", original_dash.description)
+            dash.theme_id = data.get("theme_id", original_dash.theme_id)
 
         old_to_new_slice_ids: dict[int, int] = {}
         if data.get("duplicate_slices"):

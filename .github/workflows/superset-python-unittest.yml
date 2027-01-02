@@ -119,7 +119,7 @@ jobs:
       # The babel_update.sh tests run the script's msgcat step and fail on CI
       # when gettext is missing (tests/unit_tests/scripts/translations).
       - name: Install gettext tools
-        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        uses: awalsh128/cache-apt-pkgs-action@e2386ded6683564b40299d8b8e2ecd74275cd899 # v2.1.0
         with:
           packages: gettext
           version: 1.0
@@ -157,7 +157,7 @@ jobs:
           COVERAGE_FILE="${RUNNER_TEMP}/.coverage.sql" pytest -n auto --dist loadfile --durations-min=0.5 --cov=superset/sql/ ./tests/unit_tests/sql/ --cache-clear --cov-fail-under=100 --junit-xml=test-results/junit-sql-coverage.xml
           COVERAGE_FILE="${RUNNER_TEMP}/.coverage.semantic_layers" pytest -n auto --dist loadfile --durations-min=0.5 --cov=superset/semantic_layers/ ./tests/unit_tests/semantic_layers/ --cache-clear --cov-fail-under=100 --junit-xml=test-results/junit-semantic-layers-coverage.xml
       - name: Upload code coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           flags: python,unit
           verbose: true

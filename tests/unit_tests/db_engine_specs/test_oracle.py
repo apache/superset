@@ -19,13 +19,16 @@ from datetime import datetime
 from typing import Any, Optional, Union
 from unittest import mock
 
+import pandas as pd
 import pytest
 from sqlalchemy import column, types
 from sqlalchemy.dialects import oracle
 from sqlalchemy.dialects.oracle import DATE, NVARCHAR, VARCHAR
 from sqlalchemy.sql import quoted_name
 
-from superset.sql.parse import LimitMethod
+from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+from superset.exceptions import QueryStoppedException
+from superset.sql.parse import LimitMethod, Table
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
     assert_column_spec,
@@ -740,3 +743,57 @@ def test_register_engine_events_ignores_other_dialects() -> None:
     dialect = sqlite.dialect()
     OracleEngineSpec.register_engine_events(mock.Mock(dialect=dialect))
     assert not hasattr(dialect, "_supports_offset_fetch")
+
+
+@pytest.mark.parametrize("operation", ["execute", "fetchone"])
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_get_cancel_query_id_propagates_interrupt(
+    operation: str, exception_type: type[BaseException]
+) -> None:
+    """Cancellation lookup must preserve timeouts and Stop rather than fall back."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.models.sql_lab import Query
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Session lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    cursor = mock.Mock()
+    getattr(cursor, operation).side_effect = error
+    with pytest.raises(exception_type) as raised:
+        OracleEngineSpec.get_cancel_query_id(cursor, Query())
+    assert raised.value is error
+    cursor.execute.assert_called_once()
+
+
+def test_df_to_sql() -> None:
+    """
+    File uploads use types and inserts that SQLAlchemy supports for Oracle.
+
+    Pandas uses `Float(precision=53)`, a decimal precision, which SQLAlchemy 2.0
+    refuses to convert to Oracle's binary precision. SQLAlchemy also has no inserts
+    with several rows of values for Oracle.
+    """
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+
+    df = pd.DataFrame({"name": ["a"], "quantity": [1], "price": [1.5]})
+    with (
+        mock.patch.object(OracleEngineSpec, "get_engine") as get_engine,
+        mock.patch.object(pd.DataFrame, "to_sql") as to_sql,
+    ):
+        get_engine.return_value.__enter__.return_value.dialect = oracle.dialect()
+        OracleEngineSpec.df_to_sql(mock.Mock(), Table("sales"), df, {"index": False})
+
+    assert "method" not in to_sql.call_args.kwargs
+    dtype = to_sql.call_args.kwargs["dtype"]
+    assert list(dtype) == ["price"]
+    assert dtype["price"].compile(dialect=oracle.dialect()) == "FLOAT"

@@ -77,7 +77,11 @@ def histogram(
     numeric = to_numeric(df[column], errors="coerce")
     if (df[column].notna() & numeric.isna()).any():
         raise ValueError(f"Column '{column}' contains non-numeric values")
-    df[column] = numeric
+    # Infinities cannot be binned: numpy rejects a non-finite bin range, so a
+    # single inf (e.g. from a ratio that divided by zero) would fail the whole
+    # chart. Treat them like nulls instead, keeping their rows so a group with
+    # only infinite values still appears with zero counts.
+    df[column] = numeric.where(np.isfinite(numeric))
 
     # Bin edges are computed from the non-null values only. When there are
     # none, there is nothing to bin.

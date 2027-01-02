@@ -23,7 +23,13 @@ import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import column, types
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, ENUM, INTERVAL, JSON
+from sqlalchemy.dialects.postgresql import (
+    DOMAIN,
+    DOUBLE_PRECISION,
+    ENUM,
+    INTERVAL,
+    JSON,
+)
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.engine.url import make_url
 
@@ -1561,3 +1567,23 @@ def test_epoch_templates_keep_calculated_column_precedence(pdf: str, unit: str) 
     assert _compile(expr) == (
         f"(timestamp 'epoch' + (start_ms + offset_ms) * interval '1 {unit}')"
     )
+
+
+def test_get_columns_domain() -> None:
+    """
+    Columns that use a domain are returned with the underlying type.
+    """
+    amount = DOMAIN("amount", types.Numeric(10, 2))
+    inspector = MagicMock()
+    inspector.get_columns.return_value = [
+        {"name": "note", "type": types.TEXT()},
+        {"name": "ordered_at", "type": DOMAIN("order_date", types.TIMESTAMP())},
+        {"name": "paid", "type": DOMAIN("positive_amount", amount)},
+    ]
+
+    columns = spec.get_columns(inspector, Table("orders", "public"))
+
+    assert [
+        spec.column_datatype_to_string(column["type"], postgresql.dialect())
+        for column in columns
+    ] == ["TEXT", "TIMESTAMP WITHOUT TIME ZONE", "NUMERIC(10, 2)"]

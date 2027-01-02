@@ -79,6 +79,18 @@ def humanize_timestamp(dt: datetime | None) -> str | None:
     return humanize.naturaltime(now - dt)
 
 
+def humanize_identifier(name: str) -> str:
+    """Turn a raw identifier such as ``order__total`` into a title-cased label.
+
+    Underscores become spaces, runs of whitespace (including leading and
+    trailing) collapse to single spaces, and each word is title-cased, so
+    ``order__total`` becomes ``"Order Total"``. A name made only of
+    underscores or whitespace gives an empty string; callers that need a
+    non-empty label fall back to the raw name themselves.
+    """
+    return " ".join(name.replace("_", " ").split()).title()
+
+
 def _byte_size_label(value: str | None) -> str:
     """Return a human-readable size label for a string value."""
     if not value or not isinstance(value, str):
@@ -419,7 +431,8 @@ def format_data_columns(  # noqa: C901
             DataColumn(
                 name=col_name,
                 display_name=(display_labels or {}).get(col_name)
-                or " ".join(col_name.replace("_", " ").split()).title(),
+                or humanize_identifier(col_name)
+                or col_name,
                 data_type=data_type,
                 sample_values=sample_values,
                 null_count=null_counts[col_name],

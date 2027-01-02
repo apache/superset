@@ -677,3 +677,37 @@ def test_email_notification_embedded_data_float_format() -> None:
     assert "12345678901234.56" in body
     assert "0.1234567891" in body
     assert "<td>1.5</td>" in body
+
+
+@pytest.mark.parametrize(
+    ("smtp_mail_from", "expected_domain"),
+    [
+        ("superset@example.com", "example.com"),
+        ("Superset <reports@example.org>", "example.org"),
+        ("superset", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_get_smtp_domain(
+    mocker: MockerFixture,
+    smtp_mail_from: str | None,
+    expected_domain: str | None,
+) -> None:
+    from flask import current_app
+
+    from superset.reports.notifications.email import EmailNotification
+
+    mocker.patch.dict(current_app.config, {"SMTP_MAIL_FROM": smtp_mail_from})
+    assert EmailNotification._get_smtp_domain() == expected_domain
+
+
+def test_get_smtp_domain_missing_config(mocker: MockerFixture) -> None:
+    from flask import current_app
+
+    from superset.reports.notifications.email import EmailNotification
+
+    config_copy = dict(current_app.config)
+    config_copy.pop("SMTP_MAIL_FROM", None)
+    mocker.patch.object(current_app, "config", config_copy)
+    assert EmailNotification._get_smtp_domain() is None

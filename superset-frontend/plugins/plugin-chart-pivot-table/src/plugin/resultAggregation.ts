@@ -91,6 +91,37 @@ export function isFractionResultAggregation(
   return value !== undefined && FRACTION_RESULT_AGGREGATIONS.has(value);
 }
 
+const DATE_RESULT_AGGREGATIONS = new Set<ResultAggregation>([
+  'Average',
+  'Median',
+  'Minimum',
+  'Maximum',
+  'First',
+  'Last',
+]);
+
+const MEANINGLESS_DATE_AGGREGATIONS = new Set<ResultAggregation>([
+  'Sum',
+  'Sample Variance',
+  'Sample Standard Deviation',
+]);
+
+/**
+ * The formatter for the totals of a date metric. Without a result aggregation,
+ * or with one that picks or averages dates, a total is a date as well. The sum
+ * or spread of dates says nothing, so it stays blank. `undefined` means the
+ * total is not a date (a count, a list or a share) and keeps its own format.
+ */
+export function getDateTotalFormatter<T>(
+  aggregation: ResultAggregation | undefined,
+  dateFormatter: T,
+): T | (() => string) | undefined {
+  if (!aggregation || DATE_RESULT_AGGREGATIONS.has(aggregation)) {
+    return dateFormatter;
+  }
+  return MEANINGLESS_DATE_AGGREGATIONS.has(aggregation) ? () => '' : undefined;
+}
+
 /**
  * Display label for each `RESULT_AGGREGATIONS` choice. `RESULT_AGGREGATIONS`
  * values double as lookup keys (into `aggregators` in utilities.ts and as the
