@@ -27,7 +27,9 @@ RUN_SERVER = (
 )
 
 
-def _gunicorn_args(tmp_path: Path, overrides: dict[str, str]) -> list[str]:
+def _gunicorn_args(
+    tmp_path: Path, overrides: dict[str, str], script: Path = RUN_SERVER
+) -> list[str]:
     """Run the entrypoint against a stub Gunicorn and return its arguments."""
     stub = tmp_path / "gunicorn"
     stub.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n')
@@ -35,7 +37,7 @@ def _gunicorn_args(tmp_path: Path, overrides: dict[str, str]) -> list[str]:
     env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "FLASK_APP": "x"}
     env.update(overrides)
     result = subprocess.run(  # noqa: S603
-        ["bash", str(RUN_SERVER)],  # noqa: S607
+        ["bash", str(script)],  # noqa: S607
         env=env,
         capture_output=True,
         text=True,
@@ -62,20 +64,33 @@ def test_run_server_bind_port(
 
 
 def test_run_server_worker_tmp_dir(tmp_path: Path) -> None:
-    """Use writable shared memory by default and honor explicit overrides."""
+    """Use shared memory when available and honor explicit overrides."""
     # Gunicorn recommends shared memory for heartbeat files.
     shared_memory = "/dev/shm"  # noqa: S108
-    fallback = "/tmp"  # noqa: S108
-    default_dir = (
-        shared_memory
-        if os.path.isdir(shared_memory) and os.access(shared_memory, os.W_OK)
-        else fallback
+    if not os.path.isdir(shared_memory) or not os.access(shared_memory, os.W_OK):
+        return
+    args = _gunicorn_args(tmp_path, {})
+    assert args.count("--worker-tmp-dir") == 1
+    assert args[args.index("--worker-tmp-dir") + 1] == shared_memory
+    args = _gunicorn_args(tmp_path, {"GUNICORN_WORKER_TMP_DIR": "/custom worker/tmp"})
+    assert args.count("--worker-tmp-dir") == 1
+    assert args[args.index("--worker-tmp-dir") + 1] == "/custom worker/tmp"
+
+
+def test_run_server_without_shared_memory(tmp_path: Path) -> None:
+    """Leave temporary directory selection to Gunicorn when shared memory is absent."""
+    script = tmp_path / "run-server.sh"
+    script.write_text(
+        RUN_SERVER.read_text().replace("/dev/shm", str(tmp_path / "missing-shm")),
+        encoding="utf-8",
     )
-    for overrides, expected in [
-        ({}, default_dir),
-        ({"GUNICORN_WORKER_TMP_DIR": ""}, default_dir),
-        ({"GUNICORN_WORKER_TMP_DIR": "/custom worker/tmp"}, "/custom worker/tmp"),
-    ]:
-        args = _gunicorn_args(tmp_path, overrides)
-        assert args.count("--worker-tmp-dir") == 1
-        assert args[args.index("--worker-tmp-dir") + 1] == expected
+    for tmpdir in (str(tmp_path), str(tmp_path / "missing-tmp")):
+        args = _gunicorn_args(
+            tmp_path, {"TMPDIR": tmpdir, "GUNICORN_WORKER_TMP_DIR": ""}, script
+        )
+        assert "--worker-tmp-dir" not in args
+    args = _gunicorn_args(
+        tmp_path, {"GUNICORN_WORKER_TMP_DIR": "/custom worker/tmp"}, script
+    )
+    assert args.count("--worker-tmp-dir") == 1
+    assert args[args.index("--worker-tmp-dir") + 1] == "/custom worker/tmp"

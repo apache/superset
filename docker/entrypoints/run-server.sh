@@ -36,11 +36,12 @@ if [ -n "${STATSD_HOST}" ]; then
     STATSD_ARGS=(--statsd-host "${STATSD_HOST}:${STATSD_PORT}" --statsd-prefix "${SERVER_STATSD_PREFIX:-superset}")
 fi
 
-# Prefer shared memory for Gunicorn heartbeat files when it is writable.
-if [ -w /dev/shm ] && [ -d /dev/shm ]; then
-    DEFAULT_WORKER_TMP_DIR=/dev/shm
-else
-    DEFAULT_WORKER_TMP_DIR="${TMPDIR:-/tmp}"
+# Prefer shared memory when writable, otherwise let Gunicorn choose its temp directory.
+WORKER_TMP_ARGS=()
+if [ -n "${GUNICORN_WORKER_TMP_DIR:-}" ]; then
+    WORKER_TMP_ARGS=(--worker-tmp-dir "${GUNICORN_WORKER_TMP_DIR}")
+elif [ -d /dev/shm ] && [ -w /dev/shm ]; then
+    WORKER_TMP_ARGS=(--worker-tmp-dir /dev/shm)
 fi
 
 # Guest tokens with many RLS rules can exceed 8 KB. Since gunicorn 25.2, a field size of 0
@@ -51,7 +52,7 @@ exec gunicorn \
     --error-logfile "${ERROR_LOG_FILE:-$HYPHEN_SYMBOL}" \
     --workers ${SERVER_WORKER_AMOUNT:-1} \
     --worker-class ${SERVER_WORKER_CLASS:-gthread} \
-    --worker-tmp-dir "${GUNICORN_WORKER_TMP_DIR:-${DEFAULT_WORKER_TMP_DIR}}" \
+    "${WORKER_TMP_ARGS[@]}" \
     --threads ${SERVER_THREADS_AMOUNT:-20} \
     --log-level "${GUNICORN_LOGLEVEL:-info}" \
     --timeout ${GUNICORN_TIMEOUT:-60} \

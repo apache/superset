@@ -121,6 +121,7 @@ extraEnv: {}
   # WORKER_MAX_REQUESTS_JITTER: 0
   # SERVER_THREADS_AMOUNT: 20
   # GUNICORN_KEEPALIVE: 2
+  # GUNICORN_WORKER_TMP_DIR: /dev/shm
   # SERVER_LIMIT_REQUEST_LINE: 0
   # SERVER_LIMIT_REQUEST_FIELD_SIZE: 65536
   # See: https://superset.apache.org/docs/configuration/event-logging/#statsd-logging
