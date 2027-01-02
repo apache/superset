@@ -25,7 +25,7 @@ from unittest.mock import Mock, patch
 import pytest
 from superset_core.extensions.types import Manifest
 
-from superset_extensions_cli.cli import FrontendChangeHandler, app
+from superset_extensions_cli.cli import FrontendChangeHandler, app, rebuild_backend
 
 
 # Dev Command Tests
@@ -248,3 +248,25 @@ def test_backend_watcher_function_coverage(isolated_filesystem):
 
         # Backend watcher should only call rebuild_backend
         mock_rebuild.assert_called_once_with(isolated_filesystem)
+
+
+@pytest.mark.cli
+def test_backend_sync_removes_deleted_modules(
+    isolated_filesystem, extension_with_versions
+):
+    root = isolated_filesystem
+    extension_with_versions(root, backend_version="1.0.0")
+    module = root / "backend" / "src" / "old.py"
+    module.touch()
+    rebuild_backend(root)
+    staged = root / "dist" / "backend" / "src" / "old.py"
+    assert staged.exists()
+    manifest = root / "dist" / "manifest.json"
+    manifest.touch()
+
+    module.unlink()
+    rebuild_backend(root)
+
+    assert not staged.exists()
+    assert manifest.exists()
+    assert list(staged.parent.rglob("entrypoint.py"))

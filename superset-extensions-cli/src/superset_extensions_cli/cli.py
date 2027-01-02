@@ -239,6 +239,7 @@ def copy_backend_files(cwd: Path) -> None:
     include_patterns = build_config.get("include", [])
     exclude_patterns = build_config.get("exclude", [])
 
+    staged: set[Path] = set()
     # Process include patterns
     for pattern in include_patterns:
         # Include patterns are only meant to select files within the backend
@@ -276,6 +277,12 @@ def copy_backend_files(cwd: Path) -> None:
             tgt = dist_dir / "backend" / relative_path
             tgt.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, tgt)
+            staged.add(tgt)
+
+    # Only prune after a successful copy so a failed sync keeps the previous files.
+    for path in (dist_dir / "backend").rglob("*"):
+        if path.is_file() and path not in staged:
+            path.unlink()
 
 
 def rebuild_frontend(cwd: Path, frontend_dir: Path) -> str | None:
