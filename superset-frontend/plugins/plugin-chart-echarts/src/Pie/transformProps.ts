@@ -57,6 +57,7 @@ import { convertInteger } from '../utils/convertInteger';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { LegendOrientation, Refs } from '../types';
 import { getContributionLabel } from './utils';
+import { OTHERS_GROUP_VALUE } from './constants';
 import { applyLabelOverflow } from './labelOverflow';
 
 // Upper bound for a single legend item's text, so one long name can't take a
@@ -318,6 +319,8 @@ export default function transformProps(
     showTotal,
     roseType,
     thresholdForOther,
+    groupOthersWhenLimitReached,
+    rowLimit,
   }: EchartsPieFormData = {
     ...DEFAULT_LEGEND_FORM_DATA,
     ...DEFAULT_PIE_FORM_DATA,
@@ -345,6 +348,37 @@ export default function transformProps(
     ? getNumberFormatter(numberFormat)
     : defaultPercentFormatter;
 
+  // With "Group remaining as Others", the groups beyond the row limit arrive
+  // as one row that has the same literal in every dimension. It is not a group
+  // of the data, so it gets a plain name, comes last, and offers no
+  // cross-filter or drill (it has no entry in labelMap).
+  // The query asks for one row more than the row limit, and only the row of
+  // the others can be that extra one. With no more rows than the limit there
+  // are no groups beyond it, so a row with the literal in every dimension is
+  // then a group of the data that happens to have that name. (On an engine
+  // without the NULL-safe series join, such as Druid, a NULL group among the
+  // largest ones is counted with the others and leaves no extra row, so there
+  // the row of the others is then shown like a group.)
+  const othersName = t('Others');
+  const othersRow =
+    groupOthersWhenLimitReached &&
+    Number(rowLimit) > 0 &&
+    rawData.length > Number(rowLimit) &&
+    groupbyLabels.length > 0
+      ? rawData.find(datum =>
+          groupbyLabels.every(col => datum[col] === OTHERS_GROUP_VALUE),
+        )
+      : undefined;
+  const sliceName = (datum: DataRecord) =>
+    datum === othersRow
+      ? othersName
+      : extractGroupbyLabel({
+          datum,
+          groupby: groupbyLabels,
+          coltypeMapping,
+          timeFormatter: getTimeFormatter(dateFormat),
+        });
+
   let data = rawData;
   const otherRows: DataRecord[] = [];
   const otherTooltipData: string[][] = [];
@@ -361,12 +395,7 @@ export default function transformProps(
       contributionSum += contribution;
       otherRows.push(datum);
       otherTooltipData.push([
-        extractGroupbyLabel({
-          datum,
-          groupby: groupbyLabels,
-          coltypeMapping,
-          timeFormatter: getTimeFormatter(dateFormat),
-        }),
+        sliceName(datum),
         numberFormatter(datum[metricLabel] as number),
         percentFormatter(contribution),
       ]);
@@ -395,13 +424,15 @@ export default function transformProps(
     }
   }
 
+  if (othersRow && data.includes(othersRow)) {
+    data = [...data.filter(datum => datum !== othersRow), othersRow];
+  }
+
   const labelMap = data.reduce((acc: Record<string, string[]>, datum) => {
-    const label = extractGroupbyLabel({
-      datum,
-      groupby: groupbyLabels,
-      coltypeMapping,
-      timeFormatter: getTimeFormatter(dateFormat),
-    });
+    if (datum === othersRow) {
+      return acc;
+    }
+    const label = sliceName(datum);
     return {
       ...acc,
       [label]: groupbyLabels.map(col => datum[col] as string),
@@ -422,12 +453,7 @@ export default function transformProps(
   let totalValue = 0;
 
   const transformedData: PieSeriesOption[] = data.map(datum => {
-    const name = extractGroupbyLabel({
-      datum,
-      groupby: groupbyLabels,
-      coltypeMapping,
-      timeFormatter: getTimeFormatter(dateFormat),
-    });
+    const name = sliceName(datum);
 
     const isFiltered =
       filterState.selectedValues && !filterState.selectedValues.includes(name);

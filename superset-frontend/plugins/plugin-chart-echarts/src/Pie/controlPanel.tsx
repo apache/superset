@@ -59,6 +59,21 @@ const config: ControlPanelConfig = {
         ['row_limit'],
         [
           {
+            name: 'group_others_when_limit_reached',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Group remaining as "Others"'),
+              default: false,
+              description: t(
+                'Shows the groups beyond the row limit as one "Others" slice, so the chart adds up to the whole. The row limit then keeps the groups with the largest values of the metric.',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Number(controls?.row_limit?.value) > 0,
+            },
+          },
+        ],
+        [
+          {
             name: 'sort_by_metric',
             config: {
               ...sharedControls.sort_by_metric,

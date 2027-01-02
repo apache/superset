@@ -1548,6 +1548,8 @@ def test_big_number_trendline_query_preserves_time_filter_and_aggregation(
                     "columns": ["region"],
                     "metrics": ["count"],
                     "filters": [],
+                    # as Pie/buildQuery.ts sends it when "Others" is off
+                    "group_others_when_limit_reached": False,
                     "post_processing": [
                         {
                             "operation": "contribution",

@@ -104,3 +104,14 @@ test('label_overflow offers truncate and break, defaulting to truncate', () => {
 test('label_max_width defaults to 0 (no limit)', () => {
   expect(findControl('label_max_width')?.default).toBe(0);
 });
+
+test('offers "Group remaining as Others" only with a row limit', () => {
+  const name = 'group_others_when_limit_reached';
+
+  expect(findControl(name)?.default).toBe(false);
+  expect(isVisible(name, { row_limit: { value: 100 } })).toBe(true);
+  expect(isVisible(name, { row_limit: { value: '100' } })).toBe(true);
+  expect(isVisible(name, { row_limit: { value: 0 } })).toBe(false);
+  expect(isVisible(name, { row_limit: { value: null } })).toBe(false);
+  expect(isVisible(name, {})).toBe(false);
+});
