@@ -5463,6 +5463,21 @@ msgstr ""
 msgid "Custom SQL ad-hoc metrics are not enabled for this dataset"
 msgstr ""
 
+#, python-format
+msgid "Custom SQL can read %(tables)s only from the FROM clause of a sub-query."
+msgstr ""
+
+#, python-format
+msgid "Custom SQL can read another table only through a dataset you can access: %(tables)s"
+msgstr ""
+
+#, python-format
+msgid "Custom SQL can read only datasets, not %(sources)s."
+msgstr ""
+
+msgid "Custom SQL cannot read from table functions here."
+msgstr ""
+
 msgid "Custom SQL fields cannot be parsed as a single SQL statement."
 msgstr ""
 
@@ -16309,6 +16324,9 @@ msgid "Superset Chart"
 msgstr ""
 
 msgid "Superset Embedded SDK documentation."
+msgstr ""
+
+msgid "Superset cannot resolve a Snowflake table source. Use a table name such as marts.orders."
 msgstr ""
 
 msgid "Superset chart"

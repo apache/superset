@@ -471,6 +471,107 @@ def test_quoted_catalog_grant_is_isolated(
                 )
 
 
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM TABLE('orders')",
+        "SELECT * FROM TABLE(?)",
+        "SELECT * FROM IDENTIFIER(?)",
+        "SELECT * FROM IDENTIFIER('orders')",
+        "SELECT * FROM TABLE(FLATTEN(input => (SELECT tags FROM finance.orders)))",
+    ],
+)
+def test_sql_table_sources_require_a_grant(
+    snowflake_database: Database,
+    schema_grant_user: User,
+    strict: bool,
+    sql: str,
+) -> None:
+    """The schema grant on marts does not cover orders in finance."""
+    with pytest.raises(SupersetSecurityException):
+        security_manager.raise_for_access(
+            database=snowflake_database,
+            schema="finance",
+            sql=sql,
+            force_dataset_match=strict,
+        )
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_sql_table_sources_in_rendered_script(
+    snowflake_database: Database,
+    schema_grant_user: User,
+    stored: bool,
+) -> None:
+    """Check every statement in the rendered SQL on execution and retrieval."""
+    from superset.models.sql_lab import Query
+
+    script: str = "SELECT 1; SELECT * FROM TABLE('orders')"
+    query: Query = Query(
+        database=snowflake_database,
+        schema="finance",
+        sql="SELECT 1",
+        executed_sql=script if stored else None,
+    )
+    with pytest.raises(
+        SupersetSecurityException,
+        match=r"Superset cannot resolve a Snowflake table source\. Use a table name",
+    ):
+        security_manager.raise_for_access(
+            query=query,
+            rendered_sql=None if stored else script,
+            force_dataset_match=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM IDENTIFIER('orders')",
+        "SELECT * FROM TABLE(GENERATOR(ROWCOUNT => 2))",
+    ],
+)
+def test_sql_resolved_table_sources(
+    snowflake_database: Database,
+    schema_grant_user: User,
+    sql: str,
+) -> None:
+    """A plain identifier uses its schema grant and a generator reads no table."""
+    security_manager.raise_for_access(
+        database=snowflake_database, schema="marts", sql=sql
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM IDENTIFIER('orders')",
+        "SELECT * FROM TABLE(FLATTEN(input => (SELECT ARRAY_AGG(tags) "
+        "FROM marts.orders)))",
+        "SELECT * FROM TABLE(GENERATOR(ROWCOUNT => (SELECT COUNT(*) "
+        "FROM marts.orders)))",
+        "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT tags FROM marts.orders), ','))",
+        "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE("
+        "(SELECT tags FROM marts.orders), ','))",
+    ],
+)
+def test_sql_source_matches_registered_dataset(
+    snowflake_database: Database,
+    sql: str,
+) -> None:
+    """Literal identifiers and built-in arguments use the registered dataset."""
+    dataset: SqlaTable = _dataset(snowflake_database, "marts", DEFAULT_CATALOG)
+    assert dataset.perm is not None
+    with override_user(_user_with(("datasource_access", dataset.perm))):
+        security_manager.raise_for_access(
+            database=snowflake_database,
+            schema="marts",
+            sql=sql,
+            force_dataset_match=True,
+        )
+
+
 @pytest.mark.parametrize("catalog", ["sales_db", "Sales_Db", "SALES_DB", '"SALES_DB"'])
 def test_unquoted_sql_catalog_uses_uppercase_grant(
     snowflake_database: Database,

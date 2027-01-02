@@ -33,6 +33,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 from sqlglot import exp
@@ -428,19 +429,23 @@ def test_column_values_endpoint_caches_per_predicate_rule(
 
 
 RULE_KEY = '["rls", null, "main", "ruled_sales", "(warehouse_id = 23)"]'
+# A request WHERE that reads ruled_sales also keys table access by viewer.
+VIEWER_KEY: str = "subquery-tables-read-by-user-1"
 
 
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
 def test_expression_rules_are_collected_when_the_time_column_is_unknown(
     orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: MockerFixture,
 ) -> None:
     orders, _ = orders_dataset
+    mocker.patch("superset.utils.rls.get_user_id", return_value=1)
 
     keys = orders._get_query_rls_cache_keys(
         {"granularity": "not_a_time_column", "extras": {"where": PREDICATE}}
     )
 
-    assert keys == [RULE_KEY]
+    assert keys == [RULE_KEY, VIEWER_KEY]
 
 
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
@@ -448,6 +453,7 @@ def test_expression_rules_are_collected_for_a_series_limit_prequery(
     orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
 ) -> None:
     orders, _ = orders_dataset
+    mocker.patch("superset.utils.rls.get_user_id", return_value=1)
     # an engine without joins finds the top series with a query of its own
     mocker.patch.object(orders.db_engine_spec, "allows_joins", False)
     collector = mocker.spy(SqlaTable, "_get_query_rls_cache_keys")
@@ -461,7 +467,7 @@ def test_expression_rules_are_collected_for_a_series_limit_prequery(
         }
     )
 
-    assert keys == [RULE_KEY]
+    assert keys == [RULE_KEY, VIEWER_KEY]
     assert collector.call_count == 2
     prequery = collector.call_args_list[1].args[1]
     assert prequery["row_limit"] == 5
@@ -744,7 +750,13 @@ def test_chart_key_marks_a_query_that_embeds_the_rewritten_predicate(
         (True, RULE_CLAUSE, PREDICATE, {}, []),
         (True, RULE_CLAUSE, PREDICATE, {"apply_fetch_values_predicate": False}, []),
         # not applied, next to another expression that reads the ruled table
-        (True, RULE_CLAUSE, PREDICATE, {"extras": {"where": PREDICATE}}, [RULE_KEY]),
+        (
+            True,
+            RULE_CLAUSE,
+            PREDICATE,
+            {"extras": {"where": PREDICATE}},
+            [RULE_KEY, VIEWER_KEY],
+        ),
         # applied, but its tables carry no row filters
         (True, None, PREDICATE, {"apply_fetch_values_predicate": True}, []),
         (
@@ -768,7 +780,7 @@ def test_chart_key_marks_a_query_that_embeds_the_rewritten_predicate(
             RULE_CLAUSE,
             "amount   >=  10",
             {"apply_fetch_values_predicate": True, "extras": {"where": PREDICATE}},
-            [RULE_KEY],
+            [RULE_KEY, VIEWER_KEY],
         ),
         # no predicate to apply
         (
@@ -776,7 +788,7 @@ def test_chart_key_marks_a_query_that_embeds_the_rewritten_predicate(
             RULE_CLAUSE,
             None,
             {"apply_fetch_values_predicate": True, "extras": {"where": PREDICATE}},
-            [RULE_KEY],
+            [RULE_KEY, VIEWER_KEY],
         ),
         (True, RULE_CLAUSE, "", {"apply_fetch_values_predicate": True}, []),
         # sub-queries are refused, so nothing is rewritten
@@ -796,6 +808,7 @@ def test_chart_key_is_not_marked_when_the_predicate_is_not_rewritten(
     orders.fetch_values_predicate = predicate
     _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=flag)
     _use_rule(mocker, rule)
+    mocker.patch("superset.utils.rls.get_user_id", return_value=1)
     collector = mocker.spy(SqlaTable, "_get_query_rls_cache_keys")
 
     assert _chart_marker(orders, **query) is None

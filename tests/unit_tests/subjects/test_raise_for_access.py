@@ -510,17 +510,22 @@ def test_raise_for_access_datasource_chart_viewer_no_promiscuous_denies(
 # -- Query schema_access path tests --
 
 
+def _schema_access_main_only(permission_name: str, view_name: str) -> bool:
+    """Grant access only to the default schema on the examples database."""
+    return permission_name == "schema_access" and view_name == "[examples].[main]"
+
+
 def test_raise_for_access_query_schema_access_non_author(app_context):
     """A schema_access holder can explore another author's SQL Lab query.
     Mirrors _authorize_datasource in superset/commands/explore/get.py,
     which passes the Query under both ``query=`` and ``datasource=``.
     """
     from superset.models.sql_lab import Query
-    from superset.sql.parse import Table
 
     sm = _make_sm()
     database = MagicMock()
     database.database_name = "examples"
+    database.db_engine_spec.engine = "postgresql"
     database.get_default_catalog.return_value = None
     database.get_default_schema_for_query.return_value = "main"
     query = Query(sql="SELECT * FROM t1", schema="main", catalog=None, user_id=2)
@@ -528,19 +533,12 @@ def test_raise_for_access_query_schema_access_non_author(app_context):
     query.status = "success"
     query.id = 42
 
-    def schema_access_main_only(permission_name, view_name):
-        return permission_name == "schema_access" and view_name == "[examples].[main]"
-
-    parse_result = MagicMock()
-    parse_result.tables = {Table("t1", "main", None)}
-
     with (
         patch.object(sm, "can_access_all_datasources", return_value=False),
         patch.object(sm, "can_access_all_databases", return_value=False),
-        patch.object(sm, "can_access", side_effect=schema_access_main_only),
+        patch.object(sm, "can_access", side_effect=_schema_access_main_only),
         patch.object(sm, "is_editor", return_value=False),
         patch("superset.security.manager.get_user_id", return_value=999),
-        patch("superset.security.manager.process_jinja_sql", return_value=parse_result),
     ):
         sm.raise_for_access(
             query=query,
@@ -557,29 +555,27 @@ def test_raise_for_access_query_schema_access_denied_ungranted_schema(app_contex
     sm = _make_sm()
     database = MagicMock()
     database.database_name = "examples"
+    database.db_engine_spec.engine = "postgresql"
     database.get_default_catalog.return_value = None
     database.get_default_schema_for_query.return_value = "main"
-    query = Query(sql="SELECT * FROM t1", schema="main", catalog=None, user_id=2)
+    query: Query = Query(
+        sql="SELECT * FROM other.t1", schema="main", catalog=None, user_id=2
+    )
     object.__setattr__(query, "database", database)
     query.status = "success"
     query.id = 42
 
-    parse_result = MagicMock()
-    # SQL touches a table in "other" schema, not the granted "main" schema.
-    parse_result.tables = {Table("t1", "other", None)}
-
     with (
         patch.object(sm, "can_access_all_datasources", return_value=False),
         patch.object(sm, "can_access_all_databases", return_value=False),
-        patch.object(sm, "can_access", return_value=False),
+        patch.object(sm, "can_access", side_effect=_schema_access_main_only),
         patch.object(sm, "is_editor", return_value=False),
-        patch.object(sm, "get_table_access_error_object", return_value=MagicMock()),
+        patch.object(sm, "get_table_access_error_object") as access_error,
         patch(
             "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
             return_value=[],
         ),
         patch("superset.security.manager.get_user_id", return_value=999),
-        patch("superset.security.manager.process_jinja_sql", return_value=parse_result),
     ):
         with pytest.raises(SupersetSecurityException):
             sm.raise_for_access(
@@ -587,6 +583,7 @@ def test_raise_for_access_query_schema_access_denied_ungranted_schema(app_contex
                 datasource=query,
                 allow_query_authorship_bypass=True,
             )
+        access_error.assert_called_once_with({Table("t1", "other")})
 
 
 def test_explore_command_uses_chart_access_when_slice_exists(app_context):

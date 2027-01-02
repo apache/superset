@@ -35,15 +35,19 @@ from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
+from flask_appbuilder.security.sqla.models import User
+from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlglot import exp
 
+from superset import security_manager
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.models.core import Database
 from superset.sql.parse import SQLScript
 from superset.superset_typing import AdhocMetric, QueryObjectDict
+from superset.utils.core import override_user
 from tests.unit_tests.conftest import with_feature_flags
 
 # warehouse 23 passes the rule; warehouse 40's rows must never reach a result
@@ -156,6 +160,8 @@ def test_saved_metric_subquery_reaches_the_ruled_table(
 
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
 def test_adhoc_metric_subquery_reaches_the_ruled_table(
+    mocker: MockerFixture,
+    session: Session,
     ruled_virtual_dataset: tuple[SqlaTable, MagicMock],
 ) -> None:
     virtual, _ = ruled_virtual_dataset
@@ -163,7 +169,19 @@ def test_adhoc_metric_subquery_reaches_the_ruled_table(
         AdhocMetric,
         {"expressionType": "SQL", "sqlExpression": f"SUM({SUBQUERY})", "label": "m"},
     )
-    sql = _run(virtual, {"columns": [], "metrics": [adhoc]})
+    physical: SqlaTable = (
+        session.query(SqlaTable).filter_by(table_name="secret_sales").one()
+    )
+    viewer: User = User(id=1, username="viewer")
+    mocker.patch.object(
+        security_manager,
+        "_has_view_access",
+        side_effect=lambda user, perm, view: (
+            user is viewer and perm == "datasource_access" and view == physical.perm
+        ),
+    )
+    with override_user(viewer):
+        sql: str = _run(virtual, {"columns": [], "metrics": [adhoc]})
     assert _reads_of_secret_sales_are_all_filtered(sql), sql
 
 

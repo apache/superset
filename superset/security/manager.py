@@ -8063,7 +8063,18 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         parse_template_params,
                         rendered_sql=rendered_sql,
                     )
-                # Under strict scoping, refuse any statement the parser
+                if parse_result.script.has_unresolved_table_source():
+                    raise SupersetSecurityException(
+                        SupersetError(
+                            error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
+                            message=_(
+                                "Superset cannot resolve a Snowflake table source. "
+                                "Use a table name such as marts.orders."
+                            ),
+                            level=ErrorLevel.ERROR,
+                        )
+                    )
+                # Under strict scoping, also refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and
                 # non-sqlglot engines such as Kusto KQL whose statement
