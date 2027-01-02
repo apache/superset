@@ -369,6 +369,40 @@ test.each([
   },
 );
 
+test.each([[], ['count']].map(metrics => ({ metrics })))(
+  'Precomputed Box Plot disables drill to detail with metrics $metrics',
+  async ({ metrics }) => {
+    renderMenu({
+      formData: {
+        ...defaultFormData,
+        viz_type: VizType.BoxPlot,
+        stats_input: 'precomputed',
+        metrics,
+      },
+      isContextMenu: true,
+      filters: [filterA],
+    });
+
+    const reason =
+      'Drill to detail is disabled because this chart does not group data by dimension value.';
+    await expectDrillToDetailDisabled(reason);
+    await expectDrillToDetailByDisabled(reason);
+  },
+);
+
+test('Calculated Box Plot enables drill to detail with retained metrics', async () => {
+  renderMenu({
+    formData: {
+      ...defaultFormData,
+      viz_type: VizType.BoxPlot,
+      stats_input: 'calculated',
+      metrics: ['count'],
+    },
+  });
+
+  await expectDrillToDetailEnabled();
+});
+
 test('dropdown menu for unsupported chart', async () => {
   renderMenu({ formData: unsupportedChartFormData });
   await expectDrillToDetailEnabled();

@@ -61,12 +61,102 @@ export const validateDensityBandwidth = (value: unknown): string | false => {
   return false;
 };
 
+const isPrecomputed = ({ controls }: ControlPanelsContainerProps) =>
+  controls?.stats_input?.value === 'precomputed';
+
+const isCalculated = (props: ControlPanelsContainerProps) =>
+  !isPrecomputed(props);
+
 const getStyle = ({ controls }: ControlPanelsContainerProps) =>
   controls?.distribution_style?.value ?? DEFAULT_FORM_DATA.distributionStyle;
 const isViolin = (props: ControlPanelsContainerProps) =>
-  getStyle(props) === 'violin';
+  isCalculated(props) && getStyle(props) === 'violin';
 const isRidgeline = (props: ControlPanelsContainerProps) =>
-  getStyle(props) === 'ridgeline';
+  isCalculated(props) && getStyle(props) === 'ridgeline';
+
+// Hidden controls are still validated, so a control that is only needed in
+// one statistics mode must be required in that mode alone.
+const requiredInMode = (
+  precomputed: boolean,
+  base: {
+    mapStateToProps?: (
+      state: ControlPanelState,
+      controlState: ControlState,
+    ) => object;
+  } = {},
+) => ({
+  shouldMapStateToProps: () => true,
+  mapStateToProps: (state: ControlPanelState, controlState: ControlState) => ({
+    ...base.mapStateToProps?.(state, controlState),
+    isPrecomputed: state?.form_data?.stats_input === 'precomputed',
+  }),
+  validators: [
+    (value: unknown, state?: ControlState) =>
+      state?.isPrecomputed === precomputed ? validateNonEmpty(value) : false,
+  ],
+  validationDependencies: ['stats_input'],
+});
+
+// Fills an empty statistic from the dataset column with its default name, only
+// on a new chart in precomputed mode. A control the user just cleared (its
+// previous value was set) is not filled again.
+const autoMappedColumn = (
+  name: string,
+  state: ControlPanelState,
+  controlState: ControlState,
+) => {
+  if (
+    controlState?.value !== undefined ||
+    state?.controls?.[name]?.value !== undefined ||
+    state?.form_data?.stats_input !== 'precomputed' ||
+    state?.form_data?.slice_id ||
+    state?.slice?.slice_id
+  ) {
+    return {};
+  }
+  const stat = name.replace(/_column$/, '');
+  const match = (
+    (state?.datasource?.columns ?? []) as { column_name?: string }[]
+  ).find(column => column.column_name?.toLowerCase() === stat);
+  return match?.column_name ? { value: match.column_name } : {};
+};
+
+const statsInputChanged = (
+  prevState: ControlPanelState,
+  state: ControlPanelState,
+) => prevState?.form_data?.stats_input !== state?.form_data?.stats_input;
+
+const statColumn = (
+  name: string,
+  label: string,
+  description: string,
+  required: boolean,
+) => {
+  const mapStateToProps = (
+    state: ControlPanelState,
+    controlState: ControlState,
+  ) => ({
+    ...sharedControls.series.mapStateToProps?.(state, controlState),
+    ...autoMappedColumn(name, state, controlState),
+  });
+  return [
+    {
+      name,
+      config: {
+        ...sharedControls.series,
+        label,
+        description,
+        visibility: isPrecomputed,
+        resetOnHide: false,
+        ...(required
+          ? requiredInMode(true, { mapStateToProps })
+          : { mapStateToProps, validationDependencies: ['stats_input'] }),
+        // recomputed only when the mode changes, so a cleared control stays empty
+        shouldMapStateToProps: statsInputChanged,
+      },
+    },
+  ];
+};
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
@@ -74,13 +164,35 @@ const config: ControlPanelConfig = {
       label: t('Query'),
       expanded: true,
       controlSetRows: [
+        [
+          {
+            name: 'stats_input',
+            config: {
+              type: 'RadioButtonControl',
+              label: t('Statistics source'),
+              default: 'calculated',
+              options: [
+                ['calculated', t('Calculated')],
+                ['precomputed', t('Precomputed')],
+              ],
+              description: t(
+                'Calculate statistics from metrics, or read precomputed values from columns.',
+              ),
+            },
+          },
+        ],
         ['columns'],
         [
           {
             name: 'time_grain_sqla',
             config: {
               ...sharedControls.time_grain_sqla,
-              visibility: ({ controls }) => {
+              resetOnHide: false,
+              visibility: props => {
+                const { controls } = props;
+                if (isPrecomputed(props)) {
+                  return false;
+                }
                 const dttmLookup = Object.fromEntries(
                   ensureIsArray(controls?.columns?.options).map(option => [
                     option.column_name,
@@ -105,6 +217,58 @@ const config: ControlPanelConfig = {
           'temporal_columns_lookup',
         ],
         ['groupby'],
+        statColumn(
+          'lower_whisker_column',
+          t('Lower whisker'),
+          t('Column holding the lower whisker of each box.'),
+          true,
+        ),
+        statColumn(
+          'q1_column',
+          t('1st quartile'),
+          t('Column holding the first quartile of each box.'),
+          true,
+        ),
+        statColumn(
+          'median_column',
+          t('Median'),
+          t('Column holding the median of each box.'),
+          true,
+        ),
+        statColumn(
+          'q3_column',
+          t('3rd quartile'),
+          t('Column holding the third quartile of each box.'),
+          true,
+        ),
+        statColumn(
+          'upper_whisker_column',
+          t('Upper whisker'),
+          t('Column holding the upper whisker of each box.'),
+          true,
+        ),
+        statColumn(
+          'mean_column',
+          t('Mean'),
+          t('Optional column holding the mean, shown in the tooltip.'),
+          false,
+        ),
+        statColumn(
+          'count_column',
+          t('Observation count'),
+          t(
+            'Optional column holding the number of observations, shown in the tooltip.',
+          ),
+          false,
+        ),
+        statColumn(
+          'outliers_column',
+          t('Outliers'),
+          t(
+            'Optional column holding an array of outlier values, such as a JSON array or a database array.',
+          ),
+          false,
+        ),
         ['metrics'],
         ['adhoc_filters'],
         ['series_limit'],
@@ -113,7 +277,11 @@ const config: ControlPanelConfig = {
             // Ranks which series to keep; it does not sort rows, so semantic
             // views keep offering every metric here.
             name: 'series_limit_metric',
-            override: sortByAnyMetric(),
+            override: {
+              ...sortByAnyMetric(),
+              visibility: isCalculated,
+              resetOnHide: false,
+            },
           },
         ],
         ['row_limit'],
@@ -124,6 +292,7 @@ const config: ControlPanelConfig = {
               type: 'RadioButtonControl',
               label: t('Distribution style'),
               default: DEFAULT_FORM_DATA.distributionStyle,
+              visibility: isCalculated,
               options: [
                 ['box', t('Box')],
                 ['violin', t('Violin')],
@@ -144,6 +313,8 @@ const config: ControlPanelConfig = {
               freeForm: true,
               label: t('Whisker/outlier options'),
               default: 'Tukey',
+              visibility: isCalculated,
+              resetOnHide: false,
               description: t(
                 'Determines how whiskers and outliers are calculated.',
               ),
@@ -181,6 +352,7 @@ const config: ControlPanelConfig = {
               shouldMapStateToProps: () => true,
               mapStateToProps: state => ({
                 hasDensity:
+                  state?.form_data?.stats_input !== 'precomputed' &&
                   (state?.form_data?.distribution_style ??
                     DEFAULT_FORM_DATA.distributionStyle) !== 'box',
               }),
@@ -193,7 +365,7 @@ const config: ControlPanelConfig = {
                   t('Curve smoothness'),
                 ),
               ],
-              validationDependencies: ['distribution_style'],
+              validationDependencies: ['distribution_style', 'stats_input'],
               visibility: props => isViolin(props) || isRidgeline(props),
             },
           },
@@ -307,11 +479,19 @@ const config: ControlPanelConfig = {
     },
   ],
   controlOverrides: {
+    metrics: {
+      ...requiredInMode(false, sharedControls.metrics),
+      visibility: isCalculated,
+      resetOnHide: false,
+    },
+    series_limit: { visibility: isCalculated, resetOnHide: false },
+    row_limit: { visibility: isCalculated },
     groupby: {
       label: t('Dimensions'),
       description: t(
         'Categories to group by on the x-axis, or one row each in the ridgeline style.',
       ),
+      ...requiredInMode(true, sharedControls.groupby),
     },
     columns: {
       label: t('Distribute across'),
@@ -333,7 +513,9 @@ const config: ControlPanelConfig = {
         }
         return control.value;
       },
-      validators: [validateNonEmpty],
+      ...requiredInMode(false, sharedControls.columns),
+      visibility: isCalculated,
+      resetOnHide: false,
     },
   },
   formDataOverrides: formData => {

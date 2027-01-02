@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { QueryFormData } from '@superset-ui/core';
+import { QueryFormColumn, QueryFormData } from '@superset-ui/core';
 import {
   BaseChartProps,
   BaseTransformedProps,
@@ -35,7 +35,18 @@ export type BoxPlotQueryFormData = QueryFormData & {
   densityBandwidth?: number | string;
   showInnerBox?: boolean;
   ridgelineOverlap?: number;
+  statsInput?: BoxPlotStatsInput;
+  lowerWhiskerColumn?: QueryFormColumn;
+  q1Column?: QueryFormColumn;
+  medianColumn?: QueryFormColumn;
+  q3Column?: QueryFormColumn;
+  upperWhiskerColumn?: QueryFormColumn;
+  meanColumn?: QueryFormColumn;
+  countColumn?: QueryFormColumn;
+  outliersColumn?: QueryFormColumn;
 } & TitleFormData;
+
+export type BoxPlotStatsInput = 'calculated' | 'precomputed';
 
 export type BoxPlotDistributionStyle = 'box' | 'violin' | 'ridgeline';
 
@@ -92,4 +103,4 @@ export interface EchartsBoxPlotChartProps extends BaseChartProps<BoxPlotQueryFor
 export type BoxPlotChartTransformedProps =
   BaseTransformedProps<BoxPlotQueryFormData> &
     CrossFilterTransformedProps &
-    ContextMenuTransformedProps;
+    ContextMenuTransformedProps & { dataError?: string };
