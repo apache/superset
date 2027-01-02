@@ -17,7 +17,7 @@
 import logging
 
 from flask import Response
-from flask_appbuilder.api import expose, protect, safe
+from flask_appbuilder.api import expose, protect
 
 from superset.commands.dashboard.filter_state.create import CreateFilterStateCommand
 from superset.commands.dashboard.filter_state.delete import DeleteFilterStateCommand
@@ -30,6 +30,7 @@ from superset.commands.temporary_cache.exceptions import (
 from superset.commands.temporary_cache.parameters import CommandParameters
 from superset.extensions import event_logger
 from superset.temporary_cache.api import CODEC, TemporaryCacheRestApi
+from superset.views.error_handling import handle_api_exception
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class DashboardFilterStateRestApi(TemporaryCacheRestApi):
 
     @expose("/<int:pk>/filter_state", methods=("POST",))
     @protect()
-    @safe
+    @handle_api_exception
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.post",
         log_to_statsd=False,
@@ -176,7 +177,7 @@ class DashboardFilterStateRestApi(TemporaryCacheRestApi):
 
     @expose("/<int:pk>/filter_state/<string:key>", methods=("PUT",))
     @protect()
-    @safe
+    @handle_api_exception
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.put",
         log_to_statsd=False,
@@ -231,7 +232,7 @@ class DashboardFilterStateRestApi(TemporaryCacheRestApi):
 
     @expose("/<int:pk>/filter_state/<string:key>", methods=("GET",))
     @protect()
-    @safe
+    @handle_api_exception
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get",
         log_to_statsd=False,
@@ -295,7 +296,7 @@ class DashboardFilterStateRestApi(TemporaryCacheRestApi):
 
     @expose("/<int:pk>/filter_state/<string:key>", methods=("DELETE",))
     @protect()
-    @safe
+    @handle_api_exception
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.delete",
         log_to_statsd=False,
