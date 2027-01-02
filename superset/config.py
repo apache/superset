@@ -1826,6 +1826,10 @@ ALLOWED_EXTENSIONS = {*EXCEL_EXTENSIONS, *CSV_EXTENSIONS, *COLUMNAR_EXTENSIONS}
 # note: index option should not be overridden
 CSV_EXPORT = {"encoding": "utf-8-sig"}
 
+# Format the numbers of Table chart CSV exports as the chart shows them, with the
+# D3_FORMAT separators. Streaming exports are left unformatted.
+CSV_EXPORT_FORMATTED_NUMBERS = False
+
 # CSV Streaming: row threshold for using streaming CSV exports
 # When row count >= this threshold, use streaming response instead of loading
 # all data into memory. Streaming provides real-time progress and handles

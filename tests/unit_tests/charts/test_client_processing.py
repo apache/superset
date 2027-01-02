@@ -6370,6 +6370,24 @@ def test_apply_client_processing_csv_format_bytes_data():
     assert "% of total" in processed["queries"][0]["data"]
 
 
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_apply_client_processing_passes_formatted_table_csv_through(
+    viz_type: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(current_app.config, "CSV_EXPORT_FORMATTED_NUMBERS", True)
+    data = "name,revenue\na,19.80\n".encode("utf-8-sig")
+    result = {"queries": [{"result_format": ChartDataResultFormat.CSV, "data": data}]}
+    form_data = {
+        "viz_type": viz_type,
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    processed = apply_client_processing(result, form_data)
+
+    assert processed["queries"][0]["data"] == data
+
+
 @with_config({"CSV_EXPORT": {"encoding": "latin-1"}})
 def test_apply_client_processing_csv_format_bytes_data_non_default_encoding():
     """

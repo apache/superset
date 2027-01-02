@@ -430,6 +430,195 @@ def test_get_data_csv(mock_df_to_escaped_csv, processor, mock_query_context):
     )
 
 
+def _csv_export(
+    df: pd.DataFrame,
+    coltypes: list[GenericDataType],
+    form_data: dict[str, Any],
+    datasource_data: dict[str, Any] | None = None,
+) -> str:
+    query_context = MagicMock()
+    query_context.result_format = ChartDataResultFormat.CSV
+    query_context.form_data = form_data
+    query_context.datasource.data = {"verbose_map": {}, **(datasource_data or {})}
+    result = QueryContextProcessor(query_context).get_data(df, coltypes)
+    return cast(bytes, result).decode("utf-8")
+
+
+@pytest.fixture
+def formatted_csv_export(app: Flask, mocker: MockerFixture) -> None:
+    mocker.patch.dict(
+        app.config,
+        {"CSV_EXPORT": {"encoding": "utf-8"}, "CSV_EXPORT_FORMATTED_NUMBERS": True},
+    )
+
+
+def test_get_data_csv_formats_numbers_like_the_table_chart(
+    formatted_csv_export: None,
+) -> None:
+    df = pd.DataFrame(
+        {
+            "year": [2024],
+            "revenue": [19.799999999999997],
+            "count": [1234567],
+        }
+    )
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue", "count"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    result = _csv_export(df, [GenericDataType.NUMERIC] * 3, form_data)
+
+    assert result == "year,revenue,count\n2024,19.80,1.23M\n"
+
+
+@pytest.mark.parametrize(
+    "viz_type, enabled",
+    [("table", False), ("echarts_timeseries_bar", True)],
+)
+def test_get_data_csv_keeps_raw_numbers_unless_enabled_for_a_table(
+    app: Flask, mocker: MockerFixture, viz_type: str, enabled: bool
+) -> None:
+    mocker.patch.dict(
+        app.config,
+        {"CSV_EXPORT": {"encoding": "utf-8"}, "CSV_EXPORT_FORMATTED_NUMBERS": enabled},
+    )
+    df = pd.DataFrame({"revenue": [19.799999999999997]})
+    form_data = {
+        "viz_type": viz_type,
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    result = _csv_export(df, [GenericDataType.NUMERIC], form_data)
+
+    assert result == "revenue\n19.799999999999997\n"
+
+
+def test_get_data_csv_formats_a_metric_by_source_name_not_label(
+    formatted_csv_export: None,
+) -> None:
+    df = pd.DataFrame({"code": [1234567, 1234568], "ID": [1234567, 1234568]})
+    form_data = {"viz_type": "table", "groupby": ["code"], "metrics": ["ID"]}
+
+    result = _csv_export(
+        df,
+        [GenericDataType.NUMERIC, GenericDataType.NUMERIC],
+        form_data,
+        {"verbose_map": {"code": "ID"}},
+    )
+
+    assert result == "ID,ID\n1234567,1.23M\n1234568,1.23M\n"
+
+
+def test_get_data_csv_resolves_a_currency_column_sharing_a_label(
+    formatted_csv_export: None,
+) -> None:
+    df = pd.DataFrame(
+        {
+            "ccy": ["USD", "EUR"],
+            "region": ["US", "EU"],
+            "revenue": [1234.5, 1234.5],
+        }
+    )
+    form_data = {
+        "viz_type": "table",
+        "groupby": ["ccy", "region"],
+        "metrics": ["revenue"],
+        "column_config": {
+            "revenue": {
+                "d3NumberFormat": ",.2f",
+                "currencyFormat": {"symbol": "AUTO", "symbolPosition": "prefix"},
+            }
+        },
+    }
+
+    result = _csv_export(
+        df,
+        [GenericDataType.STRING, GenericDataType.STRING, GenericDataType.NUMERIC],
+        form_data,
+        {
+            "verbose_map": {"ccy": "Symbol", "region": "Symbol"},
+            "currency_code_column": "ccy",
+        },
+    )
+
+    assert result == (
+        'Symbol,Symbol,revenue\nUSD,US,"$ 1,234.50"\nEUR,EU,"€ 1,234.50"\n'
+    )
+
+
+def test_get_data_csv_applies_small_number_format_for_ag_grid(
+    formatted_csv_export: None,
+) -> None:
+    df = pd.DataFrame({"share": [0.125, 2.5]})
+    form_data = {
+        "viz_type": "ag-grid-table",
+        "metrics": ["share"],
+        "column_config": {
+            "share": {"d3NumberFormat": ",.2f", "d3SmallNumberFormat": ".1%"}
+        },
+    }
+
+    result = _csv_export(df, [GenericDataType.NUMERIC], form_data)
+
+    assert result == "share\n12.5%\n2.50\n"
+
+
+def test_get_data_csv_keeps_infinite_values(formatted_csv_export: None) -> None:
+    df = pd.DataFrame({"revenue": [float("inf"), float("-inf"), None, 1.5]})
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    result = _csv_export(df, [GenericDataType.NUMERIC], form_data)
+
+    assert result == 'revenue\ninf\n-inf\n""\n1.50\n'
+
+
+def test_get_data_csv_uses_d3_format_separators(
+    app: Flask, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(
+        app.config,
+        {
+            "CSV_EXPORT": {"encoding": "utf-8", "sep": ";", "decimal": ","},
+            "CSV_EXPORT_FORMATTED_NUMBERS": True,
+            "D3_FORMAT": {"decimal": ",", "thousands": "."},
+        },
+    )
+    df = pd.DataFrame({"name": ["a.b,c"], "revenue": [1234.5]})
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    result = _csv_export(
+        df, [GenericDataType.STRING, GenericDataType.NUMERIC], form_data
+    )
+
+    assert result == "name;revenue\na.b,c;1.234,50\n"
+
+
+def test_get_data_csv_formats_decimal_metrics(formatted_csv_export: None) -> None:
+    df = pd.DataFrame({"revenue": [Decimal("19.849"), None], "id": [1, 2]})
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.1f"}},
+    }
+
+    result = _csv_export(
+        df, [GenericDataType.NUMERIC, GenericDataType.NUMERIC], form_data
+    )
+
+    assert result == "revenue,id\n19.8,1\n,2\n"
+
+
 @patch("superset.common.query_context_processor.excel.df_to_excel")
 @patch("superset.common.query_context_processor.excel.apply_column_types")
 def test_get_data_xlsx(

@@ -267,11 +267,13 @@ def _materialize_full_payload(
         payload["collabels"] = extract_display_labels(
             payload.get("label_map") or {}, payload["colnames"], datasource
         )
-        payload["data"] = query_context.get_data(df, payload["coltypes"])
-        payload["result_format"] = query_context.result_format
         payload["detected_currency"] = _detect_currency(
             query_context, query_obj, datasource, df
         )
+        payload["data"] = query_context.get_data(
+            df, payload["coltypes"], detected_currency=payload["detected_currency"]
+        )
+        payload["result_format"] = query_context.result_format
         guidance: str | None = _semantic_null_metric_warning(datasource, query_obj, df)
         if guidance:
             payload["warning"] = "\n".join(

@@ -75,6 +75,31 @@ def test_results_payload_preserves_semantic_cache_provenance(cache_status: str) 
     assert "df" not in result
 
 
+def test_full_payload_hands_detected_currency_to_get_data() -> None:
+    context: MagicMock = MagicMock()
+    query: MagicMock = MagicMock(result_type=ChartDataResultType.FULL)
+    df = pd.DataFrame({"revenue": [5]})
+    payload: dict[str, Any] = {
+        "df": df,
+        "status": QueryStatus.SUCCESS,
+        "rowcount": 1,
+        "applied_filter_columns": [],
+        "rejected_filter_columns": [],
+    }
+    with (
+        patch.object(query_actions, "_get_datasource", return_value=MagicMock()),
+        patch.object(query_actions, "_detect_currency", return_value="USD"),
+        patch.object(query_actions, "_filter_status", return_value={}),
+        patch.object(query_actions, "extract_dataframe_dtypes", return_value=[0]),
+    ):
+        result: dict[str, Any] = query_actions._materialize_full_payload(
+            context, query, payload
+        )
+
+    context.get_data.assert_called_once_with(df, [0], detected_currency="USD")
+    assert result["detected_currency"] == "USD"
+
+
 def test_prepare_drill_detail_query_does_not_strip_filters() -> None:
     """Drill preparation keeps filters while rewriting the row query shape."""
     applied_filter: QueryObjectFilterClause = {
