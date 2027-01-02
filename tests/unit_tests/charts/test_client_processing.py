@@ -8466,3 +8466,392 @@ def test_pivot_table_v2_fraction_of_total_without_show_values_as(
     assert result.loc[("US",), ("SUM(num)", "boy")] == (
         "0.125" if aggregate_function.startswith("Sum") else "0.3333"
     )
+
+
+def _simple_metric(aggregate: str, column: str) -> dict[str, Any]:
+    return {
+        "expressionType": "SIMPLE",
+        "aggregate": aggregate,
+        "column": {"column_name": column},
+        "label": f"{aggregate}({column})",
+    }
+
+
+def _orders_df() -> pd.DataFrame:
+    """One row per region and channel, as the query of a pivot chart returns it."""
+    return pd.DataFrame(
+        {
+            "region": ["East", "East", "West", "West"],
+            "channel": ["Shop", "Web", "Shop", "Web"],
+            "SUM(amount)": [20, 30, 40, 50],
+            "MIN(amount)": [1, 2, 3, 4],
+            "MAX(amount)": [10, 7, 3, 8],
+            "MAX(ordered_at)": pd.to_datetime(
+                [
+                    "2026-01-05 10:00",
+                    "2026-03-01 08:30",
+                    "2026-02-10 12:00",
+                    "2026-01-20 09:15",
+                ]
+            ),
+        }
+    )
+
+
+def _orders_form_data(*metrics: Any, **overrides: Any) -> dict[str, Any]:
+    return {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["channel"],
+        "metrics": list(metrics),
+        "metricsLayout": "COLUMNS",
+        "rowTotals": True,
+        "colTotals": True,
+        **overrides,
+    }
+
+
+def _export_orders(
+    df: pd.DataFrame, form_data: dict[str, Any], result_format: ChartDataResultFormat
+) -> pd.DataFrame:
+    """Send a query result through the export path and read the file back."""
+    data: Any = df.to_dict("records")
+    if result_format == ChartDataResultFormat.CSV:
+        data = df.to_csv(index=False)
+    elif result_format == ChartDataResultFormat.XLSX:
+        data = excel.df_to_excel(df, index=False)
+    result = {"queries": [{"result_format": result_format, "data": data}]}
+    output = apply_client_processing(result, form_data)["queries"][0]["data"]
+    if result_format == ChartDataResultFormat.JSON:
+        return pd.DataFrame(output)
+    if result_format == ChartDataResultFormat.CSV:
+        text = output.decode("utf-8-sig") if isinstance(output, bytes) else output
+        return pd.read_csv(StringIO(text), index_col=0)
+    return pd.read_excel(BytesIO(output), index_col=0)
+
+
+@pytest.mark.parametrize("aggregate_function", [None, "Metric", "no such choice"])
+@pytest.mark.parametrize("layout", ["COLUMNS", "ROWS"])
+@pytest.mark.parametrize(
+    "aggregate,east,west,shop,web,overall",
+    [
+        ("MAX", 10, 8, 10, 8, 10),
+        ("MIN", 1, 3, 1, 2, 1),
+        ("SUM", 50, 90, 60, 80, 140),
+    ],
+)
+def test_pivot_table_v2_totals_follow_the_metric(
+    aggregate: str,
+    east: int,
+    west: int,
+    shop: int,
+    web: int,
+    overall: int,
+    layout: str,
+    aggregate_function: str | None,
+) -> None:
+    """Totals reduce the cells the way the metric does, as the chart shows them."""
+    metric = _simple_metric(aggregate, "amount")
+    name = metric["label"]
+    form_data = _orders_form_data(metric, metricsLayout=layout)
+    if aggregate_function:
+        form_data["aggregateFunction"] = aggregate_function
+
+    pivoted = pivot_table_v2(_orders_df(), form_data, apply_number_format=False)
+
+    total = total_label() if aggregate == "SUM" else str(_("Total"))
+    if layout == "ROWS":
+        assert pivoted.loc[(name, "East"), (total,)] == east
+        assert pivoted.loc[(name, "West"), (total,)] == west
+        assert pivoted.loc[(total, ""), ("Shop",)] == shop
+        assert pivoted.loc[(total, ""), ("Web",)] == web
+        assert pivoted.loc[(total, ""), (total,)] == overall
+        return
+    assert pivoted.loc[("East",), (total, "")] == east
+    assert pivoted.loc[("West",), (name, str(_("Subtotal")))] == west
+    assert pivoted.loc[(total,), (name, "Shop")] == shop
+    assert pivoted.loc[(total,), (name, "Web")] == web
+    assert pivoted.loc[(total,), (total, "")] == overall
+
+
+def test_pivot_table_v2_totals_follow_each_of_several_metrics() -> None:
+    """One total row can sum one metric and take the extreme of the others."""
+    metrics = [_simple_metric(name, "amount") for name in ("SUM", "MIN", "MAX")]
+
+    pivoted = pivot_table_v2(
+        _orders_df(), _orders_form_data(*metrics), apply_number_format=False
+    )
+
+    total_row = pivoted.loc[(str(_("Total")),)]
+    assert total_row["SUM(amount)"].tolist() == [60, 80, 140]
+    assert total_row["MIN(amount)"].tolist() == [1, 2, 1]
+    assert total_row["MAX(amount)"].tolist() == [10, 8, 10]
+    # Nothing sums up three different metrics
+    assert pivoted[(str(_("Total")), "")].isna().all()
+
+
+def test_pivot_table_v2_chosen_result_aggregation_still_wins() -> None:
+    """A chart that picked "Sum" for its totals sums a MAX metric on screen too."""
+    form_data = _orders_form_data(
+        _simple_metric("MAX", "amount"), aggregateFunction="Sum"
+    )
+
+    pivoted = pivot_table_v2(_orders_df(), form_data, apply_number_format=False)
+
+    assert pivoted.loc[("East",), (total_label(), "")] == 17
+    assert pivoted.loc[(total_label(),), (total_label(), "")] == 28
+
+
+def test_pivot_table_v2_max_total_keeps_its_currency() -> None:
+    """The pass that collects currencies labels its totals like the values."""
+    datasource = MagicMock()
+    datasource.data = {
+        "verbose_map": {},
+        "column_formats": {},
+        "currency_code_column": "currency",
+    }
+    df = _orders_df().assign(currency=["USD", "USD", "EUR", "EUR"])
+    form_data = _orders_form_data(
+        _simple_metric("MAX", "amount"),
+        currencyFormat={"symbol": "AUTO", "symbolPosition": "prefix"},
+    )
+
+    pivoted = pivot_table_v2(df, form_data, datasource)
+
+    total = pivoted[(str(_("Total")), "")]
+    assert total.tolist() == ["$ 10", "€ 8", "10"]
+
+
+@pytest.mark.parametrize("layout", ["COLUMNS", "ROWS"])
+@pytest.mark.parametrize("combine", [False, True])
+@pytest.mark.parametrize(
+    "result_format",
+    [
+        ChartDataResultFormat.XLSX,
+        ChartDataResultFormat.CSV,
+        ChartDataResultFormat.JSON,
+    ],
+)
+def test_pivot_exports_date_metrics(
+    result_format: ChartDataResultFormat, combine: bool, layout: str
+) -> None:
+    """A date metric exports as dates, and its totals are the latest ones."""
+    metric = _simple_metric("MAX", "ordered_at")
+    form_data = _orders_form_data(metric, combineMetric=combine, metricsLayout=layout)
+
+    output = _export_orders(_orders_df(), form_data, result_format)
+
+    def dates(values: Any) -> list[str]:
+        return [str(pd.Timestamp(v)) for v in values if str(v).startswith("2026")]
+
+    assert set(dates(output.to_numpy().ravel())) == {
+        "2026-01-05 10:00:00",
+        "2026-03-01 08:30:00",
+        "2026-02-10 12:00:00",
+        "2026-01-20 09:15:00",
+    }
+    total_row = dates(output.iloc[-1])
+    assert set(total_row) == {"2026-02-10 12:00:00", "2026-03-01 08:30:00"}
+    assert total_row[-1] == "2026-03-01 08:30:00"
+
+
+@pytest.mark.parametrize(
+    "result_format",
+    [
+        ChartDataResultFormat.XLSX,
+        ChartDataResultFormat.CSV,
+        ChartDataResultFormat.JSON,
+    ],
+)
+def test_pivot_exports_dates_beside_numbers(
+    result_format: ChartDataResultFormat,
+) -> None:
+    """A date metric leaves the type and the sums of its neighbour alone."""
+    form_data = _orders_form_data(
+        _simple_metric("SUM", "amount"), _simple_metric("MAX", "ordered_at")
+    )
+
+    output = _export_orders(_orders_df(), form_data, result_format)
+
+    sales = output["SUM(amount) Shop"]
+    assert pd.to_numeric(sales).tolist() == [20, 40, 60]
+    if result_format != ChartDataResultFormat.JSON:
+        assert pd.api.types.is_numeric_dtype(sales)
+    assert str(pd.Timestamp(output["MAX(ordered_at) Web"].iloc[-1])) == (
+        "2026-03-01 08:30:00"
+    )
+
+
+def test_pivot_date_metric_with_nulls() -> None:
+    """A missing date stays blank and does not take part in the totals."""
+    df = _orders_df()
+    df.loc[[1, 2, 3], "MAX(ordered_at)"] = pd.NaT
+    df.loc[1, "MAX(ordered_at)"] = pd.Timestamp("2026-03-01")
+
+    pivoted = pivot_table_v2(
+        df,
+        _orders_form_data(_simple_metric("MAX", "ordered_at")),
+        apply_number_format=False,
+    )
+
+    total = (str(_("Total")), "")
+    assert pivoted.loc[("West",)].isna().all()
+    assert pivoted.loc[("East",), total] == pd.Timestamp("2026-03-01")
+    assert pivoted.loc[(str(_("Total")),), total] == pd.Timestamp("2026-03-01")
+
+
+@pytest.mark.parametrize(
+    "aggregate_function,expected",
+    [
+        ("Maximum", pd.Timestamp("2026-03-01 08:30")),
+        ("Minimum", pd.Timestamp("2026-01-05 10:00")),
+        ("First", pd.Timestamp("2026-01-05 10:00")),
+        ("Last", pd.Timestamp("2026-01-20 09:15")),
+        # A sum or an average of dates is not a value the export can show
+        ("Sum", None),
+        ("Average", None),
+    ],
+)
+def test_pivot_date_metric_with_a_chosen_result_aggregation(
+    aggregate_function: str, expected: pd.Timestamp | None
+) -> None:
+    form_data = _orders_form_data(
+        _simple_metric("MAX", "ordered_at"), aggregateFunction=aggregate_function
+    )
+
+    pivoted = pivot_table_v2(_orders_df(), form_data, apply_number_format=False)
+
+    assert pivoted.loc[("East",), ("MAX(ordered_at)", "Shop")] == pd.Timestamp(
+        "2026-01-05 10:00"
+    )
+    total = pivoted.iloc[-1, -1]
+    assert total == expected if expected else pd.isna(total)
+
+
+@pytest.mark.parametrize("layout", ["COLUMNS", "ROWS"])
+@pytest.mark.parametrize(
+    "result_format",
+    [
+        ChartDataResultFormat.XLSX,
+        ChartDataResultFormat.CSV,
+        ChartDataResultFormat.JSON,
+    ],
+)
+@pytest.mark.parametrize(
+    "aggregate_function,east,west,shop,web",
+    [
+        ("First", "03-01 08:30", "02-10 12:00", "02-10 12:00", "03-01 08:30"),
+        ("Last", "03-01 08:30", "01-20 09:15", "02-10 12:00", "01-20 09:15"),
+    ],
+)
+def test_pivot_date_metric_first_and_last_skip_empty_cells(
+    aggregate_function: str,
+    east: str,
+    west: str,
+    shop: str,
+    web: str,
+    result_format: ChartDataResultFormat,
+    layout: str,
+) -> None:
+    """The first and last date come from the cells that have one, in table order."""
+    form_data = _orders_form_data(
+        _simple_metric("MAX", "ordered_at"),
+        aggregateFunction=aggregate_function,
+        metricsLayout=layout,
+    )
+
+    # East has no order in a shop
+    output = _export_orders(_orders_df().iloc[1:], form_data, result_format)
+    output = output.drop(columns="region", errors="ignore")
+
+    def spelled(values: Any) -> list[str]:
+        return [str(pd.Timestamp(value))[5:16] for value in values]
+
+    assert spelled(output.iloc[:2, -1]) == [east, west]
+    assert spelled(output.iloc[-1, :2]) == [shop, web]
+
+
+def test_pivot_date_metric_first_beside_numbers() -> None:
+    """Dates and numbers each keep their kind when "First" totals both."""
+    form_data = _orders_form_data(
+        _simple_metric("SUM", "amount"),
+        _simple_metric("MAX", "ordered_at"),
+        aggregateFunction="First",
+    )
+
+    pivoted = pivot_table_v2(_orders_df(), form_data, apply_number_format=False)
+
+    total_row = pivoted.iloc[-1]
+    assert total_row[("SUM(amount)", "Shop")] == 20
+    assert total_row[("MAX(ordered_at)", "Web")] == pd.Timestamp("2026-03-01 08:30")
+
+
+@pytest.mark.parametrize("totals", [True, False])
+@pytest.mark.parametrize(
+    "metric,aggregate_function",
+    [
+        (_simple_metric("MAX", "ordered_at"), "Sum"),
+        (_simple_metric("MAX", "ordered_at"), "Average"),
+        # A saved metric: only the database knows how to total it
+        ("MAX(ordered_at)", "Metric"),
+    ],
+)
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.XLSX, ChartDataResultFormat.CSV]
+)
+def test_pivot_date_metric_keeps_a_row_of_merged_labels(
+    result_format: ChartDataResultFormat,
+    metric: Any,
+    aggregate_function: str,
+    totals: bool,
+) -> None:
+    """A file reads empty text and NULL back as one label: its row stays, blank."""
+    df = pd.concat([_orders_df(), _orders_df().iloc[:2]], ignore_index=True)
+    df["region"] = ["East", "East", "", "", None, None]
+    form_data = _orders_form_data(
+        metric,
+        aggregateFunction=aggregate_function,
+        rowTotals=totals,
+        colTotals=totals,
+    )
+
+    output = _export_orders(df, form_data, result_format)
+
+    cells = output[["MAX(ordered_at) Shop", "MAX(ordered_at) Web"]]
+    assert cells.loc["East"].notna().all()
+    assert len(output) == (3 if totals else 2)
+    assert cells.iloc[1].isna().all()
+
+
+def test_pivot_date_metric_totals_come_from_the_database() -> None:
+    """A saved date metric is totalled by the database, like any other."""
+    dates = pd.to_datetime([f"2026-01-{day:02}" for day in range(1, 7)])
+    df = grouping_sets_df().drop(columns="AVG(num)").assign(last_order=dates)
+    form_data = {
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": ["last_order"],
+        "rowTotals": True,
+        "colTotals": True,
+    }
+
+    pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
+
+    assert pivoted.loc[("US",), ("last_order", "boy")] == dates[0]
+    assert pivoted.loc[("US",), (total_label(), "")] == dates[3]
+    assert pivoted.loc[(total_label(),), ("last_order", "boy")] == dates[2]
+    assert pivoted.loc[(total_label(),), (total_label(), "")] == dates[5]
+
+
+def test_pivot_report_spells_dates_in_utc() -> None:
+    """A report shows the instant the chart does, whatever zone the database sent."""
+    df = _orders_df()
+    df["MAX(ordered_at)"] = df["MAX(ordered_at)"].dt.tz_localize("Asia/Kolkata")
+
+    output = _export_orders(
+        df,
+        _orders_form_data(_simple_metric("MAX", "ordered_at")),
+        ChartDataResultFormat.JSON,
+    )
+
+    assert output["MAX(ordered_at) Shop"]["East"] == "2026-01-05 04:30:00"
