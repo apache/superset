@@ -470,3 +470,125 @@ def test_compare_after_pivot():
             }
         )
     )
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "uint32", "uint64", "UInt64"])
+@pytest.mark.parametrize(
+    "compare_type, expected",
+    [(PPC.DIFF, [-1, 0]), (PPC.PCT, [-0.5, 0.0])],
+)
+def test_compare_unsigned_decline_does_not_wrap(
+    dtype: str, compare_type: PPC, expected: list[float]
+) -> None:
+    """A declining unsigned metric goes negative instead of wrapping."""
+    df = pd.DataFrame(
+        {
+            "current": pd.array([1, 5], dtype=dtype),
+            "previous": pd.array([2, 5], dtype=dtype),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=compare_type,
+    )
+
+    column = result[f"{compare_type}__current__previous"]
+    assert column.tolist() == expected
+    assert column.dtype != object
+
+
+def test_compare_unsigned_large_values_keep_sign() -> None:
+    """Values above the signed range still compare with the right sign."""
+    df = pd.DataFrame(
+        {
+            "current": pd.array([2**63], dtype="uint64"),
+            "previous": pd.array([2**64 - 1], dtype="uint64"),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=PPC.PCT,
+    )
+
+    assert result["percentage__current__previous"].tolist() == [-0.5]
+
+
+@pytest.mark.parametrize(
+    "compare_type, expected",
+    [(PPC.DIFF, [-1.0]), (PPC.PCT, [-0.5])],
+)
+def test_compare_nullable_unsigned_with_missing_value(
+    compare_type: PPC, expected: list[float]
+) -> None:
+    """Missing nullable-unsigned values stay missing, not wrapped."""
+    df = pd.DataFrame(
+        {
+            "current": pd.array([1, None], dtype="UInt64"),
+            "previous": pd.array([2, 3], dtype="UInt64"),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=compare_type,
+    )
+
+    column = result[f"{compare_type}__current__previous"]
+    assert column.iloc[0] == expected[0]
+    assert pd.isna(column.iloc[1])
+
+
+def test_compare_unsigned_multi_index_columns() -> None:
+    """Unsigned sub-columns under a MultiIndex compare without wrapping."""
+    df = pd.DataFrame(
+        {
+            ("current", "UK"): pd.array([1], dtype="uint64"),
+            ("current", "US"): pd.array([3], dtype="uint64"),
+            ("previous", "UK"): pd.array([2], dtype="uint64"),
+            ("previous", "US"): pd.array([4], dtype="uint64"),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=PPC.DIFF,
+        drop_original_columns=True,
+    )
+
+    assert result.iloc[0].tolist() == [-1, -1]
+
+
+@pytest.mark.parametrize(
+    "current, expected",
+    [(5, float("inf")), (0, float("nan"))],
+)
+def test_compare_unsigned_percentage_zero_baseline(
+    current: int, expected: float
+) -> None:
+    """A zero unsigned baseline follows float division semantics."""
+    df = pd.DataFrame(
+        {
+            "current": pd.array([current], dtype="uint64"),
+            "previous": pd.array([0], dtype="uint64"),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=PPC.PCT,
+    )
+
+    value = result["percentage__current__previous"].iloc[0]
+    assert value == expected or (pd.isna(value) and pd.isna(expected))
