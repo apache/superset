@@ -191,6 +191,8 @@ def _rls_user(session: Session, mocker: MockerFixture, dataset: Any) -> Any:
         "superset.subjects.utils.get_current_user_subject_ids",
         return_value=[subject.id],
     )
+    # Table permissions are not under test here, only RLS and the denylist.
+    mocker.patch("superset.models.helpers.security_manager.raise_for_access")
     return user
 
 

@@ -72,6 +72,17 @@ PHYSICAL_RLS_KEYS = {
 RESOLVED_SCHEMA_KEY = json.dumps(["resolved-schema", None, ["main"]])
 
 
+@pytest.fixture(autouse=True)
+def allow_subquery_table_reads(mocker: MockerFixture) -> None:
+    """
+    Grant the per-table read check on sub-query expressions.
+
+    These tests cover RLS and connection scoping rather than table permissions,
+    which ``tests/unit_tests/models/helpers_test.py`` covers.
+    """
+    mocker.patch("superset.models.helpers.security_manager.raise_for_access")
+
+
 def viewer_scoped_key() -> str:
     """The key used when an expression cannot be rendered without a macro."""
     from superset.utils.rls import _get_cache_identity

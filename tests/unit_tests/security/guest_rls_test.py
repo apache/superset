@@ -408,6 +408,8 @@ def _validate_adhoc_subquery_as_guest(
     """
     from superset.models.helpers import validate_adhoc_subquery
 
+    # Table permissions are not under test here, only RLS injection.
+    mocker.patch("superset.models.helpers.security_manager.raise_for_access")
     with _guest_rls_database(mocker, rules) as database:
         return validate_adhoc_subquery(sql, database, None, "public", "sqlite")
 
