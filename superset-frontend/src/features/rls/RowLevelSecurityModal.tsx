@@ -211,22 +211,16 @@ function RowLevelSecurityModal(props: RowLevelSecurityModalProps) {
 
   const [currentRule, setCurrentRule] =
     useState<RLSFormState>(createDefaultRule);
-  const [disableSave, setDisableSave] = useState<boolean>(true);
 
   const isEditMode = rule !== null;
 
   // * hooks *
-  const {
-    state: { loading, resource, error: fetchError },
-    fetchResource,
-    createResource,
-    updateResource,
-    clearError,
-  } = useSingleViewResource<RLSObject, RLSRequestPayload>(
-    `rowlevelsecurity`,
-    t('rowlevelsecurity'),
-    addDangerToast,
-  );
+  const { fetchResource, createResource, updateResource, clearError } =
+    useSingleViewResource<RLSObject, RLSRequestPayload>(
+      `rowlevelsecurity`,
+      t('rowlevelsecurity'),
+      addDangerToast,
+    );
 
   const updateRuleState = <Key extends keyof RLSFormState>(
     name: Key,
@@ -238,38 +232,30 @@ function RowLevelSecurityModal(props: RowLevelSecurityModalProps) {
     }));
   };
 
-  // * state validators *
-  const validate = () => {
-    if (
-      currentRule?.name &&
-      currentRule?.clause &&
-      currentRule.tables?.length
-    ) {
-      setDisableSave(false);
-    } else {
-      setDisableSave(true);
-    }
-  };
-
-  // initialize
-  useEffect(() => {
-    if (!isEditMode) {
-      setCurrentRule(createDefaultRule());
-    } else if (rule?.id !== undefined && !loading && !fetchError) {
-      fetchResource(rule.id);
-    }
-  }, [rule]);
+  const ruleId = rule?.id;
+  const disableSave =
+    !currentRule.name ||
+    !currentRule.clause ||
+    !currentRule.tables?.length ||
+    (isEditMode && currentRule.id !== ruleId);
 
   useEffect(() => {
-    if (resource) {
-      setCurrentRule(mapRuleToFormState(resource, rule?.id ?? resource.id));
+    setCurrentRule(createDefaultRule());
+    if (!show || ruleId === undefined) {
+      return undefined;
     }
-  }, [resource]);
 
-  // validate
-  useEffect(() => {
-    validate();
-  }, [currentRule.name, currentRule.clause, currentRule.tables]);
+    // The modal stays mounted when a different rule is opened.
+    let active = true;
+    fetchResource(ruleId, () => active).then(resource => {
+      if (active && resource) {
+        setCurrentRule(mapRuleToFormState(resource, ruleId));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [show, ruleId, fetchResource]);
 
   // * event handlers *
   const onTextChange = (target: HTMLInputElement | HTMLTextAreaElement) => {
