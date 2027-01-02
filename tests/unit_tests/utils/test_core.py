@@ -247,6 +247,13 @@ def test_string_values():
     assert cast_to_boolean("false") is False
     assert cast_to_boolean("FaLsE") is False
     assert cast_to_boolean("") is False
+    # Same truthy spellings as parse_boolean_string, so boolean environment
+    # variables parsed through cast_to_boolean (e.g. TALISMAN_ENABLED=1)
+    # are not silently read as False.
+    for value in ("1", "y", "Y", "yes", "t", "on", "On", " true "):
+        assert cast_to_boolean(value) is True
+    for value in ("0", "n", "no", "f", "off", "foo"):
+        assert cast_to_boolean(value) is False
 
 
 def test_none_value():
