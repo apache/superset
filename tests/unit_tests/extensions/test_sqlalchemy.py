@@ -879,3 +879,78 @@ def test_time_filter_on_date_column(
             )
         )
         assert list(results) == [(date(2026, 9, 20),), (date(2026, 9, 21),)]
+
+
+@with_feature_flags(ENABLE_SUPERSET_META_DB=True)
+def test_row_level_filters(
+    mocker: MockerFixture,
+    session: Session,
+    app_context: None,
+    database1: "Database",
+    table1: None,
+) -> None:
+    """
+    Rows read through the meta database are limited by the row-level filters of
+    the dataset backing the table, as they are for the dataset itself.
+    """
+    from flask_appbuilder.security.sqla.models import Role, User
+
+    from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
+    from superset.subjects.models import Subject
+    from superset.subjects.types import SubjectType
+    from superset.utils.core import override_user
+
+    mocker.patch(
+        "superset.extensions.metadb.security_manager.raise_for_access",
+        return_value=None,
+    )
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    dataset = SqlaTable(table_name="table1", database=database1)
+    role = Role(name="first_row")
+    user = User(
+        first_name="test",
+        last_name="user",
+        username="analyst",
+        email="analyst@example.org",
+        roles=[role],
+    )
+    subject = Subject(label="first_row", type=SubjectType.ROLE, role=role)
+    rls_filter = RowLevelSecurityFilter(
+        name="first row only",
+        filter_type="Regular",
+        clause="a = 1",
+        tables=[dataset],
+        subjects=[subject],
+    )
+    session.add_all([dataset, role, user, subject, rls_filter])
+    session.flush()
+    mocker.patch(
+        "superset.subjects.utils.get_current_user_subject_ids",
+        return_value=[subject.id],
+    )
+
+    try:
+        engine = create_engine("superset://")
+    except Exception as e:
+        # Skip test if superset:// dialect can't be loaded (common in Docker)
+        pytest.skip(f"Superset dialect not available: {e}")
+
+    with override_user(user):
+        with engine.connect() as conn:
+            results = conn.execute(text('SELECT * FROM "database1.table1"'))
+            assert list(results) == [(1, 10)]
+
+        # no rows are returned when the filters cannot be loaded
+        mocker.patch(
+            "superset.utils.rls.get_predicates_for_table",
+            side_effect=Exception("lookup failed"),
+        )
+        with create_engine("superset://").connect() as conn:
+            with pytest.raises(ProgrammingError) as excinfo:
+                conn.execute(text('SELECT * FROM "database1.table1"'))
+    assert "Unable to load row-level filters for table: table1" in str(excinfo.value)
+
+    session.delete(rls_filter)
+    session.delete(dataset)
+    session.flush()

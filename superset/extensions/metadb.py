@@ -44,7 +44,7 @@ import operator
 import urllib.parse
 from collections.abc import Callable, Iterator
 from functools import partial, wraps
-from typing import Any, cast, TypeVar
+from typing import Any, cast, TYPE_CHECKING, TypeVar
 
 from flask import current_app
 from shillelagh.adapters.base import Adapter
@@ -63,13 +63,16 @@ from shillelagh.fields import (
 )
 from shillelagh.filters import Equal, Filter, Range
 from shillelagh.typing import RequestedOrder, Row
-from sqlalchemy import func, MetaData, Table as SqlaTable
+from sqlalchemy import func, MetaData, Table as SqlaTable, text
 from sqlalchemy.engine.url import URL
 from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.sql import Select, select
 
 from superset import db, feature_flag_manager, security_manager
 from superset.sql.parse import count_referenced_tables, Table
+
+if TYPE_CHECKING:
+    from superset.models.core import Database
 
 
 def _count_referenced_tables(statement: str) -> int:
@@ -388,6 +391,10 @@ class SupersetShillelaghAdapter(Adapter):
             force_dataset_match=True,
         )
 
+        # row-level filter predicates of the dataset backing the table, applied
+        # to every read so the rows returned match those the dataset exposes
+        self._rls_predicates = self._get_rls_predicates(database)
+
         # store this callable for later whenever we need an engine
         self.engine_context = partial(
             database.get_sqla_engine,
@@ -423,6 +430,30 @@ class SupersetShillelaghAdapter(Adapter):
             for column in self._table.c
         }
 
+    def _get_rls_predicates(self, database: Database) -> list[str]:
+        """
+        Return the row-level filter predicates that apply to the table.
+
+        If the predicates cannot be determined no rows are returned, rather
+        than reading the table without them.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.utils.rls import get_predicates_for_table
+
+        try:
+            default_catalog = database.get_default_catalog()
+            catalog = self.catalog or default_catalog
+            schema = self.schema or database.get_default_schema(catalog)
+            return get_predicates_for_table(
+                Table(self.table, schema, catalog),
+                database,
+                default_catalog,
+            )
+        except Exception as ex:  # pylint: disable=broad-except
+            raise ProgrammingError(
+                f"Unable to load row-level filters for table: {self.table}"
+            ) from ex
+
     def get_columns(self) -> dict[str, Field]:
         """
         Return table columns.
@@ -439,7 +470,9 @@ class SupersetShillelaghAdapter(Adapter):
         """
         Build SQLAlchemy query object.
         """
-        query = select(self._table)
+        query = select(self._table).where(
+            *(text(f"({predicate})") for predicate in self._rls_predicates)
+        )
 
         for column_name, filter_ in bounds.items():
             column = self._table.c[column_name]
