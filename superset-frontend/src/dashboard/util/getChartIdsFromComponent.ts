@@ -22,11 +22,15 @@ import type { DashboardLayout } from '../types';
 export default function getChartIdsFromComponent(
   componentId: string,
   layout: DashboardLayout,
+  visited: Set<string> = new Set(),
 ): number[] {
   const chartIds: number[] = [];
   const component = layout[componentId];
 
-  if (!component) return chartIds;
+  // Skip components already walked so a layout whose children loop back
+  // on an ancestor can't recurse forever.
+  if (!component || visited.has(componentId)) return chartIds;
+  visited.add(componentId);
 
   // If this component is a chart, add its ID
   if (component.type === CHART_TYPE && component.meta?.chartId) {
@@ -36,7 +40,7 @@ export default function getChartIdsFromComponent(
   // Recursively check children
   if (component.children) {
     component.children.forEach((childId: string) => {
-      chartIds.push(...getChartIdsFromComponent(childId, layout));
+      chartIds.push(...getChartIdsFromComponent(childId, layout, visited));
     });
   }
 
