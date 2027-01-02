@@ -42,13 +42,14 @@ class FirebirdEngineSpec(BaseEngineSpec):
             DatabaseCategory.OPEN_SOURCE,
         ],
         "pypi_packages": ["sqlalchemy-firebird"],
-        "version_requirements": "sqlalchemy-firebird>=0.7.0,<0.8",
-        "connection_string": "firebird+fdb://{username}:{password}@{host}:{port}//{path_to_db_file}",
+        "version_requirements": "sqlalchemy-firebird>=2.2.0",
+        "connection_string": "firebird+firebird://{username}:{password}@{host}:{port}//{path_to_db_file}",
         "default_port": 3050,
+        "notes": "Requires Firebird 3.0 or later and the Firebird client library.",
         "connection_examples": [
             {
                 "description": "Local database",
-                "connection_string": "firebird+fdb://SYSDBA:masterkey@192.168.86.38:3050//Library/Frameworks/Firebird.framework/Versions/A/Resources/examples/empbuild/employee.fdb",
+                "connection_string": "firebird+firebird://SYSDBA:masterkey@192.168.86.38:3050//Library/Frameworks/Firebird.framework/Versions/A/Resources/examples/empbuild/employee.fdb",
             },
         ],
     }

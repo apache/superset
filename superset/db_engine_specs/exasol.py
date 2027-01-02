@@ -88,7 +88,10 @@ class ExasolEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
             DatabaseCategory.PROPRIETARY,
         ],
         "pypi_packages": ["sqlalchemy-exasol"],
-        "connection_string": "exa+pyodbc://{username}:{password}@{dsn}",
+        "version_requirements": "sqlalchemy-exasol>=6.0.0,<8.0",
+        "connection_string": (
+            "exa+websocket://{username}:{password}@{host}:{port}/{schema}"
+        ),
         "default_port": 8563,
         "notes": (
             "SQL Lab recognizes Exasol syntax errors, missing-table and missing-column "
@@ -104,30 +107,18 @@ class ExasolEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
         "parameters": {
             "username": "Database username",
             "password": "Database password",
-            "dsn": "DSN name configured in odbc.ini",
+            "host": "Exasol host",
+            "port": "Exasol port (default 8563)",
+            "schema": "Default schema",
         },
         "drivers": [
             {
-                "name": "pyodbc",
-                "pypi_package": "sqlalchemy-exasol",
-                "connection_string": "exa+pyodbc://{username}:{password}@{dsn}",
-                "is_recommended": True,
-                "notes": "Requires ODBC driver and DSN configuration.",
-            },
-            {
-                "name": "turbodbc",
-                "pypi_package": "sqlalchemy-exasol[turbodbc]",
-                "connection_string": "exa+turbodbc://{username}:{password}@{dsn}",
-                "is_recommended": False,
-                "notes": "Faster but requires additional dependencies.",
-            },
-            {
                 "name": "websocket",
-                "pypi_package": "sqlalchemy-exasol[websocket]",
+                "pypi_package": "sqlalchemy-exasol",
                 "connection_string": (
                     "exa+websocket://{username}:{password}@{host}:{port}/{schema}"
                 ),
-                "is_recommended": False,
+                "is_recommended": True,
                 "notes": "Pure Python, no ODBC required.",
             },
         ],

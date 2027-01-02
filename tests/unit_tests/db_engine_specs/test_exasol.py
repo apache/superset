@@ -36,6 +36,7 @@ def test_exasol_metadata() -> None:
     assert metadata["logo"] == "exasol.png"
     assert "sqlalchemy-exasol" in metadata["pypi_packages"]
     assert metadata["default_port"] == 8563
+    assert metadata["connection_string"].startswith("exa+websocket://")
 
 
 @pytest.mark.parametrize(
