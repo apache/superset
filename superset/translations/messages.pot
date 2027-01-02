@@ -3423,6 +3423,9 @@ msgstr ""
 msgid "CC recipients"
 msgstr ""
 
+msgid "CONNECT and DISCONNECT can not be used in a proxied Quack session."
+msgstr ""
+
 msgid "CREATE TABLE AS"
 msgstr ""
 
@@ -5175,7 +5178,13 @@ msgstr ""
 msgid "Could not connect to database: \"%(database)s\""
 msgstr ""
 
+msgid "Could not connect to the Quack server. Check that it is running and that the host and port in the connection URL are correct."
+msgstr ""
+
 msgid "Could not enrich the controls for this widget; showing the default form. See the server logs for details."
+msgstr ""
+
+msgid "Could not establish an SSL connection to the Quack server. If it does not have SSL enabled, add disable_ssl=true to the connection URL."
 msgstr ""
 
 msgid "Could not fetch all saved charts"
@@ -5868,6 +5877,9 @@ msgid "DataFrame must include temporal column"
 msgstr ""
 
 msgid "Database"
+msgstr ""
+
+msgid "Database (catalog) on the server to use"
 msgstr ""
 
 msgid "Database Connections"
@@ -9125,6 +9137,9 @@ msgstr ""
 msgid "Host"
 msgstr ""
 
+msgid "Host name of the Quack server"
+msgstr ""
+
 msgid "Hostname or IP address"
 msgstr ""
 
@@ -11776,6 +11791,10 @@ msgstr ""
 msgid "Not authorized"
 msgstr ""
 
+#, python-format
+msgid "Not authorized by the Quack server: %(reason)s"
+msgstr ""
+
 msgid "Not available"
 msgstr ""
 
@@ -12889,6 +12908,9 @@ msgid "Port %(port)s on hostname \"%(hostname)s\" refused the connection."
 msgstr ""
 
 msgid "Port out of range 0-65535"
+msgstr ""
+
+msgid "Port the Quack server listens on"
 msgstr ""
 
 msgid "Position"
@@ -16729,6 +16751,15 @@ msgstr ""
 msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
 msgstr ""
 
+msgid "The Quack server did not accept an unencrypted connection. If it has SSL enabled, remove disable_ssl=true from the connection URL."
+msgstr ""
+
+msgid "The Quack server's SSL certificate could not be verified. If it is self-signed, add its fingerprint to the connection URL as ssl_fingerprint."
+msgstr ""
+
+msgid "The Quack token is not valid. Check the password in the connection URL."
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr ""
 
@@ -19175,6 +19206,9 @@ msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend.
 msgstr ""
 
 msgid "Token Request URI"
+msgstr ""
+
+msgid "Token the Quack server was started with"
 msgstr ""
 
 msgid "Tokens expired or expiring soon"
