@@ -2255,15 +2255,13 @@ post_processors = {
 CSV_NUMBER_FORMAT_VIZ_TYPES = frozenset({"table", AG_GRID_TABLE})
 
 
-def _localized_cell(value: Any, formatted: Any, separators: dict[int, str]) -> Any:
-    """Keep a null or infinite value and apply the ``D3_FORMAT`` separators."""
-    if value is None:
-        return value
-    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
-        return formatted
-    if not math.isfinite(value):
-        return value
-    return formatted.translate(separators) if isinstance(formatted, str) else formatted
+def _is_finite_number(value: Any) -> bool:
+    """Whether ``value`` is a finite number the formatter can render."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float, Decimal))
+        and math.isfinite(value)
+    )
 
 
 def format_csv_numbers(
@@ -2272,26 +2270,38 @@ def format_csv_numbers(
     datasource: Optional[Union["BaseDatasource", "Query"]],
     coltypes: list[GenericDataType],
     detected_currency: Optional[str] = None,
-) -> None:
-    """Format in place the numbers of a frame still named by source column."""
+) -> dict[int, list[bool]]:
+    """Format the numbers of a source-named frame; return the cells formatted."""
     formats = table_column_formats(df, form_data, datasource, by_source_name=True)
     d3_locale = current_app.config.get("D3_FORMAT") or {}
     separators = str.maketrans(
         {".": d3_locale.get("decimal", "."), ",": d3_locale.get("thousands", ",")}
     )
-    for column, coltype in zip(list(df.columns), coltypes, strict=True):
+    formatted_cells: dict[int, list[bool]] = {}
+    for position, (column, coltype) in enumerate(
+        zip(list(df.columns), coltypes, strict=True)
+    ):
         values = df[column].tolist()
-        if format_table_number_column(
+        if not format_table_number_column(
             df,
             column,
             formats,
             detected_currency,
             coltype == GenericDataType.NUMERIC,
         ):
-            df[column] = [
-                _localized_cell(value, formatted, separators)
-                for value, formatted in zip(values, df[column], strict=True)
-            ]
+            continue
+        cells = [
+            formatted.translate(separators)
+            if _is_finite_number(value) and isinstance(formatted, str)
+            else None
+            for value, formatted in zip(values, df[column], strict=True)
+        ]
+        df[column] = [
+            value if cell is None else cell
+            for value, cell in zip(values, cells, strict=True)
+        ]
+        formatted_cells[position] = [cell is not None for cell in cells]
+    return formatted_cells
 
 
 def _write_excel_explore_export(

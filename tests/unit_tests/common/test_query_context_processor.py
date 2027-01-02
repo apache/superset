@@ -604,6 +604,76 @@ def test_get_data_csv_uses_d3_format_separators(
     assert result == "name;revenue\na.b,c;1.234,50\n"
 
 
+def test_get_data_csv_writes_formatted_negative_numbers_unescaped(
+    formatted_csv_export: None,
+) -> None:
+    df = pd.DataFrame(
+        {
+            "name": ["=cmd", "b"],
+            "note": ["-1+2", "c"],
+            "revenue": [-1234.5, -2.0],
+            "count": [-1234.5, -3.0],
+            "%share": [-0.125, -0.5],
+        }
+    )
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue", "count"],
+        "percent_metrics": ["share"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    result = _csv_export(
+        df,
+        [GenericDataType.STRING] * 2 + [GenericDataType.NUMERIC] * 3,
+        form_data,
+    )
+
+    assert result == (
+        "name,note,revenue,count,'%share\n"
+        "'=cmd,'-1+2,\"-1,234.50\",-1.23k,-12.500%\n"
+        "b,c,-2.00,-3,-50.000%\n"
+    )
+
+
+def test_get_data_csv_writes_negative_numbers_unescaped_with_d3_format_separators(
+    app: Flask, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(
+        app.config,
+        {
+            "CSV_EXPORT": {"encoding": "utf-8", "sep": ";"},
+            "CSV_EXPORT_FORMATTED_NUMBERS": True,
+            "D3_FORMAT": {"decimal": ",", "thousands": "."},
+        },
+    )
+    df = pd.DataFrame({"revenue": [-12.5, -1234.5]})
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    result = _csv_export(df, [GenericDataType.NUMERIC], form_data)
+
+    assert result == "revenue\n-12,50\n-1.234,50\n"
+
+
+def test_get_data_csv_escapes_text_the_formatter_leaves_in_a_metric_column(
+    formatted_csv_export: None,
+) -> None:
+    df = pd.DataFrame({"revenue": [-1234.5, "-2+3"]}, dtype=object)
+    form_data = {
+        "viz_type": "table",
+        "metrics": ["revenue"],
+        "column_config": {"revenue": {"d3NumberFormat": ",.2f"}},
+    }
+
+    result = _csv_export(df, [GenericDataType.NUMERIC], form_data)
+
+    assert result == 'revenue\n"-1,234.50"\n\'-2+3\n'
+
+
 def test_get_data_csv_formats_decimal_metrics(formatted_csv_export: None) -> None:
     df = pd.DataFrame({"revenue": [Decimal("19.849"), None], "id": [1, 2]})
     form_data = {

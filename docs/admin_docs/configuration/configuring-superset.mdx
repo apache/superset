@@ -329,9 +329,11 @@ To export the numbers of Table and AG Grid Table charts as the chart shows them,
 set `CSV_EXPORT_FORMATTED_NUMBERS = True`. CSV downloads and CSV reports then
 apply each column's number, currency and small-number format, with the decimal
 and thousands separators from `D3_FORMAT`, so a German deployment writes
-`1.234,50` for a `,.2f` column. The cells become text, empty and infinite values
-are written as before, and formula protection still applies. Streaming CSV
-exports, pivot table CSV exports and XLSX files are unchanged.
+`1.234,50` for a `,.2f` column. The cells become text and empty and infinite
+values are written as before. Negative numbers the formatter writes, such as
+`-1,234.50`, are not prefixed with the formula-protection quote; every other
+cell is protected as before. Streaming CSV exports, pivot table CSV exports and
+XLSX files are unchanged.
 
 ## Other export settings
 

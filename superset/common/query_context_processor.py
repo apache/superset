@@ -1648,6 +1648,10 @@ class QueryContextProcessor:
                 )
 
                 csv_df = df
+                csv_kwargs: dict[str, Any] = {
+                    "index": include_index,
+                    **current_app.config["CSV_EXPORT"],
+                }
                 form_data = self._query_context.form_data
                 if (
                     current_app.config.get("CSV_EXPORT_FORMATTED_NUMBERS")
@@ -1655,7 +1659,7 @@ class QueryContextProcessor:
                     and form_data.get("viz_type") in CSV_NUMBER_FORMAT_VIZ_TYPES
                 ):
                     csv_df = df.set_axis(columns, axis=1)
-                    format_csv_numbers(
+                    csv_kwargs["formatted_cells"] = format_csv_numbers(
                         csv_df,
                         form_data,
                         cast(BaseDatasource, self._qc_datasource),
@@ -1663,9 +1667,7 @@ class QueryContextProcessor:
                         detected_currency,
                     )
                     csv_df.columns = df.columns
-                result = csv.df_to_escaped_csv(
-                    csv_df, index=include_index, **current_app.config["CSV_EXPORT"]
-                )
+                result = csv.df_to_escaped_csv(csv_df, **csv_kwargs)
                 # Encode using the configured CSV_EXPORT encoding (default utf-8)
                 # so dashboard chart exports honor the same encoding as SQL Lab.
                 result = result.encode(

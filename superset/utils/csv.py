@@ -15,7 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+import unicodedata
 import urllib.request
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from csv import QUOTE_NONE
 from decimal import Decimal
@@ -60,6 +62,16 @@ def _is_negative_number(value: str) -> bool:
         len(value) > 1
         and value[0] == "-"
         and all("0" <= character <= "9" or character == "." for character in value[1:])
+    )
+
+
+def _is_formatted_negative_number(value: str) -> bool:
+    """Whether ``value`` is a negative number as a number formatter writes it."""
+    return value.startswith("-") and all(
+        character.isalnum()
+        or character in " .,%'\u00a0\u2009\u2019\u202f"
+        or unicodedata.category(character) == "Sc"
+        for character in value[1:]
     )
 
 
@@ -126,7 +138,13 @@ def _with_default_escapechar(kwargs: dict[str, Any]) -> dict[str, Any]:
     return kwargs
 
 
-def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
+def df_to_escaped_csv(
+    df: pd.DataFrame,
+    formatted_cells: Optional[Mapping[int, Sequence[bool]]] = None,
+    **kwargs: Any,
+) -> Any:
+    """Write formula-escaped CSV, sparing negatives marked in ``formatted_cells``."""
+
     def escape_values(v: Any) -> Union[str, Any]:
         return escape_value(v) if isinstance(v, str) else v
 
@@ -174,9 +192,15 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
             # out of the Arrow-backed array, which costs about as much as the
             # escaping itself; an object array hands over the same values
             # without it.
+            formatted = (formatted_cells or {}).get(column_position)
             escaped = [
-                _escape_csv_cell(value, decimal_separator)
-                for value in column.to_numpy(dtype=object)
+                value
+                if formatted is not None
+                and formatted[row]
+                and isinstance(value, str)
+                and _is_formatted_negative_number(value)
+                else _escape_csv_cell(value, decimal_separator)
+                for row, value in enumerate(column.to_numpy(dtype=object))
             ]
             df.isetitem(
                 column_position,
