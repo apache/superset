@@ -8650,8 +8650,9 @@ def test_probe_refresh_does_not_resurrect_warm_rows(force: bool) -> None:
         queries=[query],
         force=False,
         query_cache_key=lambda q: f"limit-{q.row_limit}",
-        is_result_cached=lambda q: not context.force
-        and context.query_cache_key(q) in cache,
+        is_result_cached=lambda q: (
+            not context.force and context.query_cache_key(q) in cache
+        ),
     )
 
     def read() -> list[dict[str, str]]:
