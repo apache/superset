@@ -21,6 +21,7 @@ import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { Actions } from 'src/constants';
 import { GroupObject } from 'src/pages/GroupsList';
+import { refusalMessage } from 'src/features/users/utils';
 import {
   FormItem,
   FormModal,
@@ -61,12 +62,17 @@ function GroupListModal({
         const errorData = await err.json();
         const detail = errorData?.message || '';
 
-        if (detail.includes('duplicate key value')) {
+        if (
+          typeof detail === 'string' &&
+          detail.includes('duplicate key value')
+        ) {
           if (detail.includes('ab_group_name_key')) {
             errorMessage = t(
               'This name is already taken. Please choose another one.',
             );
           }
+        } else {
+          errorMessage = refusalMessage(detail) ?? errorMessage;
         }
       }
 

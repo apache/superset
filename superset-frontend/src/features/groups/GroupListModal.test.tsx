@@ -19,17 +19,19 @@
 import { render, screen, waitFor, within } from 'spec/helpers/testing-library';
 import userEvent from '@testing-library/user-event';
 import { GroupListAddModal, GroupListEditModal } from './GroupListModal';
-import { fetchUserOptions, toUserSelectOption } from './utils';
+import { fetchUserOptions, toUserSelectOption, updateGroup } from './utils';
 
 jest.mock('./utils', () => ({
   ...jest.requireActual('./utils'),
   fetchUserOptions: jest.fn(),
+  updateGroup: jest.fn(),
 }));
 
+const mockToasts = { addDangerToast: jest.fn(), addSuccessToast: jest.fn() };
 jest.mock('src/components/MessageToasts/withToasts', () => ({
   __esModule: true,
   default: (Component: unknown) => Component,
-  useToasts: () => ({ addDangerToast: jest.fn(), addSuccessToast: jest.fn() }),
+  useToasts: () => mockToasts,
 }));
 
 const props = {
@@ -210,4 +212,65 @@ test('Edit modal keeps a preselected user outside the first page named and searc
     ).not.toBeInTheDocument(),
   );
   expect(screen.getByRole('option', { name: 'Amy' })).toBeInTheDocument();
+});
+
+const savedGroup = {
+  id: 9,
+  name: 'analysts',
+  label: 'Analysts',
+  description: '',
+  roles: [],
+  users: [],
+};
+
+const saveWithANewLabel = async () => {
+  // Save stays disabled until a field changes.
+  await userEvent.type(
+    screen.getByPlaceholderText("Enter the group's label"),
+    ' team',
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId('form-modal-save-button')).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByTestId('form-modal-save-button'));
+};
+
+test('Edit modal shows the reason the server gave for refusing the save', async () => {
+  const refusal =
+    'Superset needs at least one active administrator, and this change would leave none.';
+  jest.mocked(fetchUserOptions).mockResolvedValue({ data: [], totalCount: 0 });
+  jest
+    .mocked(updateGroup)
+    .mockRejectedValueOnce(
+      new Response(JSON.stringify({ message: refusal }), { status: 422 }),
+    );
+
+  render(<GroupListEditModal {...props} group={savedGroup} />);
+  await saveWithANewLabel();
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(refusal),
+  );
+});
+
+test('Edit modal keeps its own message for a database error', async () => {
+  jest.mocked(fetchUserOptions).mockResolvedValue({ data: [], totalCount: 0 });
+  jest.mocked(updateGroup).mockRejectedValueOnce(
+    new Response(
+      JSON.stringify({
+        message:
+          'duplicate key value violates unique constraint "ab_group_name_key"',
+      }),
+      { status: 422 },
+    ),
+  );
+
+  render(<GroupListEditModal {...props} group={savedGroup} />);
+  await saveWithANewLabel();
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      'This name is already taken. Please choose another one.',
+    ),
+  );
 });

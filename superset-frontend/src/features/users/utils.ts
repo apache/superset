@@ -24,6 +24,32 @@ import { FormValues } from './types';
 
 type AddDangerToast = (message: string) => void;
 
+// Database constraint errors also come back as 422, with the driver's text.
+const DATABASE_ERROR = /duplicate (key|entry)/i;
+
+/**
+ * The text of a 422 response when the server wrote it for the user, such as
+ * the reason a change that would leave no active administrator is refused.
+ */
+export const refusalMessage = (message: unknown): string | undefined =>
+  typeof message === 'string' && message && !DATABASE_ERROR.test(message)
+    ? message
+    : undefined;
+
+/**
+ * The reason the server gave for refusing a change (`refusalMessage` of a 422
+ * response), or undefined for any other error.
+ */
+export const getRefusalMessage = async (
+  err: unknown,
+): Promise<string | undefined> => {
+  if (!(err instanceof Response) || err.status !== 422) {
+    return undefined;
+  }
+  const { message } = await getClientErrorObject(err);
+  return refusalMessage(message);
+};
+
 export const handleUserError = async (
   err: Response,
   action: Actions.CREATE | Actions.UPDATE,
@@ -53,6 +79,8 @@ export const handleUserError = async (
           'This email is already associated with an account. Please choose another one.',
         );
       }
+    } else if (err.status === 422) {
+      errorMessage = refusalMessage(message) ?? errorMessage;
     }
   }
 

@@ -71,6 +71,18 @@ fetchMock.get(rolesEndpoint, {
 
 fetchMock.get(groupsEndpoint, { result: [] }, { name: groupsEndpoint });
 
+const mockToasts = {
+  addDangerToast: jest.fn(),
+  addSuccessToast: jest.fn(),
+  addInfoToast: jest.fn(),
+  addWarningToast: jest.fn(),
+};
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  ...jest.requireActual('src/components/MessageToasts/withToasts'),
+  useToasts: () => mockToasts,
+}));
+
 jest.mock('src/dashboard/util/permissionUtils', () => ({
   ...jest.requireActual('src/dashboard/util/permissionUtils'),
   isUserAdmin: () => true,
@@ -193,4 +205,42 @@ test('opens edit modal on edit button click', async () => {
   fireEvent.click(editButtons[0]);
 
   expect(await screen.findByTestId('Edit Group-modal')).toBeInTheDocument();
+});
+
+test('shows why the server refused to delete a group', async () => {
+  const refusal =
+    'Superset needs at least one active administrator, and this change would leave none.';
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/security/groups/?*', {
+    result: [
+      {
+        id: 1,
+        name: 'Editors',
+        label: 'editors',
+        description: 'Group for editors',
+        roles: mockRoles,
+        users: mockUsers,
+      },
+    ],
+    count: 1,
+  });
+  fetchMock.delete('glob:*/api/v1/security/groups/1', {
+    status: 422,
+    body: { message: refusal },
+  });
+
+  await renderComponent();
+
+  const deleteButtons = await screen.findAllByTestId(
+    'group-list-delete-action',
+  );
+  fireEvent.click(deleteButtons[0]);
+  await userEvent.type(screen.getByTestId('delete-modal-input'), 'DELETE');
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      `There was an issue deleting Editors: ${refusal}`,
+    ),
+  );
 });

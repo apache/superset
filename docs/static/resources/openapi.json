@@ -37348,6 +37348,9 @@
           "404": {
             "description": "Not found"
           },
+          "422": {
+            "description": "The change would leave no active administrator"
+          },
           "500": {
             "description": "Server error"
           }
@@ -41003,6 +41006,9 @@
           },
           "404": {
             "description": "Not found"
+          },
+          "422": {
+            "description": "The change would leave no active administrator"
           },
           "500": {
             "description": "Server error"
