@@ -972,6 +972,71 @@ def test_default_disallowed_functions_match_queries(
     )
 
 
+@pytest.mark.parametrize(
+    "engine", ["hologres", "redshift", "timescaledb", "yugabytedb"]
+)
+def test_postgres_compatible_engines_use_postgres_disallowed_functions(
+    engine: str,
+) -> None:
+    """
+    These specs derive from ``PostgresBaseEngineSpec``, whose ``engine`` is empty,
+    so they do not inherit the ``postgresql`` entry and need one of their own.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+    from superset.db_engine_specs import get_engine_spec
+    from superset.sql.parse import SQLScript
+
+    postgres = DISALLOWED_SQL_FUNCTIONS["postgresql"]
+    functions = get_engine_spec(engine).get_disallowed_sql_functions()
+    assert functions == postgres
+    # Copied, not aliased, so overriding one engine does not change the other.
+    assert DISALLOWED_SQL_FUNCTIONS[engine] is not postgres
+
+    # Matched in parsed queries too, not only listed.
+    for function in sorted(postgres):
+        script = SQLScript(f"SELECT {function}()", engine)
+        assert script.get_disallowed_functions(functions) == {function}
+    script = SQLScript("SELECT count(*) FROM t", engine)
+    assert script.get_disallowed_functions(functions) == set()
+
+
+@pytest.mark.parametrize(
+    "engine",
+    [
+        "cockroachdb",
+        "greenplum",
+        "hologres",
+        "redshift",
+        "timescaledb",
+        "yugabytedb",
+    ],
+)
+def test_postgres_compatible_engines_use_postgres_disallowed_tables(
+    engine: str,
+) -> None:
+    """
+    ``DISALLOWED_SQL_TABLES`` is looked up by the spec's own ``engine`` name only,
+    so these engines need an entry of their own here too.
+    """
+    from superset.config import DISALLOWED_SQL_TABLES
+    from superset.db_engine_specs import get_engine_spec
+    from superset.sql.parse import SQLScript
+
+    postgres = DISALLOWED_SQL_TABLES["postgresql"]
+    tables = DISALLOWED_SQL_TABLES.get(get_engine_spec(engine).engine, set())
+    assert tables == postgres
+    # Copied, not aliased, so overriding one engine does not change the other.
+    assert tables is not postgres
+
+    # Matched in parsed queries too, not only listed.
+    for table in sorted(postgres):
+        script = SQLScript(f"SELECT * FROM {table}", engine)  # noqa: S608
+        assert script.get_disallowed_tables(tables, "public") == {table}
+    # A user table sharing a name with an ``information_schema`` view is allowed.
+    script = SQLScript("SELECT * FROM public.tables", engine)
+    assert script.get_disallowed_tables(tables, "public") == set()
+
+
 @pytest.mark.parametrize("function", ["currval", "lastval"])
 def test_sequence_readers_not_disallowed(function: str) -> None:
     """
