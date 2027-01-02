@@ -222,3 +222,19 @@ test('should show only_totalB based on the Query B value and stack controls', ()
     } as unknown as ControlPanelsContainerProps),
   ).toBe(false);
 });
+
+test('each trend line follows the stacking of its own query', () => {
+  const isDisabled = (name: string, controls: object) => {
+    const control = getControl(name) as unknown as {
+      config: { mapStateToProps: (state: object) => { disabled: boolean } };
+    };
+    return control.config.mapStateToProps({ controls }).disabled;
+  };
+  const stackedA = { stack: { value: true }, stackB: { value: false } };
+  const stackedB = { stack: { value: false }, stackB: { value: true } };
+
+  expect(isDisabled('show_linear_trend', stackedA)).toBe(true);
+  expect(isDisabled('show_linear_trend', stackedB)).toBe(false);
+  expect(isDisabled('show_linear_trend_b', stackedA)).toBe(false);
+  expect(isDisabled('show_linear_trend_b', stackedB)).toBe(true);
+});

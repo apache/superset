@@ -481,3 +481,17 @@ test('Timeseries buildQuery x-axis sort by an unselected metric keeps sorting by
     options: { by: 'na_sales', ascending: false },
   });
 });
+
+test('Timeseries buildQuery should fit the trend line after every other step', () => {
+  const [query] = buildQuery({
+    ...formData,
+    x_axis: 'ds',
+    show_linear_trend: true,
+    forecastEnabled: true,
+    forecastPeriods: 1,
+    forecastInterval: 0.8,
+  }).queries;
+  expect(
+    query.post_processing?.filter(Boolean).map(rule => rule?.operation),
+  ).toEqual(['pivot', 'flatten', 'prophet', 'linear_trend']);
+});

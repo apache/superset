@@ -123,6 +123,7 @@ import {
   rebaseForecastDatum,
   reorderForecastSeries,
 } from '../utils/forecast';
+import { splitTrendLines, transformTrendLine } from '../utils/trendLine';
 import { convertInteger } from '../utils/convertInteger';
 import { defaultGrid, defaultLegendPadding, defaultYAxis } from '../defaults';
 import {
@@ -456,11 +457,16 @@ export default function transformProps(
     currencyCodeColumn,
   } = datasource;
   const [queryData] = queriesData;
+  const { detected_currency: backendDetectedCurrency } =
+    queryData as TimeseriesChartDataResponseResult;
   const {
-    data = [],
-    label_map = {},
-    detected_currency: backendDetectedCurrency,
-  } = queryData as TimeseriesChartDataResponseResult;
+    data,
+    labelMap: label_map,
+    trendLines,
+  } = splitTrendLines(queryData as TimeseriesChartDataResponseResult, {
+    xAxis: getXAxisLabel(chartProps.rawFormData),
+    verboseMap,
+  });
 
   const dataTypes = getColtypesMapping(queryData);
   const annotationData = getAnnotationData(chartProps);
@@ -1554,6 +1560,7 @@ export default function transformProps(
   // data key.
   const dataKeyByDisplayName = new Map<string, string>();
   const averagedBars: { key: string; data: SeriesOption['data'] }[] = [];
+  const trendLineSeries: SeriesOption[] = [];
   rawSeries.forEach((entry, seriesIdx) => {
     const entryName = String(entry.name || '');
     const seriesName = inverted[entryName] || entryName;
@@ -1736,6 +1743,17 @@ export default function transformProps(
         data: unfilledData?.get(entry.name) ?? entry.data,
       });
     }
+    const trendLine = trendLines.get(entryName);
+    // stacked and rebased values are not drawn at the height of the trend
+    if (transformedSeries && trendLine && !stack && !rebasePercentChange) {
+      trendLineSeries.push(
+        transformTrendLine(transformedSeries, entry.data, trendLine, {
+          isHorizontal,
+          logAxis,
+          theme,
+        }),
+      );
+    }
     if (transformedSeries) {
       if (stack === StackControlsValue.Stream) {
         // bug in Echarts - `stackStrategy: 'all'` doesn't work with nulls, so we cast them to 0
@@ -1819,6 +1837,7 @@ export default function transformProps(
   // below must not rewrite, or an annotation could be moved to a location
   // that doesn't match its configuration.
   const observationSeriesCount = series.length;
+  series.push(...trendLineSeries);
 
   const selectedValues = (filterState.selectedValues || []).reduce(
     (acc: Record<string, number>, selectedValue: string) => {

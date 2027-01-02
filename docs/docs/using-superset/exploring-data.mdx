@@ -554,6 +554,18 @@ to be drawn as zero across the entire day rather than only around the hours that
 Lastly, save your chart as Tutorial Resample and add it to the Tutorial Dashboard. Go to the
 tutorial dashboard to see the four charts side by side and compare the different outputs.
 
+### Trend line
+
+To see whether a noisy series goes up or down overall, set **Advanced analytics → Trend line → Show
+trend line** and select **Update chart**. Superset draws a dashed straight line of best fit (linear
+regression) through the values of each series. The option is available for the time-series line,
+area, bar, scatter and step charts and for both queries of the Mixed chart.
+
+The line is fitted to the values shown in the chart, after any rolling window, time comparison or
+resampling, and spans the first to the last value of its series. Missing values are skipped. The
+values of the line are included in the results table and in exports, in a column named after the
+series with the suffix `__linear_trend`. Stacked and percent change charts do not show trend lines.
+
 ### Stopping chart queries
 
 For authenticated Explore users using the native Trino Python driver

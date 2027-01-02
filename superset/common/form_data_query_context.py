@@ -1471,6 +1471,10 @@ def _timeseries_post_processing(  # noqa: C901
                 },
             }
         )
+    if form_data.get("show_linear_trend") and x_axis_label:
+        post_processing.append(
+            {"operation": "linear_trend", "options": {"index": x_axis_label}}
+        )
     return post_processing, time_offsets
 
 

@@ -1970,3 +1970,60 @@ def test_server_built_unaggregated_query_keeps_duplicate_rows(
         with engine.connect() as connection:
             rows = connection.execute(text(sql)).fetchall()
     assert sorted(row[0] for row in rows) == ["Alice", "Alice", "Bob"]
+
+
+@pytest.mark.parametrize("viz_type", ["echarts_timeseries_line", "mixed_timeseries"])
+def test_timeseries_trend_line_is_the_last_step(viz_type: str) -> None:
+    """The line is fitted to the plotted values, as in the charts' buildQuery."""
+    form_data = {
+        "viz_type": viz_type,
+        "x_axis": "ds",
+        "metrics": ["revenue"],
+        "groupby": ["region"],
+    }
+    [plain] = build_query_objects_from_form_data(form_data)[:1]
+    [query] = build_query_objects_from_form_data(
+        {**form_data, "show_linear_trend": True}
+    )[:1]
+    assert query["post_processing"] == [
+        *plain["post_processing"],
+        {"operation": "linear_trend", "options": {"index": "ds"}},
+    ]
+    assert plain["post_processing"][-1] == {"operation": "flatten"}
+
+
+def test_timeseries_trend_line_comes_after_the_forecast() -> None:
+    """Forecasting first keeps the trend lines themselves from being forecast."""
+    [query] = build_query_objects_from_form_data(
+        {
+            "viz_type": "echarts_timeseries_line",
+            "x_axis": "ds",
+            "metrics": ["revenue"],
+            "forecastEnabled": True,
+            "forecastPeriods": 2,
+            "forecastInterval": 0.8,
+            "show_linear_trend": True,
+        }
+    )
+    assert [step["operation"] for step in query["post_processing"]][-2:] == [
+        "prophet",
+        "linear_trend",
+    ]
+
+
+def test_mixed_timeseries_trend_line_per_query() -> None:
+    """Query B has its own trend line setting."""
+    queries = build_query_objects_from_form_data(
+        {
+            "viz_type": "mixed_timeseries",
+            "x_axis": "ds",
+            "metrics": ["revenue"],
+            "metrics_b": ["orders"],
+            "show_linear_trend": False,
+            "show_linear_trend_b": True,
+        }
+    )
+    assert [query["post_processing"][-1]["operation"] for query in queries] == [
+        "flatten",
+        "linear_trend",
+    ]

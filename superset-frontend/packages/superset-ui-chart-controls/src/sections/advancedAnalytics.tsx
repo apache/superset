@@ -20,8 +20,23 @@ import { t } from '@apache-superset/core/translation';
 import { RollingType, ComparisonType } from '@superset-ui/core';
 
 import { ControlSubSectionHeader } from '../components/ControlSubSectionHeader';
-import { ControlPanelSectionConfig } from '../types';
+import { ControlPanelSectionConfig, ControlPanelState } from '../types';
 import { formatSelectOptions, displayTimeRelatedControls } from '../utils';
+
+/**
+ * A trend line belongs to the values of one series, which stacked and percent
+ * change charts do not draw at their own height.
+ */
+export const getLinearTrendProps = (
+  { controls }: Pick<ControlPanelState, 'controls'>,
+  stackControlName = 'stack',
+) => ({
+  disabled: Boolean(
+    controls?.[stackControlName]?.value ||
+    controls?.rebase_percent_change?.value,
+  ),
+  disabledReason: t('Not available for stacked and percent change charts'),
+});
 
 export const advancedAnalyticsControls: ControlPanelSectionConfig = {
   label: t('Advanced analytics'),
@@ -238,6 +253,23 @@ export const advancedAnalyticsControls: ControlPanelSectionConfig = {
               controls[`resample_method${suffix}`]?.value,
             );
           },
+        },
+      },
+    ],
+    [<ControlSubSectionHeader>{t('Trend line')}</ControlSubSectionHeader>],
+    [
+      {
+        name: 'show_linear_trend',
+        config: {
+          type: 'CheckboxControl',
+          label: t('Show trend line'),
+          default: false,
+          description: t(
+            'Draw a straight line of best fit (linear regression) through the ' +
+              'values of each series',
+          ),
+          shouldMapStateToProps: () => true,
+          mapStateToProps: state => getLinearTrendProps(state),
         },
       },
     ],

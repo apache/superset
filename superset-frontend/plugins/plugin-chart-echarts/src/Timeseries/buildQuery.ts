@@ -31,6 +31,7 @@ import {
   contributionOperator,
   extractExtraMetrics,
   flattenOperator,
+  linearTrendOperator,
   isTimeComparison,
   pivotOperator,
   prophetOperator,
@@ -154,6 +155,7 @@ export default function buildQuery(formData: QueryFormData) {
           flattenOperator(formData, baseQueryObject),
           // todo: move prophet before flatten
           prophetOperator(formData, baseQueryObject),
+          linearTrendOperator(formData, baseQueryObject),
         ],
       },
     ];

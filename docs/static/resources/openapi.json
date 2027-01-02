@@ -1965,6 +1965,16 @@
         ],
         "type": "object"
       },
+      "ChartDataLinearTrendOptionsSchema": {
+        "properties": {
+          "index": {
+            "description": "Name of the column containing the x-axis data. Every other numeric column gets a straight trend line, added as a new column with the suffix `__linear_trend`.",
+            "example": "__timestamp",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ChartDataPivotOptionsSchema": {
         "properties": {
           "aggregates": {

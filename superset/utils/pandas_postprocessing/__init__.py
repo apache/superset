@@ -33,6 +33,7 @@ from superset.utils.pandas_postprocessing.geography import (
     geohash_encode,
 )
 from superset.utils.pandas_postprocessing.histogram import histogram
+from superset.utils.pandas_postprocessing.linear_trend import linear_trend
 from superset.utils.pandas_postprocessing.pivot import pivot
 from superset.utils.pandas_postprocessing.prophet import prophet
 from superset.utils.pandas_postprocessing.rank import rank
@@ -59,6 +60,7 @@ __all__ = [
     "geohash_decode",
     "geodetic_parse",
     "histogram",
+    "linear_trend",
     "pivot",
     "prophet",
     "rank",

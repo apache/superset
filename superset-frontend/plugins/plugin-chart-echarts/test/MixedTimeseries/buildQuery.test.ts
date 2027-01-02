@@ -431,3 +431,23 @@ test('preserves order_desc and series_limit_metric for both queries', () => {
     }),
   );
 });
+
+test('should add the trend line to the query it is turned on for', () => {
+  const operations = (formData: object) =>
+    buildQuery({
+      ...formDataMixedChart,
+      show_linear_trend: false,
+      show_linear_trend_b: false,
+      ...formData,
+    }).queries.map(query => query.post_processing?.at(-1)?.operation);
+
+  expect(operations({})).toEqual(['flatten', 'flatten']);
+  expect(operations({ show_linear_trend: true })).toEqual([
+    'linear_trend',
+    'flatten',
+  ]);
+  expect(operations({ show_linear_trend_b: true })).toEqual([
+    'flatten',
+    'linear_trend',
+  ]);
+});

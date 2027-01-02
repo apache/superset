@@ -30,6 +30,7 @@ import {
   pivotOperator,
   renameOperator,
   flattenOperator,
+  linearTrendOperator,
   isTimeComparison,
   timeComparePivotOperator,
   rollingWindowOperator,
@@ -80,6 +81,7 @@ export default function buildQuery(formData: QueryFormData) {
           timeCompareOperator(fd, queryObject),
           renameOperator(fd, queryObject),
           flattenOperator(fd, queryObject),
+          linearTrendOperator(fd, queryObject),
         ],
       } as QueryObject;
       // Preserve `order_desc` and `series_limit_metric` on the query object and

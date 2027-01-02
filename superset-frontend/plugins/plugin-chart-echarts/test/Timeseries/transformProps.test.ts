@@ -6910,3 +6910,152 @@ test.each([
     expect(echartOptions.yAxis).not.toHaveProperty('axisLabel.width');
   },
 );
+
+const trendQueryData = createTestQueryData(
+  createTestData([
+    { East: 90, East__linear_trend: 86, West: 10, West__linear_trend: 14 },
+    { East: 70, East__linear_trend: 78, West: 30, West__linear_trend: 22 },
+    { East: 74, East__linear_trend: 70, West: 26, West__linear_trend: 30 },
+  ]),
+  {
+    label_map: {
+      East: ['East'],
+      East__linear_trend: ['East__linear_trend'],
+      West: ['West'],
+      West__linear_trend: ['West__linear_trend'],
+    },
+  },
+);
+
+const transformTrends = (
+  overrides: Partial<EchartsTimeseriesFormData> = {},
+  config: Omit<Parameters<typeof createTestChartProps>[0], 'formData'> = {},
+) =>
+  transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        metrics: ['sum__num'],
+        groupby: ['region'],
+        sortSeriesAscending: true,
+        ...overrides,
+      },
+      queriesData: [trendQueryData],
+      ...config,
+    }),
+  );
+
+const trendSeriesOf = (transformed: ReturnType<typeof transformProps>) =>
+  (transformed.echartOptions.series as SeriesOption[]).filter(({ id }) =>
+    String(id).endsWith('__linear_trend'),
+  );
+
+test('trend lines are drawn last and share the legend entry of their series', () => {
+  const transformed = transformTrends();
+  const series = transformed.echartOptions.series as (SeriesOption & {
+    itemStyle?: { color?: string };
+    lineStyle?: { color?: string };
+  })[];
+  expect(series.map(({ id, name }) => [id, name])).toEqual([
+    ['East', 'East'],
+    ['West', 'West'],
+    ['East__linear_trend', 'East'],
+    ['West__linear_trend', 'West'],
+  ]);
+  expect(series[2].lineStyle?.color).toBe(series[0].itemStyle?.color);
+  expect(series[3].lineStyle?.color).toBe(series[1].itemStyle?.color);
+  expect(series[0].lineStyle?.color).not.toBe(series[3].lineStyle?.color);
+  expect((series[2].data as number[][]).map(([, value]) => value)).toEqual([
+    86, 78, 70,
+  ]);
+  expect(transformed.legendData).toEqual(['East', 'West']);
+  expect(Object.keys(transformed.labelMap)).toEqual(['East', 'West']);
+});
+
+test.each([
+  ['stacked', { stack: StackControlsValue.Stack }],
+  ['100% stacked', { stack: StackControlsValue.Expand }],
+  ['stream', { stack: StackControlsValue.Stream }],
+  ['percent change', { rebasePercentChange: true }],
+])('trend lines do not change a %s chart', (_, overrides) => {
+  const plain = createTestQueryData(
+    createTestData([
+      { East: 90, West: 10 },
+      { East: 70, West: 30 },
+      { East: 74, West: 26 },
+    ]),
+    { label_map: { East: ['East'], West: ['West'] } },
+  );
+  const withTrends = transformTrends({ ...overrides, showValue: true });
+  const without = transformTrends(
+    { ...overrides, showValue: true },
+    { queriesData: [plain] },
+  );
+  expect(trendSeriesOf(withTrends)).toEqual([]);
+  expect(JSON.stringify(withTrends.echartOptions)).toBe(
+    JSON.stringify(without.echartOptions),
+  );
+});
+
+test('trend lines stay straight past the y-axis bounds', () => {
+  const [east] = trendSeriesOf(transformTrends({ yAxisBounds: [20, 25] }));
+  expect((east.data as number[][]).map(([, value]) => value)).toEqual([
+    86, 78, 70,
+  ]);
+  expect(east).not.toHaveProperty('markPoint');
+});
+
+test('trend lines of a horizontal chart put the values on the x-axis', () => {
+  const [east] = trendSeriesOf(
+    transformTrends({
+      orientation: OrientationType.Horizontal,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+    }),
+  );
+  expect((east.data as number[][]).map(([value]) => value)).toEqual([
+    86, 78, 70,
+  ]);
+});
+
+test('a trend line takes the verbose name of its metric', () => {
+  const [line] = trendSeriesOf(
+    transformTrends(
+      { groupby: [] },
+      {
+        queriesData: [
+          createTestQueryData(
+            createTestData([
+              { sum__num: 10, sum__num__linear_trend: 12 },
+              { sum__num: 30, sum__num__linear_trend: 28 },
+            ]),
+          ),
+        ],
+        datasource: { verboseMap: { sum__num: 'Births' } },
+      },
+    ),
+  );
+  expect(line).toMatchObject({ id: 'Births__linear_trend', name: 'Births' });
+});
+
+test('hidden series get no trend line', () => {
+  const ids = trendSeriesOf(
+    transformTrends(
+      { groupby: [], tooltipMetrics: ['hint'] },
+      {
+        queriesData: [
+          createTestQueryData(
+            createTestData([
+              {
+                sum__num: 1,
+                sum__num__linear_trend: 1,
+                hint: 2,
+                hint__linear_trend: 2,
+              },
+            ]),
+          ),
+        ],
+      },
+    ),
+  ).map(({ id }) => id);
+  expect(ids).toEqual(['sum__num__linear_trend']);
+});

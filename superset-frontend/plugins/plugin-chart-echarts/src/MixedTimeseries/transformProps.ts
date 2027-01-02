@@ -100,6 +100,7 @@ import {
   rebaseForecastDatum,
   reorderForecastSeries,
 } from '../utils/forecast';
+import { splitTrendLines, transformTrendLine } from '../utils/trendLine';
 import { convertInteger } from '../utils/convertInteger';
 import { defaultGrid, defaultYAxis } from '../defaults';
 import {
@@ -173,14 +174,19 @@ export default function transformProps(
   } = datasource;
   // "raw" because these are keyed by the backend column labels; the maps
   // returned to the component are re-keyed by the rendered series names below.
-  const { label_map: rawLabelMap, detected_currency: backendDetectedCurrency } =
+  const { detected_currency: backendDetectedCurrency } =
     queriesData[0] as TimeseriesChartDataResponseResult;
-  const {
-    label_map: rawLabelMapB,
-    detected_currency: backendDetectedCurrencyB,
-  } = queriesData[1] as TimeseriesChartDataResponseResult;
-  const data1 = (queriesData[0].data || []) as TimeseriesDataRecord[];
-  const data2 = (queriesData[1].data || []) as TimeseriesDataRecord[];
+  const { detected_currency: backendDetectedCurrencyB } =
+    queriesData[1] as TimeseriesChartDataResponseResult;
+  const [
+    { data: data1, labelMap: rawLabelMap, trendLines },
+    { data: data2, labelMap: rawLabelMapB, trendLines: trendLinesB },
+  ] = queriesData.slice(0, 2).map(queryData =>
+    splitTrendLines(queryData as TimeseriesChartDataResponseResult, {
+      xAxis: getXAxisLabel(chartProps.rawFormData as QueryFormData),
+      verboseMap,
+    }),
+  );
   const annotationData = getAnnotationData(chartProps);
   const coltypeMapping = {
     ...getColtypesMapping(queriesData[0]),
@@ -377,6 +383,8 @@ export default function transformProps(
   });
 
   const series: SeriesOption[] = [];
+  // kept apart, since value labels rely on the position of the other series
+  const trendLineSeries: SeriesOption[] = [];
 
   const resolvedCurrency = resolveAutoCurrency(
     currencyFormat,
@@ -668,6 +676,15 @@ export default function transformProps(
     if (transformedSeries) {
       series.push(transformedSeries);
       mapSeriesIdToAxis(transformedSeries, yAxisIndex);
+      const trendLine = trendLines.get(entryName);
+      if (trendLine && !stack) {
+        trendLineSeries.push(
+          transformTrendLine(transformedSeries, entry.data, trendLine, {
+            logAxis: yAxisIndex === 1 ? logAxisSecondary : logAxis,
+            theme,
+          }),
+        );
+      }
     }
   });
 
@@ -775,6 +792,15 @@ export default function transformProps(
     if (transformedSeries) {
       series.push(transformedSeries);
       mapSeriesIdToAxis(transformedSeries, yAxisIndexB);
+      const trendLine = trendLinesB.get(entryName);
+      if (trendLine && !stackB) {
+        trendLineSeries.push(
+          transformTrendLine(transformedSeries, entry.data, trendLine, {
+            logAxis: yAxisIndexB === 1 ? logAxisSecondary : logAxis,
+            theme,
+          }),
+        );
+      }
     }
   });
 
@@ -1125,7 +1151,10 @@ export default function transformProps(
       scrollDataIndex: getLegendScrollDataIndex(legendIndex, legendData.length),
       data: legendData,
     },
-    series: dedupSeries(reorderForecastSeries(series) as SeriesOption[]),
+    series: dedupSeries([
+      ...(reorderForecastSeries(series) as SeriesOption[]),
+      ...trendLineSeries,
+    ]),
     toolbox: {
       show: zoomable,
       top: TIMESERIES_CONSTANTS.toolboxTop,
