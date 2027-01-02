@@ -48,7 +48,12 @@ const controlsWithoutXAxis: ControlSetRow[] = [
 export const echartsTimeSeriesQuery: ControlPanelSectionConfig = {
   label: t('Query'),
   expanded: true,
-  controlSetRows: [['x_axis'], ['time_grain_sqla'], ...controlsWithoutXAxis],
+  controlSetRows: [
+    ['x_axis'],
+    ['time_grain_sqla'],
+    ['exclude_incomplete_period'],
+    ...controlsWithoutXAxis,
+  ],
 };
 
 export const echartsTimeSeriesQueryWithXAxisSort: ControlPanelSectionConfig = {
@@ -57,6 +62,7 @@ export const echartsTimeSeriesQueryWithXAxisSort: ControlPanelSectionConfig = {
   controlSetRows: [
     ['x_axis'],
     ['time_grain_sqla'],
+    ['exclude_incomplete_period'],
     [xAxisForceCategoricalControl],
     [xAxisSortControl],
     [xAxisSortAscControl],

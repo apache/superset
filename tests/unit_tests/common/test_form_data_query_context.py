@@ -1970,3 +1970,59 @@ def test_server_built_unaggregated_query_keeps_duplicate_rows(
         with engine.connect() as connection:
             rows = connection.execute(text(sql)).fetchall()
     assert sorted(row[0] for row in rows) == ["Alice", "Alice", "Bob"]
+
+
+def test_exclude_incomplete_period_reaches_every_query() -> None:
+    """The option is sent like the frontend does: in the extras, only when set."""
+    form_data: dict[str, Any] = {
+        "viz_type": "mixed_timeseries",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1M",
+        "metrics": ["a"],
+        "metrics_b": ["b"],
+    }
+
+    for query in build_query_objects_from_form_data(
+        form_data, viz_type="mixed_timeseries"
+    ):
+        assert "exclude_incomplete_period" not in query.get("extras", {})
+
+    form_data["exclude_incomplete_period"] = True
+    queries = build_query_objects_from_form_data(form_data, viz_type="mixed_timeseries")
+    assert len(queries) == 2
+    for query in queries:
+        assert query["extras"]["exclude_incomplete_period"] is True
+
+
+def test_big_number_overall_value_names_the_incomplete_period_column() -> None:
+    """The overall value has no time axis, so it has to name the column."""
+    form_data: dict[str, Any] = {
+        "viz_type": "big_number",
+        "x_axis": "ds",
+        "time_grain_sqla": "P1M",
+        "metric": "count",
+        "aggregation": "raw",
+        "exclude_incomplete_period": True,
+    }
+
+    trendline, overall = build_query_objects_from_form_data(
+        form_data, viz_type="big_number"
+    )
+
+    assert "incomplete_period_column" not in trendline["extras"]
+    assert overall["extras"] == {
+        "time_grain_sqla": "P1M",
+        "exclude_incomplete_period": True,
+        "incomplete_period_column": "ds",
+    }
+
+    # An expression is not the name of a column.
+    form_data["x_axis"] = {
+        "expressionType": "SQL",
+        "label": "shifted",
+        "sqlExpression": "ds + 1",
+    }
+    _trendline, overall = build_query_objects_from_form_data(
+        form_data, viz_type="big_number"
+    )
+    assert "incomplete_period_column" not in overall["extras"]

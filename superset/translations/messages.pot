@@ -7828,6 +7828,9 @@ msgstr ""
 msgid "Exclude selected values"
 msgstr ""
 
+msgid "Exclude unfinished period"
+msgstr ""
+
 msgid "Excluded subjects"
 msgstr ""
 
@@ -10074,6 +10077,9 @@ msgid "Leave empty, or keep every column selected, to let viewers group by any g
 msgstr ""
 
 msgid "Leave on the deployment default unless you need to force asynchronous loading on or off for this dashboard."
+msgstr ""
+
+msgid "Leave out the current period of the time grain, such as the current month, because its value is not comparable with those of finished periods. Follows the time grain of a dashboard filter."
 msgstr ""
 
 msgid "Left"

@@ -74,6 +74,25 @@ three-month (`P3M`) grains share quarter labels such as `2026 Q4`, including in
 Sunburst and ECharts adaptive labels. Available grains depend on the database
 engine. Explicit Table date formats and raw-record formatting are unchanged.
 
+### Leaving out the unfinished period
+
+The last point of a time series is often a period that has only just started. On the 3rd of a
+month, a chart of monthly sales ends with a steep drop, and a Big Number with Trendline reports a
+large decrease, although nothing is wrong.
+
+Turn on **Exclude unfinished period**, below **Time Grain**, to leave out the period that contains
+the current time, and any later ones. The option is available in the Line, Smooth Line, Stepped
+Line, Bar, Area, Scatter, Mixed, and Big Number with Trendline charts, and is off by default.
+
+- It follows the time grain in use. When a dashboard **Time grain** filter changes the grain from
+  month to quarter, the chart leaves out the current quarter.
+- The current time is the one that relative time ranges such as "Last month" use.
+- With an **Hours offset** on the dataset, the current time is still the server's clock, so the wrong
+  period can be left out. Set a dataset timezone instead.
+- It has no effect without a time grain, and is not available for semantic views.
+- With the **Overall value** aggregation of a Big Number, the option needs a dataset column as the
+  x-axis. With custom SQL there, only the trendline leaves out the period.
+
 ### Semantic Table time grains
 
 For Table and Interactive Table charts backed by a semantic view, Time Grain applies when grouping by

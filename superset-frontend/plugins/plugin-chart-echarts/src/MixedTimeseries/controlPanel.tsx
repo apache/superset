@@ -384,6 +384,7 @@ const config: ControlPanelConfig = {
       controlSetRows: [
         ['x_axis'],
         ['time_grain_sqla'],
+        ['exclude_incomplete_period'],
         [
           createXAxisContinuousNumericControl(controls =>
             [controls?.seriesType?.value, controls?.seriesTypeB?.value].some(

@@ -214,6 +214,8 @@ export interface SqlaFormData extends BaseFormData {
   granularity?: string;
   granularity_sqla?: string;
   time_grain_sqla?: TimeGranularity;
+  /** Leave out the time grain's current, unfinished period */
+  exclude_incomplete_period?: boolean;
   having?: string;
 }
 

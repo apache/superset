@@ -431,3 +431,15 @@ test('preserves order_desc and series_limit_metric for both queries', () => {
     }),
   );
 });
+
+test('should leave the unfinished period out of both queries', () => {
+  const { queries } = buildQuery({
+    ...formDataMixedChart,
+    exclude_incomplete_period: true,
+  });
+
+  expect(queries).toHaveLength(2);
+  queries.forEach(query =>
+    expect(query.extras).toMatchObject({ exclude_incomplete_period: true }),
+  );
+});

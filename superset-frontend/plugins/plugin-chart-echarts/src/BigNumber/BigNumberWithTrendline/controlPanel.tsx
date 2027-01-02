@@ -46,6 +46,7 @@ const config: ControlPanelConfig = {
       controlSetRows: [
         ['x_axis'],
         ['time_grain_sqla'],
+        ['exclude_incomplete_period'],
         [aggregationControl],
         ['metric'],
         ['adhoc_filters'],

@@ -306,3 +306,19 @@ test('a grain-only control leaves ordinary datasets unchanged', () => {
   });
   expect(extras.semantic_selection_version).toBeUndefined();
 });
+
+test('extractExtras asks to leave out the unfinished period only when it is set', () => {
+  expect(
+    extractExtras({ ...baseQueryFormData, exclude_incomplete_period: true })
+      .extras,
+  ).toEqual({
+    time_grain_sqla: TimeGranularity.MINUTE,
+    exclude_incomplete_period: true,
+  });
+  // Existing charts keep their query, and with it their cache key.
+  [undefined, false].forEach(exclude_incomplete_period => {
+    expect(
+      extractExtras({ ...baseQueryFormData, exclude_incomplete_period }).extras,
+    ).toEqual({ time_grain_sqla: TimeGranularity.MINUTE });
+  });
+});

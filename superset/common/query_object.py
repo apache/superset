@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pprint import pformat
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
 
+from dateutil.relativedelta import relativedelta
 from flask import current_app
 from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
@@ -33,6 +34,7 @@ from superset_core.semantic_layers.view import SemanticView as SemanticViewABC
 
 from superset import feature_flag_manager
 from superset.common.chart_data import ChartDataResultType
+from superset.constants import TimeGrain
 from superset.exceptions import (
     InvalidPostProcessingError,
     QueryClauseValidationException,
@@ -1123,5 +1125,59 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             if key not in ("fill_time_range", "time_range_start", "time_range_end")
         }
         resolved["time_range_start"] = self._resample_display_bound(self.from_dttm, df)
-        resolved["time_range_end"] = self._resample_display_bound(self.to_dttm, df)
+        resolved["time_range_end"] = self._last_complete_period_bound(
+            self._resample_display_bound(self.to_dttm, df), df
+        )
         return resolved
+
+    def _last_complete_period_bound(
+        self, bound: datetime | None, df: DataFrame
+    ) -> datetime | None:
+        """
+        Keep ``exclude_incomplete_period`` from being undone by the padding.
+
+        Filling the entire time range would add the current period again, as an
+        empty or zero point. A period is complete once its start is at least one
+        time grain ago, so later starts are cut off. Without a known width for the
+        grain the series just ends with its last row.
+        """
+        if bound is None or not self.extras.get("exclude_incomplete_period"):
+            return bound
+        # pylint: disable=import-outside-toplevel
+        from superset.common.utils.time_range_utils import get_dataset_now
+        from superset.connectors.sqla.partition_mapping import grain_bucket_width
+        from superset.models.helpers import WEEK_GRAINS
+
+        grain = next(
+            (
+                column["timeGrain"]
+                for column in get_base_axis_columns(self.columns)
+                if isinstance(column, dict) and column.get("timeGrain")
+            ),
+            self.extras.get("time_grain_sqla"),
+        )
+        if not grain:
+            return bound
+        database = getattr(self.datasource, "database", None)
+        width = grain_bucket_width(grain, getattr(database, "backend", ""))
+        if width is None:
+            return None
+        if grain in (TimeGrain.WEEK_ENDING_SATURDAY, TimeGrain.WEEK_ENDING_SUNDAY):
+            # These label a week with its last day.
+            width = relativedelta(days=1)
+        # The same clock as the filter of the query, which reads it as the time
+        # shown: a dataset offset is already part of it.
+        now = get_dataset_now(self.datasource) or datetime.now()
+        if bound.tzinfo:
+            now = now.replace(tzinfo=timezone.utc).astimezone(bound.tzinfo)
+        last_start = now - width
+        if grain in WEEK_GRAINS and not df.index.empty:
+            # A weekly rule labels its bins with one day of the week. Anywhere
+            # else in the last complete week, the bound would fall into the bin
+            # of the current one. The rows tell which day weeks are labelled with.
+            last_start = last_start.replace(hour=0, minute=0, second=0, microsecond=0)
+            last_start -= timedelta(
+                days=(last_start.weekday() - df.index.max().weekday()) % 7
+            )
+        # The bound is exclusive, and a period that ends right now is complete.
+        return min(bound, last_start + timedelta(microseconds=1))
