@@ -46,6 +46,7 @@ def _install_entrypoint_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
     caching_module.create_response_caching_middleware = lambda: None
 
     mcp_config_module = cast(Any, ModuleType("superset.mcp_service.mcp_config"))
+    mcp_config_module.MCP_RESULT_CONTRACT_ENABLED = False
     mcp_config_module.MCP_STRUCTURED_OUTPUT_ENABLED = False
 
     middleware_module = cast(Any, ModuleType("superset.mcp_service.middleware"))
@@ -78,6 +79,28 @@ def _load_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
     module = util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, module_name, module)
     spec.loader.exec_module(module)
+
+
+def test_entrypoint_middleware_defaults_disable_result_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The isolated entrypoint imports and forwards both opt-in defaults."""
+    monkeypatch.setenv("FASTMCP_TRANSPORT", "http")
+    _install_entrypoint_stubs(monkeypatch)
+    build_middleware_list = MagicMock(return_value=[])
+    monkeypatch.setattr(
+        sys.modules["superset.mcp_service.server"],
+        "build_middleware_list",
+        build_middleware_list,
+    )
+
+    _load_entrypoint(monkeypatch)
+    sys.modules["superset.mcp_service.__main__"]._add_default_middlewares()
+
+    build_middleware_list.assert_called_once_with(
+        structured_output_enabled=False,
+        result_contract_enabled=False,
+    )
 
 
 def test_stdio_click_output_is_redirected_to_stderr(

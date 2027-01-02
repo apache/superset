@@ -533,8 +533,37 @@ def test_run_server_respects_structured_output_override() -> None:
             run_server(host="127.0.0.1", port=port)
 
         mock_build_middleware_list.assert_called_once_with(
-            structured_output_enabled=True
+            structured_output_enabled=True, result_contract_enabled=False
         )
+    finally:
+        os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_run_server_wires_the_result_contract(enabled: bool) -> None:
+    """MCP_RESULT_CONTRACT_ENABLED reaches the middleware list and initialize."""
+    from superset.mcp_service.server import run_server
+
+    port = 59904
+    os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
+    try:
+        with (
+            _run_server_dependencies(
+                flask_config={"MCP_RESULT_CONTRACT_ENABLED": enabled}
+            ) as (mcp_instance, mock_build_middleware_list),
+            patch(
+                "superset.mcp_service.result_contract.advertise_result_contract"
+            ) as advertise,
+        ):
+            run_server(host="127.0.0.1", port=port)
+
+        mock_build_middleware_list.assert_called_once_with(
+            structured_output_enabled=False, result_contract_enabled=enabled
+        )
+        if enabled:
+            advertise.assert_called_once_with(mcp_instance)
+        else:
+            advertise.assert_not_called()
     finally:
         os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
 

@@ -21,6 +21,7 @@ provider as the supported CLI path (``superset mcp run`` -> server.run_server()
 -> _create_auth_provider()) instead of starting with no verifier at all.
 """
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import fastmcp
@@ -167,5 +168,72 @@ def test_add_default_middlewares_installs_response_caching(
     ):
         main_module._add_default_middlewares(structured_output_enabled=True)
 
-    mock_build_middleware_list.assert_called_once_with(structured_output_enabled=True)
+    mock_build_middleware_list.assert_called_once_with(
+        structured_output_enabled=True, result_contract_enabled=False
+    )
     mock_add_middleware.assert_called_once_with(caching_middleware)
+
+
+@pytest.mark.parametrize("transport", ["stdio", "sse", "streamable-http"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_main_passes_result_contract_setting(
+    monkeypatch: pytest.MonkeyPatch, transport: str, enabled: bool
+) -> None:
+    """Every module startup transport forwards the opt-in setting."""
+    monkeypatch.setenv("FASTMCP_TRANSPORT", transport)
+    from superset.mcp_service import __main__ as main_module
+
+    flask_app = MagicMock()
+    flask_app.config = {"MCP_RESULT_CONTRACT_ENABLED": enabled}
+    logger = logging.getLogger("superset")
+    original_level = logger.level
+    original_handlers = logger.handlers[:]
+    with (
+        patch(
+            "superset.mcp_service.flask_singleton.get_flask_app",
+            return_value=flask_app,
+        ),
+        patch("superset.mcp_service.server._create_auth_provider"),
+        # Stdio startup changes global logger levels and handlers. Keep those
+        # process-wide changes out of this middleware configuration test.
+        patch.object(main_module, "logging"),
+        patch.object(main_module, "init_fastmcp_server"),
+        patch.object(main_module, "_add_default_middlewares") as add_middlewares,
+        patch.object(main_module.mcp, "run"),
+    ):
+        main_module.main()
+    assert logger.level == original_level
+    assert logger.handlers == original_handlers
+    add_middlewares.assert_called_once_with(
+        structured_output_enabled=False, result_contract_enabled=enabled
+    )
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_add_default_middlewares_advertises_result_contract(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    """Module startup advertises only when the middleware is enabled."""
+    monkeypatch.setenv("FASTMCP_TRANSPORT", "sse")
+    from superset.mcp_service import __main__ as main_module
+
+    with (
+        patch.object(main_module, "build_middleware_list", return_value=[]) as build,
+        patch.object(
+            main_module, "create_response_size_guard_middleware", return_value=None
+        ),
+        patch.object(
+            main_module, "create_response_caching_middleware", return_value=None
+        ),
+        patch(
+            "superset.mcp_service.result_contract.advertise_result_contract"
+        ) as advertise,
+    ):
+        main_module._add_default_middlewares(result_contract_enabled=enabled)
+    build.assert_called_once_with(
+        structured_output_enabled=False, result_contract_enabled=enabled
+    )
+    if enabled:
+        advertise.assert_called_once_with(main_module.mcp)
+    else:
+        advertise.assert_not_called()

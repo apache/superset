@@ -1333,6 +1333,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvases. `False` removes `commit_canvas_draft`, `convert_dashboard_to_canvas`, `duplicate_canvas` and `restore_canvas_version`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
+| `MCP_RESULT_CONTRACT_ENABLED` | `False` | Add a `result_status` envelope (status, stable error code, completeness, filter enforcement) to classified JSON tool results, flag failures with `isError`, and advertise the contract at initialize. Even when disabled, all-empty results can be cached, while failed-plus-empty chart, dashboard, and Canvas results bypass caching. See [Result status contract](#result-status-contract). |
 | `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `list_chart_types`, `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_HELLO_PAGE` | `None` | Dict of overrides for the page the MCP endpoint shows to browsers that open it directly. Keys are merged over the defaults (`title`, `server_key`, `app_name` and, when `APP_ICON` resolves to a URL, `logo_url`, all derived from `APP_NAME`/`APP_ICON`); other keys such as `show_transport` and `clients` are passed through to the page. A non-dict value is ignored with a warning. Example: `MCP_HELLO_PAGE = {"title": "Acme MCP Server"}`. |
@@ -1719,6 +1720,7 @@ Every MCP request passes through a middleware stack before reaching the tool fun
 
 | Middleware                          | Purpose                                                                                | Default                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `ResultContractMiddleware`          | Adds `result_status` to classified results and flags failures (outermost)              | Disabled (enable via `MCP_RESULT_CONTRACT_ENABLED`)   |
 | `ToolResultCompatibilityMiddleware` | Gates structured results and sanitizes errors that escape the inner error handler      | Enabled                                               |
 | `LoggingMiddleware`                 | Logs each tool call with user, parameters, and duration                                | Enabled                                               |
 | `GlobalErrorHandlerMiddleware`      | Catches unhandled exceptions and sanitizes sensitive data before it reaches the client | Enabled                                               |
@@ -1771,6 +1773,131 @@ upgrade, review previously written values for wrapper text and both
 `[ESCAPED-UNTRUSTED-CONTENT-OPEN]` and
 `[ESCAPED-UNTRUSTED-CONTENT-CLOSE]`; do not remove these strings automatically,
 because they may be intentional content.
+
+### Result status contract
+
+This opt-in contract is experimental and is not a stable client API. Its
+version, fields, and client rules may change before stabilization.
+
+Some results don't come with filter-enforcement or completeness evidence. They report
+`filters: unverified` or `completeness: unknown`, and strict reporting mode blocks use
+of their numbers. Do not treat missing evidence as verified or complete. The default
+disables contract envelopes and capability advertisement, not the shared cache
+classification described in the configuration table.
+
+A reporting client cannot tell from a tool result alone whether it may use the
+numbers: tools return expected failures as error schemas with `isError: false`,
+and row truncation or filter enforcement, when reported, uses tool-specific
+fields. With `MCP_RESULT_CONTRACT_ENABLED = True`, successfully classified JSON
+tool results carry one envelope, `result_status`, also in the result `_meta` key
+`org.apache.superset/result_status`:
+
+```json
+{
+  "contract_version": "1",
+  "status": "success | empty | partial | failure",
+  "error_code": "null | query_failed | invalid_request | permission_denied | ...",
+  "completeness": {"status": "complete | truncated | unknown",
+                   "row_count": 2, "row_limit": 10, "reasons": []},
+  "filters": {"status": "verified | unverified | none_requested",
+              "applied": [], "rejected": [], "unresolved": []}
+}
+```
+
+If classification fails, the middleware logs the error and preserves the original
+result without an envelope. Clients must treat a missing or unknown-version
+envelope as unclassified: warn in reporting mode and block use of the numbers
+in strict reporting mode. Enabling the setting is not proof that a particular
+result was classified.
+
+Filters supplied by an active dashboard scope also require engine evidence.
+A chart's `filtered: true` flag without that evidence yields `unverified`,
+not `none_requested`, even when the caller supplied no filter arguments.
+Malformed filter-status entries also yield `unverified`, including when mixed
+with valid applied entries.
+
+The response-size guard includes `result_status` when measuring JSON payloads
+and truncation candidates, before the envelope is attached. This uses the
+existing payload byte budget, not the size of the whole MCP transport message
+(which also contains `_meta` and, when enabled, `structuredContent`). Excluded
+tools and the minimal-confirmation exception for completed writes retain their
+existing size-guard behavior.
+
+Data tools include `completeness` with `row_count` and `row_limit`, and a
+`filters` object. Non-data tools normally omit both objects. When a non-data
+result is marked `_response_truncated`, for example from `get_dataset_info`,
+its envelope includes `completeness` with only `status` and `reasons`: there
+are no row counts or limits to report, and `filters` is absent.
+
+```json
+{
+  "result_status": {
+    "contract_version": "1",
+    "status": "partial",
+    "error_code": null,
+    "completeness": {"status": "truncated", "reasons": ["response_size_limit"]}
+  }
+}
+```
+
+The three filter lists are present only when the tool reports filter outcomes
+(including ignored `extra_form_data` keys); otherwise `filters` has just a `status`, plus a
+`reason` when it is `unverified`. Clients should read optional lists with a
+default, for example `filters.get("rejected", [])`. With no requested filters:
+
+```json
+{"filters": {"status": "none_requested"}}
+```
+
+With requested filters but no engine enforcement report:
+
+```json
+{"filters": {"status": "unverified", "reason": "the tool did not report which filters the engine applied"}}
+```
+
+Multi-query chart
+classification includes non-primary query rows and known row cuts. Dashboard
+coverage is complete only when the chart list is not capped and every chart and
+query layer explicitly reports complete coverage. Ignored `extra_form_data`
+keys from chart and dashboard results are rejected filters and make the result
+partial. Canvas data
+classification warns on truncated widget rows, skipped or unread placements, and
+widget query errors when some widgets remain usable. If every widget fails,
+the result is a failure and blocks reporting, like an all-failed dashboard.
+A Canvas result without these signals still has unknown
+source-query completeness, not proven complete coverage, even if a top-level
+or per-widget `truncated` flag is `false`. Calendar-date
+filters (`start_date` and `end_date`) count as requested filters even when the
+tool does not report engine enforcement. Failures are also
+flagged `isError: true`. A tool whose output schema forbids extra properties
+keeps the envelope out of `structuredContent`, removing any stale envelope there;
+it is still in the text and
+`_meta`. The envelope is added once per call, including `call_tool` proxy calls.
+An existing text envelope is replaced with the derived status so it agrees with
+the metadata and, where allowed by the output schema, structured content.
+
+A client can detect the contract at initialize, before any tool call: the server
+advertises the experimental capability `org.apache.superset/result_status` (the
+contract version, keys, statuses, error codes and the client rules as data), and
+the server instructions state the rules. A reporting client should apply them in
+code; `client_action()` in `superset/mcp_service/result_contract.py` is a
+reference implementation:
+
+| Envelope | Reporting | Strict reporting |
+| -------- | --------- | ---------------- |
+| `status: failure` | block | block |
+| `status: partial` | warn, naming the reasons | warn |
+| `completeness.status: truncated` | warn, naming the reasons | block |
+| `completeness.status: unknown` | warn | block |
+| `filters.status: unverified` | warn | block |
+| `status: empty` | continue; report "no rows", never zero | continue |
+| missing envelope or unknown `contract_version` | warn | block |
+
+Apply all matching rules, using the most restrictive action. Known truncation
+and unknown completeness both block strict reporting; normal reporting may
+present a disclosed subset with a warning. An empty result
+still warns (or blocks in strict reporting) when completeness is unknown or
+filters are unverified; report "no rows" rather than zero in either case.
 
 ### Error Sanitization
 
@@ -1844,6 +1971,12 @@ MCP_STORE_CONFIG = {"enabled": True, "CACHE_REDIS_URL": "redis://redis:6379/0"}
 ```
 
 Every tool with a side effect (create/update/delete/execute) is always excluded from caching regardless of this setting -- see the `excluded_tools` default in `superset/mcp_service/mcp_config.py` for the current list.
+
+Returned failures bypass response caching independently of
+`MCP_RESULT_CONTRACT_ENABLED`. Dashboard and Canvas results also bypass caching
+when at least one child failed and every other child reports `NoData`,
+`NoDataError`, or `row_count: 0`, allowing the next call to retry. An all-empty result can be cached;
+a failed-plus-empty result remains `partial` in the enabled result contract.
 
 ---
 

@@ -865,7 +865,7 @@ def test_dashboard_without_total_failure_remains_cacheable(
 def test_dashboard_of_empty_charts_is_not_a_failure(
     charts: list[dict[str, Any]], failed: bool
 ) -> None:
-    """Charts that matched no rows are an empty result, so the dashboard caches."""
+    """Cache all-empty dashboards but retry failed-plus-empty results."""
     from fastmcp.tools import ToolResult
 
     from superset.mcp_service.caching import is_failed_tool_result
@@ -936,3 +936,176 @@ def test_structured_results_do_not_parse_text(wrapped: bool, failed: bool) -> No
     )
     with patch("superset.utils.json.loads", side_effect=AssertionError("text parsed")):
         assert is_failed_tool_result(result) is failed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+@pytest.mark.parametrize("key", ["charts", "widgets"])
+@pytest.mark.parametrize(
+    "empty_result",
+    [
+        {"error": "No rows", "error_type": "NoData"},
+        {"error": "No rows", "error_type": "NoDataError"},
+        {"data": [], "row_count": 0},
+    ],
+)
+async def test_failed_and_empty_children_retry_then_cache(
+    structured: bool, search: bool, key: str, empty_result: dict[str, Any]
+) -> None:
+    """Retry failed-plus-empty results, then reuse the recovered answer."""
+    import mcp.types as mt
+    from fastmcp import Client, FastMCP
+    from fastmcp.tools import ToolResult
+
+    from superset.mcp_service.caching import create_response_caching_middleware
+
+    flask_app = MagicMock()
+    configs = {
+        "MCP_CACHE_CONFIG": {
+            "enabled": True,
+            "dangerously_share_cache_across_principals": True,
+            "excluded_tools": [],
+        },
+        "MCP_STORE_CONFIG": {"enabled": False},
+    }
+    flask_app.config.get.side_effect = lambda key, default=None: configs.get(
+        key, default
+    )
+    with patch(
+        "superset.mcp_service.flask_singleton.get_flask_app", return_value=flask_app
+    ):
+        middleware = create_response_caching_middleware()
+    assert middleware is not None
+    server = FastMCP("dashboard-failure-cache", middleware=[middleware])
+    calls = 0
+
+    tool_name = "get_dashboard_data" if key == "charts" else "get_canvas_data"
+
+    @server.tool(name=tool_name)
+    def get_data() -> ToolResult:
+        """Recover on the second execution, then cache the healthy result."""
+        nonlocal calls
+        calls += 1
+        payload: dict[str, Any] = {
+            key: [
+                empty_result,
+                (
+                    {"error": "warehouse timeout", "error_type": "ExecutionError"}
+                    if calls == 1
+                    else {"data": [{"count": 3}], "row_count": 1}
+                ),
+            ]
+        }
+        return ToolResult(
+            content=[
+                mt.TextContent(
+                    type="text",
+                    text="structured result" if structured else json.dumps(payload),
+                )
+            ],
+            structured_content=payload if structured else None,
+        )
+
+    if search:
+        from superset.mcp_service.server import _apply_tool_search_transform
+
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    tool = "call_tool" if search else tool_name
+    arguments = {"name": tool_name, "arguments": {}} if search else {}
+    async with Client(server) as client:
+        await client.call_tool(tool, arguments)
+        second = await client.call_tool(tool, arguments)
+        third = await client.call_tool(tool, arguments)
+    assert calls == 2
+    for result in (second, third):
+        payload = (
+            result.structured_content
+            if structured
+            else json.loads(result.content[0].text)
+        )
+        assert payload[key][1]["row_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("results", "expected"),
+    [
+        (None, False),
+        ({}, False),
+        ([], False),
+        ([{"error_type": "NoData"}], False),
+        ([{"error_type": "NoData"}, {"error_type": "NoDataError"}], False),
+        ([{"error_type": "ExecutionError"}], True),
+        ([{"error_type": "ExecutionError"}, {"error_type": "NoData"}], True),
+        ([{"success": False}, {"error_type": "NoDataError"}], True),
+        ([{"permission_denied": True}, {"error_type": "NoData"}], True),
+        ([{"error": "timeout"}, {"data": [{"count": 1}]}], False),
+        ([{"error": "timeout"}, {"warnings": ["No preview"]}], False),
+        ([{"error": "timeout"}, None], False),
+    ],
+)
+def test_no_usable_results_requires_failure_and_only_empty_siblings(
+    results: Any, expected: bool
+) -> None:
+    """Only failures mixed with explicit no-row outcomes prevent caching."""
+    from superset.mcp_service.result_status import no_usable_results
+
+    assert no_usable_results(results) is expected
+
+
+@pytest.mark.parametrize("error_type", [{}, [], {"kind": "failure"}, ["failure"]])
+@pytest.mark.parametrize("key", [None, "charts", "widgets"])
+def test_unhashable_error_types_do_not_break_classification(
+    error_type: Any, key: str | None
+) -> None:
+    """Custom error types must not crash caching or contract classification."""
+    from fastmcp.tools import ToolResult
+
+    from superset.mcp_service.caching import is_failed_tool_result
+    from superset.mcp_service.result_contract import build_result_status
+
+    child = {"error_type": error_type, "error": "query failed"}
+    payload = {key: [child, {"row_count": 0}]} if key else child
+    result = ToolResult(structured_content=payload)
+    assert is_failed_tool_result(result)
+    tool = {"charts": "get_dashboard_data", "widgets": "get_canvas_data"}.get(
+        key or "", "custom_tool"
+    )
+    status = build_result_status(tool, {}, result, payload)
+    assert status["status"] == ("partial" if key else "failure")
+
+
+@pytest.mark.parametrize("error_type", [{}, []])
+def test_empty_custom_error_types_remain_cacheable(error_type: Any) -> None:
+    """Empty error containers without failure evidence are not failures."""
+    from fastmcp.tools import ToolResult
+
+    from superset.mcp_service.caching import is_failed_tool_result
+    from superset.mcp_service.result_contract import build_result_status
+
+    payload = {"error_type": error_type}
+    result = ToolResult(structured_content=payload)
+    assert not is_failed_tool_result(result)
+    assert (
+        build_result_status("custom_tool", {}, result, payload)["status"] == "success"
+    )
+
+
+@pytest.mark.parametrize(
+    ("children", "expected"),
+    [
+        ([{"row_count": 0}], False),
+        ([{"row_count": 0}, {"row_count": 0}], False),
+        ([{"error": "timeout"}, {"row_count": 0}], True),
+        ([{"error": "timeout"}, {"row_count": 1}], False),
+        ([{"error": "timeout"}, {}], False),
+        ([{"error": "timeout"}, {"error_type": [], "row_count": 0}], True),
+    ],
+)
+def test_zero_row_children_cache_semantics(
+    children: list[dict[str, Any]], expected: bool
+) -> None:
+    """Explicit zero-row siblings allow retries only when a child failed."""
+    from superset.mcp_service.result_status import no_usable_results
+
+    assert no_usable_results(children) is expected

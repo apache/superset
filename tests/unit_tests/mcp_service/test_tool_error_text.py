@@ -123,6 +123,27 @@ TIME_RANGE_LIMIT_MESSAGE = (
 # -> why the exception text is a host-owned message for the caller.
 HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
+        "result_contract.py",
+        "_exception_error_code",
+        "parameter Exception",
+        0,
+    ): (
+        "classification only: the text is compared with the worker's fixed "
+        "busy/deadline and the size guard's refusal prefixes, and the class "
+        "name is mapped to a fixed error-code vocabulary; neither reaches the "
+        "client"
+    ),
+    (
+        "result_contract.py",
+        "on_call_tool",
+        "(ToolError, ValidationError, NotFoundError)",
+        2,
+    ): (
+        "FastMCP tool, argument-validation and unknown-tool errors raised "
+        "outside the compatibility boundary; the client receives the same "
+        "text when the result contract is off"
+    ),
+    (
         "version_history.py",
         "_restore_refusal",
         "parameter Exception",
