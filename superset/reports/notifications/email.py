@@ -151,8 +151,10 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
         )
 
     @staticmethod
-    def _get_smtp_domain() -> str:
-        return parseaddr(current_app.config["SMTP_MAIL_FROM"])[1].split("@")[1]
+    def _get_smtp_domain() -> Optional[str]:
+        mail_from = current_app.config.get("SMTP_MAIL_FROM") or ""
+        _, _, domain = parseaddr(mail_from)[1].partition("@")
+        return domain or None
 
     def _error_template(self, text: str) -> str:
         # Only send_error's editor-only email may include sanitized diagnostics.
