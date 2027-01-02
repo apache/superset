@@ -40,3 +40,21 @@ export function useExtensionsReady(): boolean {
       ExtensionsLoader.getInstance().isReady(),
   );
 }
+
+// One function for every render: useSyncExternalStore subscribes again
+// whenever it is handed a new one.
+const subscribeToLoading = (onChange: () => void) =>
+  ExtensionsLoader.getInstance().onReady(onChange);
+
+/**
+ * Host-internal only: whether extensions are loading right now, so UI that
+ * shows what one contributes, such as a canvas placement of its widget type,
+ * can show it loading rather than missing. Unlike `useExtensionsReady`, it is
+ * false where no load is under way, so nothing waits on one that never
+ * starts.
+ */
+export function useExtensionsLoading(): boolean {
+  return useSyncExternalStore(subscribeToLoading, () =>
+    ExtensionsLoader.getInstance().isLoading(),
+  );
+}

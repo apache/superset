@@ -26,7 +26,7 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.canvas.definition.schemas import DEFINITION_VERSION
 from superset.mcp_service.widgets.schemas import ListWidgetTypesResponse
-from superset.mcp_service.widgets.utils import registry
+from superset.widgets.registry import available_widgets
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ def _required_props(cls: Any) -> list[str] | None:
 
 
 def _list_widget_types_impl() -> list[dict[str, Any]]:
-    """Pure logic: the registered schema-driven widget types."""
+    """Pure logic: the schema-driven widget types available to the request."""
     return [
         {
             "id": cls.widget_type,
@@ -70,7 +70,7 @@ def _list_widget_types_impl() -> list[dict[str, Any]]:
             "requiredProps": _required_props(cls),
             "canvas": _canvas_facts(cls) or None,
         }
-        for cls in registry.values()
+        for cls in available_widgets().values()
     ]
 
 

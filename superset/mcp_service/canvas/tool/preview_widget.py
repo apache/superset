@@ -34,7 +34,11 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.canvas.data import PlacementData, run_binding, RuntimeFilter, source_of
 from superset.canvas.definition.ops import current_props
-from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
+from superset.canvas.definition.registry import (
+    get_widget_resolver,
+    get_widget_types,
+    widget_type_available,
+)
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
 from superset.canvas.field_metadata import FieldMetadata
@@ -467,6 +471,18 @@ def _preview_widget_unbounded(
             )
         widget_type, props = widget.widget_type, widget.props
         version = widget.schema_version
+    if widget_type is None or not widget_type_available(widget_type):
+        return (
+            {
+                **result,
+                "placement_id": placement_id,
+                "error": "This widget is unavailable: its type isn't registered "
+                "here, or isn't available to you",
+                "error_type": "WidgetTypeUnavailableError",
+            },
+            None,
+            [],
+        )
     props = _viewed_props(widget_type, props, version)
     result.update(placement_id=placement_id, widget_type=widget_type)
     advisory = format_warnings(widget_type, props)

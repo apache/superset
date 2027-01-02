@@ -485,6 +485,7 @@ def inject_canvas_implementations() -> None:  # noqa: C901
         *,
         version: str | None = None,
     ) -> tuple[str, StoredWidget]:
+        from superset.canvas.definition.registry import widget_type_available
         from superset.commands.canvas.placement_data import load_placement
         from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
         from superset.extensions import security_manager
@@ -505,7 +506,11 @@ def inject_canvas_implementations() -> None:  # noqa: C901
             )
         except (ObjectNotFoundError, ForbiddenError) as ex:
             raise PlacementNotFoundError(placement_id) from ex
-        if placement.widget_id is None or placement.widget is None:
+        if (
+            placement.widget_id is None
+            or placement.widget is None
+            or not widget_type_available(placement.widget.widget_type)
+        ):
             raise PlacementNotFoundError(placement_id)
         return placement.widget_id, placement.widget
 

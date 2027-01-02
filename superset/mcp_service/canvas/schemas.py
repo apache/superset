@@ -68,6 +68,7 @@ CanvasErrorType = Literal[
     "DefinitionVersionError",
     "CanvasPlacementNotFoundError",
     "WidgetNotFoundError",
+    "WidgetTypeUnavailableError",
     "QueryError",
     "OAuth2Redirect",
     "RendererError",

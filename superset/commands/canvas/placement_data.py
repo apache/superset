@@ -28,7 +28,10 @@ from superset.canvas.data import (
     RuntimeFilter,
     source_of,
 )
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.registry import (
+    get_widget_resolver,
+    widget_type_available,
+)
 from superset.canvas.query_errors import canvas_query_error, CanvasQueryFailedError
 from superset.canvas.versions import version_snapshot
 from superset.commands.base import BaseCommand
@@ -38,6 +41,7 @@ from superset.commands.canvas.exceptions import (
     CanvasNotFoundError,
     CanvasPlacementNotFoundError,
     CanvasPlacementUnboundError,
+    WidgetTypeUnavailableError,
 )
 from superset.daos.canvas import CanvasDAO
 
@@ -109,7 +113,8 @@ class GetPlacementDataCommand(BaseCommand):
     definition, the caller's draft of the canvas, or a version of it; the
     caller only adds runtime filters. Reading needs access to the canvas and
     to the binding's dataset or semantic view, which the chart data pipeline
-    checks.
+    checks. A placement whose widget type isn't registered here, or isn't
+    available to the request, serves no data.
     """
 
     def __init__(
@@ -145,6 +150,10 @@ class GetPlacementDataCommand(BaseCommand):
             self._draft_token,
             self._version_uuid,
         )
+        if placement.widget_type is not None and not widget_type_available(
+            placement.widget_type
+        ):
+            raise WidgetTypeUnavailableError()
         binding = placement.props.get("dataBinding")
         if not isinstance(binding, dict) or source_of(binding) is None:
             raise CanvasPlacementUnboundError()

@@ -81,9 +81,10 @@ def load_placed_widget(
         editors can read one. A draft, when given too, wins.
     :returns: The widget's UUID and content.
     :raises PlacementNotFoundError: If the caller can't read the canvas, the
-        draft or the version, the canvas has no such placement, or the
-        placement shows no saved widget (a container or text stores its own
-        content).
+        draft or the version, the canvas has no such placement, the placement
+        shows no saved widget (a container or text stores its own content), or
+        the widget's type isn't available to the request
+        (``Widget.is_available``).
     """
     raise NotImplementedError("Function will be replaced during initialization")
 

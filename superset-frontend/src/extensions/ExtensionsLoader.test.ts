@@ -559,3 +559,59 @@ test('marks ready after the timeout when an extension never settles', async () =
     jest.useRealTimers();
   }
 });
+
+test('is loading only while the first initializeExtensions call runs', async () => {
+  const loader = ExtensionsLoader.getInstance();
+  let answer: (value: unknown) => void = () => undefined;
+  jest.spyOn(SupersetClient, 'get').mockReturnValue(
+    new Promise(resolve => {
+      answer = resolve;
+    }) as ReturnType<typeof SupersetClient.get>,
+  );
+
+  // No call yet, as where none is ever made: nothing to wait for.
+  expect(loader.isLoading()).toBe(false);
+
+  const loading = loader.initializeExtensions();
+  expect(loader.isLoading()).toBe(true);
+
+  answer({ json: { result: [] } });
+  await loading;
+  await Promise.resolve();
+
+  expect(loader.isLoading()).toBe(false);
+  expect(loader.isReady()).toBe(true);
+});
+
+test('is loading once startup says a call is coming, before it runs', async () => {
+  const loader = ExtensionsLoader.getInstance();
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: [] },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
+
+  loader.expectInitialization();
+  expect(loader.isLoading()).toBe(true);
+
+  await loader.initializeExtensions();
+  await Promise.resolve();
+
+  expect(loader.isLoading()).toBe(false);
+  expect(loader.isReady()).toBe(true);
+});
+
+test('stops loading at the readiness timeout when an extension never settles', () => {
+  jest.useFakeTimers();
+  try {
+    const loader = ExtensionsLoader.getInstance();
+    jest.spyOn(SupersetClient, 'get').mockReturnValue(new Promise(() => {}));
+
+    loader.initializeExtensions();
+    expect(loader.isLoading()).toBe(true);
+
+    jest.advanceTimersByTime(5000);
+
+    expect(loader.isLoading()).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});

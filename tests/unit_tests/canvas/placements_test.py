@@ -27,7 +27,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.utils import json
-from tests.unit_tests.canvas.fixtures import FakeResolver
+from tests.unit_tests.canvas.fixtures import FakeResolver, unavailable
 
 pytestmark = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
@@ -305,6 +305,18 @@ def test_a_widget_the_callers_draft_created_is_theirs_to_change(
 
     draft.side_effect = CanvasDraftNotFoundError()
     assert placements.editable_widgets({"chart-1"}, "token") == set()
+
+
+def test_a_placement_of_a_type_unavailable_to_the_request_is_not_found(
+    full_api_access: None,
+    canvas: Any,
+    widget_types: FakeResolver,
+    placements: Any,
+) -> None:
+    with unavailable("chart"), pytest.raises(placements.PlacementNotFoundError):
+        placements.load_placed_widget("100", "chart")
+    # Available again, it reads as before.
+    assert placements.load_placed_widget("100", "chart")[0] == "chart-1"
 
 
 def test_nothing_is_placed_while_canvases_are_off(
