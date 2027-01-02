@@ -38,6 +38,7 @@ import * as actions from 'src/components/Chart/chartAction';
 import * as asyncEvent from 'src/middleware/asyncEvent';
 import { handleChartDataResponse } from 'src/components/Chart/chartAction';
 import * as dataMaskActions from 'src/dataMask/actions';
+import * as timeRangeLimits from 'src/dashboard/actions/timeRangeLimits';
 
 import configureMockStore from 'redux-mock-store';
 import { waitFor } from 'spec/helpers/testing-library';
@@ -1038,6 +1039,329 @@ test('exploreJSON aborts a query already running for a chart that turns out to h
   // rather than overwriting the access error.
   expect(pending.signal.aborted).toBe(true);
   expect(dispatchMock.mock.calls[0][0].type).toBe(actions.CHART_UPDATE_FAILED);
+});
+
+const refreshChartDefinition = {
+  slice_id: 1,
+  viz_type: 'big_number_total',
+  metric: 'count',
+  datasource: '1__table',
+};
+
+const dashboardFilters = {
+  filters: [{ col: 'country', op: 'IN', val: ['Spain'] }],
+  time_range: 'Last week',
+};
+
+const refreshDashboardFormData = {
+  ...refreshChartDefinition,
+  extra_form_data: dashboardFilters,
+};
+
+// Serves a saved chart the way `GET /api/v1/chart/<id>` does: `params` as a
+// string, with `viz_type` and the datasource in their own columns.
+const mockChartDefinition = (
+  params: JsonObject,
+  columns: JsonObject = {},
+): void => {
+  fetchMock.get('glob:*/api/v1/chart/1*', {
+    body: {
+      result: {
+        params: JSON.stringify(params),
+        viz_type: params.viz_type,
+        datasource_id: 1,
+        datasource_type: 'table',
+        ...columns,
+      },
+    },
+  });
+};
+
+const createRefreshStore = (chart: JsonObject, state: JsonObject = {}) =>
+  mockStore({
+    charts: { 1: { id: 1, ...chart } },
+    dashboardInfo: { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } } },
+    dataMask: {},
+    common: { conf: {} },
+    ...state,
+  });
+
+// Stands in for the dashboard's `getFormDataWithExtraFilters`: layers the
+// dashboard's filters on top of whatever chart definition it is given.
+const withDashboardFilters = jest.fn(
+  (formData: QueryFormData): QueryFormData => ({
+    ...formData,
+    extra_form_data: dashboardFilters as QueryFormData['extra_form_data'],
+  }),
+);
+
+const dispatchRefresh = async (
+  store: ReturnType<typeof createRefreshStore>,
+  deriveQueryFormData?: (formData: QueryFormData) => QueryFormData,
+): Promise<void> =>
+  actions.refreshChart(
+    1,
+    true,
+    10,
+    deriveQueryFormData,
+  )(
+    store.dispatch as unknown as actions.ChartThunkDispatch,
+    store.getState as unknown as () => actions.RootState,
+    undefined,
+  );
+
+const queriedFormData = (): JsonObject =>
+  buildV1ChartDataPayloadStub.mock.calls[0][0].formData;
+
+const updateChartFormDataActions = (
+  store: ReturnType<typeof createRefreshStore>,
+) =>
+  store
+    .getActions()
+    .filter(
+      (action: { type: string }) =>
+        action.type === actions.UPDATE_CHART_FORM_DATA,
+    );
+
+// Explore always saves `extra_form_data` (usually `{}`), so spreading the saved
+// params over the dashboard's form data used to drop every active filter.
+test('Force refresh keeps the dashboard filters', async () => {
+  await runChartActionTest(async () => {
+    mockChartDefinition({
+      ...refreshChartDefinition,
+      metric: 'sum__num',
+      extra_form_data: {},
+    });
+    const store = createRefreshStore({
+      form_data: refreshChartDefinition,
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, withDashboardFilters);
+
+    expect(queriedFormData().extra_form_data).toEqual(dashboardFilters);
+    expect(queriedFormData().metric).toBe('sum__num');
+  });
+});
+
+test('Force refresh replaces the chart definition with the saved one', async () => {
+  await runChartActionTest(async () => {
+    mockChartDefinition({
+      ...refreshChartDefinition,
+      metric: 'sum__num',
+      header_font_size: 0.3,
+    });
+    const store = createRefreshStore({
+      form_data: { ...refreshChartDefinition, url_params: { a: '1' } },
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, withDashboardFilters);
+
+    const [{ formData }] = updateChartFormDataActions(store);
+    expect(formData).toMatchObject({
+      slice_id: 1,
+      viz_type: 'big_number_total',
+      datasource: '1__table',
+      metric: 'sum__num',
+      header_font_size: 0.3,
+      url_params: { a: '1' },
+    });
+    expect(withDashboardFilters).toHaveBeenLastCalledWith(formData);
+    expect(queriedFormData()).toEqual({
+      ...formData,
+      extra_form_data: dashboardFilters,
+    });
+  });
+});
+
+// A Table grouped by `country`, saved in Explore as a Big Number: the save
+// drops `groupby`, so a key-by-key merge kept the old grouping and the Big
+// Number showed one country's count instead of the total.
+test('Force refresh drops settings the save removed', async () => {
+  await runChartActionTest(async () => {
+    const table = {
+      slice_id: 1,
+      viz_type: 'table',
+      datasource: '1__table',
+      groupby: ['country'],
+      metrics: ['count'],
+    };
+    mockChartDefinition({
+      slice_id: 1,
+      viz_type: 'big_number_total',
+      datasource: '1__table',
+      metric: 'count',
+    });
+    const store = createRefreshStore({
+      form_data: table,
+      latestQueryFormData: { ...table, extra_form_data: dashboardFilters },
+    });
+
+    await dispatchRefresh(store, withDashboardFilters);
+
+    expect(queriedFormData().viz_type).toBe('big_number_total');
+    expect(queriedFormData()).not.toHaveProperty('groupby');
+    expect(queriedFormData()).not.toHaveProperty('metrics');
+  });
+});
+
+test('Force refresh keeps an active Dynamic group by when the saved groupby changed', async () => {
+  await runChartActionTest(async () => {
+    const definition = {
+      slice_id: 1,
+      viz_type: 'table',
+      datasource: '1__table',
+      groupby: ['country'],
+    };
+    mockChartDefinition({ ...definition, groupby: ['region'] });
+    // The dashboard's Dynamic group by replaces the saved groupby with `state`.
+    const withDynamicGroupBy = jest.fn(
+      (formData: QueryFormData): QueryFormData => ({
+        ...formData,
+        groupby: ['state'],
+      }),
+    );
+    const store = createRefreshStore({
+      form_data: definition,
+      latestQueryFormData: { ...definition, groupby: ['state'] },
+    });
+
+    await dispatchRefresh(store, withDynamicGroupBy);
+
+    expect(withDynamicGroupBy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ groupby: ['region'] }),
+    );
+    expect(queriedFormData().groupby).toEqual(['state']);
+  });
+});
+
+test('Force refresh without a form data builder never fetches the chart definition', async () => {
+  await runChartActionTest(async () => {
+    mockChartDefinition({ metric: 'unused' });
+    const store = createRefreshStore({
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store);
+
+    expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/1*')).toHaveLength(
+      0,
+    );
+    expect(queriedFormData()).toEqual(refreshDashboardFormData);
+  });
+});
+
+test('Force refresh falls back to the cached form data when the fetch fails', async () => {
+  await runChartActionTest(async () => {
+    fetchMock.get('glob:*/api/v1/chart/1*', 500);
+    const store = createRefreshStore({
+      form_data: refreshChartDefinition,
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, withDashboardFilters);
+
+    expect(updateChartFormDataActions(store)).toEqual([]);
+    expect(queriedFormData()).toEqual(refreshDashboardFormData);
+  });
+});
+
+test('Force refresh runs the time range check on the refreshed form data, and a held chart stays held', async () => {
+  await runChartActionTest(async () => {
+    mockChartDefinition({ ...refreshChartDefinition, metric: 'sum__num' });
+    const holdModeSpy = jest
+      .spyOn(timeRangeLimits, 'chartHoldMode')
+      .mockReturnValue('on');
+    const checkSpy = jest
+      .spyOn(timeRangeLimits, 'checkChartRanges')
+      .mockImplementation(() => () => Promise.resolve(false));
+    try {
+      const store = createRefreshStore(
+        {
+          form_data: refreshChartDefinition,
+          latestQueryFormData: refreshDashboardFormData,
+          triggerQuery: false,
+        },
+        { timeRangeLimits: { status: 'loaded', charts: {} } },
+      );
+
+      await dispatchRefresh(store, withDashboardFilters);
+
+      expect(checkSpy).toHaveBeenCalledTimes(1);
+      expect(checkSpy.mock.calls[0][1]).toMatchObject({
+        metric: 'sum__num',
+        extra_form_data: dashboardFilters,
+      });
+      expect(buildV1ChartDataPayloadStub).not.toHaveBeenCalled();
+    } finally {
+      holdModeSpy.mockRestore();
+      checkSpy.mockRestore();
+    }
+  });
+});
+
+test('Force refresh queries nothing when the chart is removed during the fetch', async () => {
+  await runChartActionTest(async () => {
+    let removed = false;
+    fetchMock.get('glob:*/api/v1/chart/1*', () => {
+      removed = true;
+      return { result: { params: JSON.stringify(refreshChartDefinition) } };
+    });
+    const store = mockStore(() => ({
+      charts: removed
+        ? {}
+        : {
+            1: {
+              id: 1,
+              form_data: refreshChartDefinition,
+              latestQueryFormData: refreshDashboardFormData,
+            },
+          },
+      dashboardInfo: { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } } },
+      dataMask: {},
+      common: { conf: {} },
+    }));
+
+    await dispatchRefresh(store, withDashboardFilters);
+
+    expect(removed).toBe(true);
+    expect(updateChartFormDataActions(store)).toEqual([]);
+    expect(buildV1ChartDataPayloadStub).not.toHaveBeenCalled();
+  });
+});
+
+test('Force refresh uses a filter applied while the definition was being fetched', async () => {
+  await runChartActionTest(async () => {
+    let activeFilters: JsonObject = dashboardFilters;
+    const newFilters = {
+      filters: [{ col: 'country', op: 'IN', val: ['France'] }],
+    };
+    fetchMock.get('glob:*/api/v1/chart/1*', () => {
+      activeFilters = newFilters;
+      return {
+        result: {
+          params: JSON.stringify({
+            ...refreshChartDefinition,
+            metric: 'sum__num',
+          }),
+          viz_type: refreshChartDefinition.viz_type,
+        },
+      };
+    });
+    const store = createRefreshStore({
+      form_data: refreshChartDefinition,
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, formData => ({
+      ...formData,
+      extra_form_data: activeFilters as QueryFormData['extra_form_data'],
+    }));
+
+    expect(queriedFormData().extra_form_data).toEqual(newFilters);
+    expect(queriedFormData().metric).toBe('sum__num');
+  });
 });
 
 test('redirectSQLLab shows a toast instead of opening SQL Lab when the response has no query', async () => {

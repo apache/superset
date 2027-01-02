@@ -280,6 +280,23 @@ test('should include filters from the passed filters', () => {
   });
 });
 
+test('rebuilds the cached form data when the chart definition changes', () => {
+  const args = { ...mockArgs, sliceId: chartId + 1000 };
+  expect(getFormDataWithExtraFilters(args)).toMatchObject({
+    viz_type: 'filter_select',
+  });
+
+  const result = getFormDataWithExtraFilters({
+    ...args,
+    chart: {
+      ...mockChart,
+      form_data: { ...mockChart.form_data, viz_type: 'table' },
+    },
+  });
+
+  expect(result).toMatchObject({ viz_type: 'table' });
+});
+
 test('should compose extra control', () => {
   const result: CachedFormDataWithExtraControls =
     getFormDataWithExtraFilters(mockArgs);

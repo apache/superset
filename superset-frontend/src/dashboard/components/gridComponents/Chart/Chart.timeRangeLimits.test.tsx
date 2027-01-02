@@ -1004,8 +1004,8 @@ test.each<[string, typeof LAST_YEAR, (view: ChartView) => Promise<void>]>([
     const view = setupWithStore(chartState({ chartUpdateEndTime: null }));
     const { store, getByRole, findByText, queryByTestId } = view;
     refreshChart.mockImplementation(
-      (id: number, force: boolean, dashboardId: number) =>
-        store.dispatch(refreshChartAction(id, force, dashboardId) as never),
+      (...args: Parameters<typeof refreshChartAction>) =>
+        store.dispatch(refreshChartAction(...args) as never),
     );
     try {
       expect(
@@ -1019,6 +1019,14 @@ test.each<[string, typeof LAST_YEAR, (view: ChartView) => Promise<void>]>([
       expect(queryByTestId('chart-container')).not.toBeInTheDocument();
       fetchMock.removeRoutes();
       fetchMock.post(RANGES_URL, answerWith({ status: 'ok', ranges: [range] }));
+      // Force refresh re-fetches the saved chart before it is checked again.
+      const { form_data: savedFormData } = chartQueries[queryId];
+      fetchMock.get(`glob:*/api/v1/chart/${queryId}`, {
+        result: {
+          params: JSON.stringify(savedFormData),
+          viz_type: savedFormData.viz_type,
+        },
+      });
 
       await userEvent.click(getByRole('button', { name: 'More Options' }));
       const refreshItem = (await findByText('Force refresh')).closest(
@@ -1035,7 +1043,15 @@ test.each<[string, typeof LAST_YEAR, (view: ChartView) => Promise<void>]>([
           ].status,
         ).toBe(status),
       );
-      expect(refreshChart).toHaveBeenCalledWith(queryId, true, 111);
+      expect(refreshChart).toHaveBeenCalledWith(
+        queryId,
+        true,
+        111,
+        expect.any(Function),
+      );
+      expect(
+        fetchMock.callHistory.calls(`glob:*/api/v1/chart/${queryId}`),
+      ).toHaveLength(1);
       await expectView(view);
     } finally {
       refreshChart.mockReset();
