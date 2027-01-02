@@ -20,9 +20,9 @@
 // Reads the wiki pages that drive labels and review requests. The pages are
 // indexed at https://github.com/apache/superset/wiki/Labeling-Automation
 //
-// wiki-labeler.yml calls the functions at the bottom of this file to apply
-// labels and request reviews, and wiki-labels-lint.yml calls `lintPages`
-// after every wiki edit, so all of them read a page the same way.
+// wiki-labeler.yml and pr-sweep.yml call the functions at the bottom of this
+// file to apply labels and request reviews, and wiki-labels-lint.yml calls
+// `lintPages` after every wiki edit, so all of them read a page the same way.
 //
 // The page format, kept simple on purpose:
 //   ---                 everything above the first `---` line is editing notes
@@ -83,7 +83,7 @@ const MAX_REVIEW_REQUESTS = 15;
  *   on any label containing that word;
  * - the showtime labels, which start preview environments;
  * - a label another page owns.
- * The path labeler also removes its labels from PRs that do not match, so
+ * Path labels are also removed from PRs that stop matching their paths, so
  * this keeps a wiki edit from stripping those labels as well.
  */
 function isReserved(kind, label) {
@@ -199,6 +199,12 @@ function parse(kind, text) {
           message: `"${value}" will never match. Patterns are relative to the repository root, with no leading "/" or "./", and use "/" between folders.`,
         });
       } else if (value) {
+        if (hasUnreadSyntax(value)) {
+          problems.push({
+            line: number,
+            message: `"${value}" uses pattern syntax CI does not read, so it counts as matching every file. Use only "*", "?" and "**".`,
+          });
+        }
         section.values.push(value);
       }
     }
@@ -265,19 +271,32 @@ function reviewersFor(reviewers, labels, skip = []) {
 }
 
 /**
+ * Whether a glob uses syntax `globMatches` does not read: character classes,
+ * braces, extglobs, negation, escapes, a leading `#` (a comment to
+ * minimatch), or an empty, `.` or `..` path segment.
+ */
+function hasUnreadSyntax(glob) {
+  return /[[\]{}()!+@\\]/.test(glob)
+    || glob.startsWith('#')
+    || glob.split('/').some(segment => ['', '.', '..'].includes(segment));
+}
+
+/**
  * Whether `file` matches `glob`, as actions/labeler reads globs (minimatch
  * with `dot: true`) for `*`, `?` and `**`. Any other glob syntax counts as a
- * match, since a hold is the safe answer when unsure.
+ * match, since a hold is the safe answer when unsure. `file` is a path as
+ * git lists it: no empty, `.` or `..` segments.
  */
 function globMatches(glob, file) {
-  if (/[[\]{}()!+@\\]/.test(glob)) return true;
+  if (hasUnreadSyntax(glob)) return true;
   const segments = glob.split('/');
   let pattern = '^';
   let needSeparator = false;
   segments.forEach((segment, index) => {
     if (segment === '**') {
       if (index === segments.length - 1) {
-        pattern += needSeparator ? '(?:/.*)?' : '.*';
+        // `a/**` is everything under `a`, not a file named `a`.
+        pattern += needSeparator ? '/.+' : '.*';
       } else {
         pattern += `${needSeparator ? '/' : ''}(?:[^/]+/)*`;
         needSeparator = false;
@@ -292,7 +311,19 @@ function globMatches(glob, file) {
     }
     needSeparator = true;
   });
-  return new RegExp(`${pattern}$`).test(file);
+  // `s`: a filename can hold a newline, and `**` covers it like any character.
+  return new RegExp(`${pattern}$`, 's').test(file);
+}
+
+/**
+ * The labels in `rules` (label -> globs) that a PR changing `files` gets: a
+ * label applies when any of its globs matches any of the files. This is the
+ * one place path rules are matched, for wiki-labeler.yml and pr-sweep.yml
+ * alike; it gives what actions/labeler gives for `labelerConfig(rules)`.
+ */
+function pathLabels(rules, files) {
+  return [...rules.keys()].filter(label =>
+    rules.get(label).some(glob => files.some(file => globMatches(glob, file))));
 }
 
 // GitHub's compare API lists at most this many files.
@@ -504,7 +535,11 @@ function ownChangeDiffers(before, after, globs) {
   return false;
 }
 
-/** Path rules in the shape actions/labeler reads as its configuration. */
+/**
+ * Path rules in the shape actions/labeler reads as its configuration. The
+ * workflows do not run the labeler on these rules; the tests do, to check
+ * that `pathLabels` and `syncPathLabels` give what it gives.
+ */
 function labelerConfig(rules) {
   const config = {};
   for (const [label, globs] of rules) {
@@ -563,20 +598,16 @@ async function labelRosterAuthor({ github, context, core }) {
 }
 
 /**
- * wiki-labeler.yml: turn the path pages into a configuration file for
- * actions/labeler. Sets the outputs `config` (the file) and `reviewers`
- * (label -> handles, as JSON).
+ * Read the path pages: `rules` (label -> globs) and `reviewers` (label ->
+ * handles).
  *
  * A page whose labels gate merges (`required`) must be readable and yield
- * rules, or this throws: the labeler removes a label whose paths no longer
- * match, so running it on an empty rule set would lift every hold. The
- * labeler leaves alone any label missing from its configuration, so
- * skipping an optional page removes nothing.
- *
- * With `pull` ({ number, sha }), leaves out the hold labels `removedHolds`
- * finds a person took off that PR, so the labeler does not put them back.
+ * rules, or this throws: `syncPathLabels` removes a label whose paths no
+ * longer match, so running it on an empty rule set would lift every hold. It
+ * leaves alone any label missing from the rules, so skipping an optional
+ * page removes nothing.
  */
-async function writePathConfig({ github, context, core }, { required = ['holds'], optional = [], pull = null } = {}) {
+async function readPathRules({ context, core }, { required = ['holds'], optional = [] } = {}) {
   const rules = new Map();
   const reviewers = new Map();
   for (const kind of [...optional, ...required]) {
@@ -588,17 +619,76 @@ async function writePathConfig({ github, context, core }, { required = ['holds']
     page.rules.forEach((globs, label) => rules.set(label, globs));
     page.reviewers.forEach((people, label) => reviewers.set(label, people));
   }
-  if (pull) {
-    for (const label of await removedHolds({ github, context, core }, { ...pull, rules })) {
-      rules.delete(label);
+  return { rules, reviewers };
+}
+
+/**
+ * Bring one PR's path labels in line with `rules`, the way actions/labeler
+ * does with `sync-labels: true`: add each label whose paths the PR's files
+ * match, remove each label in the rules whose paths they no longer match,
+ * and leave every other label alone. `pull` is { number, sha }.
+ *
+ * The rules are narrowed for this PR first: a hold label `removedHolds`
+ * finds a person took off it is left out, so it is neither added nor
+ * removed. Every caller goes through here, so no pass can put such a label
+ * back by matching with rules built for another PR.
+ *
+ * With `write: false` nothing is changed. Returns `added` and `removed` (the
+ * labels changed, or that would be), and `keptOff`. Throws if the PR cannot
+ * be read or a label cannot be changed.
+ */
+async function syncPathLabels({ github, context, core }, { rules, pull, write = true }) {
+  const { number } = pull;
+  const keptOff = await removedHolds({ github, context, core }, { ...pull, rules });
+  const own = new Map([...rules].filter(([label]) => !keptOff.includes(label)));
+
+  const files = (await github.paginate(github.rest.pulls.listFiles, {
+    ...context.repo,
+    pull_number: number,
+    per_page: 100,
+  })).map(file => file.filename);
+  if (!files.length) {
+    core.warning(`#${number} has no changed files; leaving its path labels as they are.`);
+    return { added: [], removed: [], keptOff };
+  }
+  const current = (await github.paginate(github.rest.issues.listLabelsOnIssue, {
+    ...context.repo,
+    issue_number: number,
+    per_page: 100,
+  })).map(label => label.name);
+
+  const wanted = pathLabels(own, files);
+  const added = wanted.filter(label => !current.includes(label));
+  const removed = [...own.keys()].filter(label => !wanted.includes(label) && current.includes(label));
+  if (write) {
+    if (added.length) {
+      await github.rest.issues.addLabels({ ...context.repo, issue_number: number, labels: added });
+    }
+    for (const name of removed) {
+      try {
+        await github.rest.issues.removeLabel({ ...context.repo, issue_number: number, name });
+      } catch (error) {
+        // Someone took it off between the read and here.
+        if (error.status !== 404) throw error;
+      }
     }
   }
+  if (added.length || removed.length) {
+    core.info(`#${number}: ${write ? '' : 'would be '}added [${added.join(', ')}], removed [${removed.join(', ')}]`);
+  }
+  return { added, removed, keptOff };
+}
 
-  // JSON is valid YAML, so the labeler reads this file as-is.
-  const file = path.join(process.env.RUNNER_TEMP, 'wiki-path-labels.yml');
-  fs.writeFileSync(file, JSON.stringify(labelerConfig(rules), null, 2));
-  core.setOutput('config', file);
+/**
+ * wiki-labeler.yml: apply the wiki path labels to one PR (`pull` is
+ * { number, sha }). Sets the output `reviewers` (label -> handles, as JSON).
+ * Throws, failing the step, when the labels could not be applied: the hold
+ * status then fails closed.
+ */
+async function labelPaths({ github, context, core }, { required = ['holds'], optional = [], pull }) {
+  const { rules, reviewers } = await readPathRules({ context, core }, { required, optional });
   core.setOutput('reviewers', JSON.stringify(Object.fromEntries(reviewers)));
+  return syncPathLabels({ github, context, core }, { rules, pull });
 }
 
 /**
@@ -726,7 +816,11 @@ module.exports = {
   requestReviews,
   reviewersFor,
   withPayload,
+  hasUnreadSyntax,
+  labelPaths,
+  pathLabels,
+  readPathRules,
   removedHolds,
   rosterLabels,
-  writePathConfig,
+  syncPathLabels,
 };

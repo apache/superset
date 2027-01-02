@@ -70,5 +70,20 @@ jobs:
           .github/workflows
         sparse-checkout-cone-mode: false
 
+    # One test runs actions/labeler's own bundle on the wiki path rules and
+    # expects the labels wiki-labels.js applies. This is the commit
+    # wiki-labeler.yml and pr-sweep.yml pin (v7.0.0); a test checks that.
+    - name: Check out actions/labeler
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: actions/labeler
+        ref: bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13
+        path: labeler
+        persist-credentials: false
+        sparse-checkout: dist
+        sparse-checkout-cone-mode: false
+
     - name: Run the tests
+      env:
+        LABELER_DIST: ${{ github.workspace }}/labeler/dist/index.js
       run: node --test .github/scripts/*.test.js

@@ -225,11 +225,16 @@ jobs:
           await wiki.labelRosterAuthor({ github, context: wiki.withPayload(context, payload), core });
 
     # https://github.com/apache/superset/wiki/Audit-Hold-Paths
-    # Fails if the page cannot be read: these labels gate merges. Leaves out
-    # the hold labels a reviewer, or an author with write access, removed whose
-    # paths have not changed since.
-    - name: Read the path rules from the wiki
-      id: paths
+    # Fails if the page cannot be read: these labels gate merges. Adds each
+    # label whose paths the PR's files match and removes each one whose paths
+    # they no longer match, leaving out the hold labels a reviewer, or an
+    # author with write access, removed whose paths have not changed since.
+    # pr-sweep.yml applies these labels through the same function, so the two
+    # cannot disagree about a PR. A label that does not exist in the
+    # repository yet is created by GitHub the first time it is applied (hence
+    # `issues: write`).
+    - name: Apply the wiki path labels
+      id: holds
       if: steps.pr.outputs.mode == 'full'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
@@ -239,18 +244,7 @@ jobs:
         script: |
           const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
           const pull = { number: Number(process.env.PR_NUMBER), sha: process.env.HEAD_SHA };
-          await wiki.writePathConfig({ github, context, core }, { required: ['holds'], pull });
-
-    # A label that does not exist in the repository yet is created by GitHub
-    # the first time it is applied (hence `issues: write`).
-    - name: Apply the wiki path labels
-      id: holds
-      if: steps.pr.outputs.mode == 'full'
-      uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
-      with:
-        configuration-path: ${{ steps.paths.outputs.config }}
-        pr-number: ${{ steps.pr.outputs.number }}
-        sync-labels: true
+          await wiki.labelPaths({ github, context, core }, { required: ['holds'], pull });
 
     # The pages can name reviewers for a label. Asks them once the PR is out
     # of draft, leaving out the author and anyone already asked or already
@@ -259,7 +253,7 @@ jobs:
       if: steps.pr.outputs.mode == 'full'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
-        PATH_REVIEWERS: ${{ steps.paths.outputs.reviewers }}
+        PATH_REVIEWERS: ${{ steps.holds.outputs.reviewers }}
         PR_NUMBER: ${{ steps.pr.outputs.number }}
       with:
         script: |
@@ -304,7 +298,7 @@ jobs:
             target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
           });
           try {
-            // The labeler read the PR's files at whatever head it had then.
+            // The labels came from the PR's files at whatever head it had then.
             // If the head moved, the run for the new commit sets its status.
             const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
             if (pr.head.sha !== sha) {
