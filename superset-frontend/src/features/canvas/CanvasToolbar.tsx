@@ -168,11 +168,16 @@ export default function CanvasToolbar({
         ]
       : []
     : menuItems;
+  // Hoisted out of `popupRender` for the nested-component lint rule
+  // (see #45312). It must stay a bare `Menu` element -- antd clones the
+  // popup element with a ref it calls `focus()` on for autoFocus, and a
+  // wrapper component without `forwardRef` would drop that ref.
+  const toolbarMenu = <Menu selectable={false} items={items} />;
   const menu = items.length > 0 && (
     <Dropdown
       trigger={['click']}
       placement="bottomRight"
-      popupRender={() => <Menu selectable={false} items={items} />}
+      popupRender={() => toolbarMenu}
     >
       <Button
         buttonStyle="tertiary"

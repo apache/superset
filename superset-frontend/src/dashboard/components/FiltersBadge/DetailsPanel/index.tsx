@@ -130,32 +130,38 @@ const DetailsPanelPopover = ({
     });
   }
 
+  // Hoisted out of `popupRender` for the nested-component lint rule
+  // (see #45312). It must stay a bare `Menu` element -- antd clones the
+  // popup element with a ref it calls `focus()` on for autoFocus, and a
+  // wrapper component without `forwardRef` would drop that ref.
+  const menu = (
+    <Menu
+      selectable={false}
+      items={menuItems}
+      onClick={({ key, domEvent }) => {
+        // Mouse clicks are handled by the FilterIndicator button itself;
+        // keyboard activation lands on the menu item instead.
+        const indicator = indicatorsByItemKey.get(key);
+        if (indicator && 'key' in domEvent) {
+          domEvent.preventDefault();
+          onHighlightFilterSource([
+            ...(indicator.path ?? []),
+            `LABEL-${indicator.column}`,
+          ]);
+        }
+        closeAndFocusTrigger();
+      }}
+      onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+        if (event.key === 'Escape') {
+          closeAndFocusTrigger();
+        }
+      }}
+    />
+  );
+
   return (
     <NoAnimationDropdown
-      popupRender={() => (
-        <Menu
-          selectable={false}
-          items={menuItems}
-          onClick={({ key, domEvent }) => {
-            // Mouse clicks are handled by the FilterIndicator button itself;
-            // keyboard activation lands on the menu item instead.
-            const indicator = indicatorsByItemKey.get(key);
-            if (indicator && 'key' in domEvent) {
-              domEvent.preventDefault();
-              onHighlightFilterSource([
-                ...(indicator.path ?? []),
-                `LABEL-${indicator.column}`,
-              ]);
-            }
-            closeAndFocusTrigger();
-          }}
-          onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
-            if (event.key === 'Escape') {
-              closeAndFocusTrigger();
-            }
-          }}
-        />
-      )}
+      popupRender={() => menu}
       overlayStyle={{
         zIndex: 1001,
         animationDuration: '0s',
