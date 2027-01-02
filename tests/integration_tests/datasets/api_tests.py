@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import unittest
 from datetime import timedelta
 from io import BytesIO
@@ -3106,6 +3107,55 @@ class TestDatasetApi(SupersetTestCase):
 
         assert rv.status_code == 200
         assert response == {"message": "OK", "warnings": []}
+
+        # clean up
+        database = (
+            db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+        )
+        dataset = database.tables[0]
+
+        self.items_to_delete = [dataset, database]
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dataset_overwrite_single_file_upload(self, mock_add_permissions):
+        """
+        Dataset API: uploading a single (non-zip) dataset YAML for a dataset
+        that already exists, without ``overwrite=true``, reports the
+        "already exists" rejection with a 422 and logs it at DEBUG, same as
+        the zip-bundle path covered by ``test_import_dataset_overwrite``.
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dataset/import/"
+
+        buf = self.create_import_v1_zip_file("dataset")
+        rv = self.client.post(
+            uri,
+            data={"formData": (buf, "dataset_export.zip")},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        content = yaml.safe_dump(dataset_config).encode()
+        logger_name = "superset.commands.importers.v1.utils"
+        with self.assertLogs(logger_name, level="DEBUG") as cm:
+            rv = self.client.post(
+                uri,
+                data={"formData": (BytesIO(content), "datasets/dataset.yaml")},
+                content_type="multipart/form-data",
+            )
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 422
+        error = response["errors"][0]
+        assert "datasets/dataset.yaml" in str(error["extra"])
+        assert "Dataset already exists and `overwrite=true` was not passed" in str(
+            error["extra"]
+        )
+        rejection_records = [
+            record for record in cm.records if "already exists" in record.getMessage()
+        ]
+        assert rejection_records
+        assert all(record.levelno == logging.DEBUG for record in rejection_records)
 
         # clean up
         database = (
