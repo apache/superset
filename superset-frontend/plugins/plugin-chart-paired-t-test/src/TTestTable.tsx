@@ -27,7 +27,12 @@ import { studentTwoSidedPValue } from './statistics';
 
 interface DataPointValue {
   x: number;
-  y: number;
+  y: number | null;
+}
+
+interface ObservedPair {
+  value: number;
+  control: number;
 }
 
 export interface DataEntry {
@@ -103,6 +108,21 @@ const defaultCompare: Comparator = (a, b) => {
   return a < b ? -1 : 1;
 };
 
+/**
+ * Pairs each value with the control's value at the same timestamp, leaving out
+ * timestamps where either one is null. Arithmetic treats null as 0, so keeping
+ * them would count a missing observation as a real zero.
+ */
+function getObservedPairs(
+  values: DataPointValue[],
+  controlValues: DataPointValue[],
+): ObservedPair[] {
+  return values.flatMap(({ y: value }, i) => {
+    const { y: control } = controlValues[i];
+    return value === null || control === null ? [] : [{ value, control }];
+  });
+}
+
 function TTestTable({
   alpha = 0.05,
   data,
@@ -120,13 +140,13 @@ function TTestTable({
   const [pValues, setPValues] = useState<(string | number)[]>([]);
 
   const computeLift = useCallback(
-    (values: DataPointValue[], controlValues: DataPointValue[]): string => {
+    (pairs: ObservedPair[]): string => {
       // Compute the lift value between two time series
       let sumValues = 0;
       let sumControl = 0;
-      values.forEach((value, i) => {
-        sumValues += value.y;
-        sumControl += controlValues[i].y;
+      pairs.forEach(pair => {
+        sumValues += pair.value;
+        sumControl += pair.control;
       });
 
       // A zero control sum yields "Infinity" (or "NaN" for 0/0) via toFixed,
@@ -139,17 +159,14 @@ function TTestTable({
   );
 
   const computePValue = useCallback(
-    (
-      values: DataPointValue[],
-      controlValues: DataPointValue[],
-    ): string | number => {
+    (pairs: ObservedPair[]): string | number => {
       // Compute the p-value from Student's t-test
       // between two time series
       let diffSum = 0;
       let diffSqSum = 0;
       let finiteCount = 0;
-      values.forEach((value, i) => {
-        const diff = controlValues[i].y - value.y;
+      pairs.forEach(pair => {
+        const diff = pair.control - pair.value;
         /* eslint-disable-next-line */
         if (isFinite(diff)) {
           finiteCount += 1;
@@ -187,12 +204,12 @@ function TTestTable({
           newPValues.push('control');
           newLiftValues.push('control');
         } else {
-          newPValues.push(
-            computePValue(data[i].values, data[controlIndex].values),
+          const pairs = getObservedPairs(
+            data[i].values,
+            data[controlIndex].values,
           );
-          newLiftValues.push(
-            computeLift(data[i].values, data[controlIndex].values),
-          );
+          newPValues.push(computePValue(pairs));
+          newLiftValues.push(computeLift(pairs));
         }
       }
       setControl(controlIndex);
