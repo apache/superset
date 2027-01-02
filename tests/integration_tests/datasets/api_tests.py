@@ -1639,15 +1639,12 @@ class TestDatasetApi(SupersetTestCase):
         self.items_to_delete = [dataset]
 
     def test_update_dataset_update_column_uniqueness(self):
-        """
-        Dataset API: Test update dataset columns uniqueness
-        """
+        """Updating an existing column name without its ID keeps returning 422."""
 
         dataset = self.insert_default_dataset()
 
         self.login(ADMIN_USERNAME)
         uri = f"api/v1/dataset/{dataset.id}"
-        # try to insert a new column ID that already exists
         data = {"columns": [{"column_name": "id", "type": "INTEGER"}]}
         rv = self.put_assert_metric(uri, data, "put")
         assert rv.status_code == 422
@@ -1659,15 +1656,12 @@ class TestDatasetApi(SupersetTestCase):
         self.items_to_delete = [dataset]
 
     def test_update_dataset_update_metric_uniqueness(self):
-        """
-        Dataset API: Test update dataset metric uniqueness
-        """
+        """Updating an existing metric name without its ID keeps returning 422."""
 
         dataset = self.insert_default_dataset()
 
         self.login(ADMIN_USERNAME)
         uri = f"api/v1/dataset/{dataset.id}"
-        # try to insert a new column ID that already exists
         data = {"metrics": [{"metric_name": "count", "expression": "COUNT(*)"}]}
         rv = self.put_assert_metric(uri, data, "put")
         assert rv.status_code == 422
@@ -1677,6 +1671,80 @@ class TestDatasetApi(SupersetTestCase):
         }
         assert data == expected_result
         self.items_to_delete = [dataset]
+
+    def test_update_dataset_rename_column_with_idless_existing_name(self):
+        """A case-only rename must not replace an omitted column's metadata."""
+        dataset = self.insert_default_dataset()
+        old = TableColumn(table_id=dataset.id, column_name="foo", description="kept")
+        renamed = TableColumn(table_id=dataset.id, column_name="bar")
+        db.session.add_all([old, renamed])
+        db.session.commit()
+        old_id, renamed_id = old.id, renamed.id
+        self.items_to_delete = [dataset]
+
+        self.login(ADMIN_USERNAME)
+        rv = self.client.put(
+            f"api/v1/dataset/{dataset.id}",
+            json={
+                "columns": [
+                    {"id": renamed_id, "column_name": "FOO"},
+                    {"column_name": "foo"},
+                ]
+            },
+        )
+        assert rv.status_code == 422
+        assert json.loads(rv.data.decode("utf-8")) == {
+            "message": {"columns": ["One or more columns already exist"]}
+        }
+        db.session.expire_all()
+        assert (
+            db.session.query(TableColumn).filter_by(id=old_id).one().description
+            == "kept"
+        )
+        assert (
+            db.session.query(TableColumn).filter_by(id=renamed_id).one().column_name
+            == "bar"
+        )
+
+    def test_update_dataset_rename_metric_with_idless_existing_name(self):
+        """A case-only rename must not replace an omitted metric's metadata."""
+        dataset = self.insert_default_dataset()
+        old = SqlMetric(
+            table_id=dataset.id,
+            metric_name="foo",
+            expression="COUNT(*)",
+            description="kept",
+        )
+        renamed = SqlMetric(
+            table_id=dataset.id, metric_name="bar", expression="COUNT(*)"
+        )
+        db.session.add_all([old, renamed])
+        db.session.commit()
+        old_id, renamed_id = old.id, renamed.id
+        self.items_to_delete = [dataset]
+
+        self.login(ADMIN_USERNAME)
+        rv = self.client.put(
+            f"api/v1/dataset/{dataset.id}",
+            json={
+                "metrics": [
+                    {"id": renamed_id, "metric_name": "FOO", "expression": "COUNT(*)"},
+                    {"metric_name": "foo", "expression": "COUNT(*)"},
+                ]
+            },
+        )
+        assert rv.status_code == 422
+        assert json.loads(rv.data.decode("utf-8")) == {
+            "message": {"metrics": ["One or more metrics already exist"]}
+        }
+        db.session.expire_all()
+        assert (
+            db.session.query(SqlMetric).filter_by(id=old_id).one().description == "kept"
+        )
+        assert (
+            db.session.query(SqlMetric).filter_by(id=renamed_id).one().metric_name
+            == "bar"
+        )
 
     def test_update_dataset_update_column_duplicate(self):
         """

@@ -25,9 +25,11 @@ from pytest_mock import MockerFixture
 
 from superset.commands.dataset.exceptions import (
     DatabaseNotFoundValidationError,
+    DatasetColumnsExistsValidationError,
     DatasetExistsValidationError,
     DatasetForbiddenError,
     DatasetInvalidError,
+    DatasetMetricsExistsValidationError,
     DatasetNotFoundError,
     DatasetSqlRenderValidationError,
     MultiCatalogDisabledValidationError,
@@ -41,6 +43,10 @@ from superset.commands.dataset.update import (
     validate_folders,
 )
 from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY, SqlaTable
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.datasets.schemas import DatasetPutSchema, FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -93,6 +99,44 @@ def test_update_dataset_forbidden(mocker: MockerFixture) -> None:
 
     with pytest.raises(DatasetForbiddenError):
         UpdateDatasetCommand(1, {"name": "test"}).run()
+
+
+@pytest.mark.parametrize(
+    ("dao_error", "validation_error"),
+    [
+        (DatasetColumnUniqueConstraintError, DatasetColumnsExistsValidationError),
+        (DatasetMetricUniqueConstraintError, DatasetMetricsExistsValidationError),
+    ],
+)
+def test_update_dataset_translates_child_name_conflicts(
+    mocker: MockerFixture,
+    dao_error: type[Exception],
+    validation_error: type[ValidationError],
+) -> None:
+    """Database child-name collisions are reported as field validation errors."""
+    cause = dao_error()
+    command = UpdateDatasetCommand(1, {})
+    model = MagicMock()
+    properties: dict[str, Any] = {}
+    mocker.patch.object(
+        command, "_validated_model_and_properties", return_value=(model, properties)
+    )
+    update = mocker.patch(
+        "superset.commands.dataset.update.DatasetDAO.update", side_effect=cause
+    )
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.run()
+
+    assert len(excinfo.value._exceptions) == 1
+    assert isinstance(excinfo.value._exceptions[0], validation_error)
+    assert excinfo.value.__cause__ is cause
+    update.assert_called_once_with(
+        model,
+        attributes=properties,
+        preserve_existing_metrics=False,
+        delete_metric_ids=None,
+    )
 
 
 def test_update_dataset_sql_authorized_schema(mocker: MockerFixture) -> None:
@@ -1371,9 +1415,7 @@ def test_update_dataset_rejects_malicious_expression(
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
     mock_dataset_dao.validate_columns_exist.return_value = True
-    mock_dataset_dao.validate_columns_uniqueness.return_value = True
     mock_dataset_dao.validate_metrics_exist.return_value = True
-    mock_dataset_dao.validate_metrics_uniqueness.return_value = True
 
     with pytest.raises(DatasetInvalidError) as excinfo:
         UpdateDatasetCommand(1, payload).run()
@@ -1421,7 +1463,6 @@ def test_update_dataset_accepts_benign_expression(mocker: MockerFixture) -> None
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
     mock_dataset_dao.validate_columns_exist.return_value = True
-    mock_dataset_dao.validate_columns_uniqueness.return_value = True
 
     payload = {
         "columns": [
@@ -1463,7 +1504,6 @@ def test_update_dataset_accepts_jinja_expression(mocker: MockerFixture) -> None:
     mock_dataset_dao.get_database_by_id.return_value = mock_database
     mock_dataset_dao.validate_update_uniqueness.return_value = True
     mock_dataset_dao.validate_columns_exist.return_value = True
-    mock_dataset_dao.validate_columns_uniqueness.return_value = True
 
     payload = {
         "columns": [

@@ -19,9 +19,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import delete, or_, select
-from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -38,6 +39,10 @@ from superset.connectors.sqla.partition_mapping import (
     follow_partition_column_renames,
 )
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
+from superset.daos.exceptions import (
+    DatasetColumnUniqueConstraintError,
+    DatasetMetricUniqueConstraintError,
+)
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
     parse_dashboard_metadata,
@@ -49,6 +54,7 @@ from superset.models.slice import Slice
 from superset.sql.parse import SQLScript, Table
 from superset.utils.class_utils import _Unset
 from superset.utils.core import DatasourceType
+from superset.utils.database import is_unique_constraint_violation
 from superset.utils.dates import is_valid_python_date_format
 from superset.views.base import DatasourceFilter
 
@@ -89,6 +95,55 @@ def _certified_clause(c: ColumnOperator) -> ColumnElement[bool]:
     if not isinstance(c.value, bool):
         raise ValueError("certified requires a boolean value")
     return dataset_certified_clause(c.value)
+
+
+def _flush_temporary_name_changes(
+    name_updates: list[tuple[Any, str]],
+    attribute_name: str,
+    used_names: set[str],
+    additional_final_names: set[str] | None = None,
+) -> None:
+    """Flush temporary names when requested names overlap current names.
+
+    SQLAlchemy may update rows one at a time, so a final-state-valid swap can
+    still violate an immediate unique constraint halfway through the flush.
+    Move the changing rows out of the current name set first, then let the
+    caller assign their final names in its normal flush.
+    """
+    if not name_updates:
+        return
+
+    occupied_names = {
+        getattr(model, attribute_name).casefold() for model, _ in name_updates
+    }
+    final_names = {name for _, name in name_updates}
+    final_names.update(additional_final_names or set())
+    if not any(name.casefold() in occupied_names for name in final_names):
+        return
+
+    used = {name.casefold() for name in used_names}
+    for model, _ in name_updates:
+        while True:
+            temporary_name = f"__superset_tmp_{uuid4().hex}"
+            normalized_name = temporary_name.casefold()
+            if normalized_name not in used:
+                used.add(normalized_name)
+                setattr(model, attribute_name, temporary_name)
+                break
+
+    db.session.flush()
+
+
+def _flush_explicit_metric_deletions(model: SqlaTable, metric_ids: set[int]) -> None:
+    """Release explicitly deleted metric names before applying replacements."""
+    deleted_metrics = [metric for metric in model.metrics if metric.id in metric_ids]
+    if not deleted_metrics:
+        return
+
+    for metric in deleted_metrics:
+        db.session.delete(metric)
+    db.session.flush()
+    db.session.expire(model, ["metrics"])
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -578,16 +633,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(columns_ids) == len(dataset_query)
 
     @staticmethod
-    def validate_columns_uniqueness(dataset_id: int, columns_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(TableColumn.id).filter(
-                TableColumn.table_id == dataset_id,
-                TableColumn.column_name.in_(columns_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
-
-    @staticmethod
     def validate_metrics_exist(dataset_id: int, metrics_ids: list[int]) -> bool:
         dataset_query = (
             db.session.query(SqlMetric.id).filter(
@@ -595,16 +640,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             )
         ).all()
         return len(metrics_ids) == len(dataset_query)
-
-    @staticmethod
-    def validate_metrics_uniqueness(dataset_id: int, metrics_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(SqlMetric.id).filter(
-                SqlMetric.table_id == dataset_id,
-                SqlMetric.metric_name.in_(metrics_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
 
     @staticmethod
     def validate_python_date_format(
@@ -712,10 +747,17 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 )
 
         if item and delete_metric_ids:
-            for metric in item.metrics:
-                if metric.id in delete_metric_ids:
-                    db.session.delete(metric)
+            _flush_explicit_metric_deletions(item, delete_metric_ids)
             attributes = {**(attributes or {}), "changed_on": datetime.now()}
+            if "metrics" in attributes:
+                # Explicit deletion wins if the same payload also contains an
+                # update for that metric. The row has already been flushed, so
+                # drop the stale ID before update_metrics builds its ID map.
+                attributes["metrics"] = [
+                    metric
+                    for metric in attributes["metrics"]
+                    if metric.get("id") not in delete_metric_ids
+                ]
 
         surviving_column_names: set[str] | None = None
         if item and attributes:
@@ -773,22 +815,50 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         force_update = False
         surviving_column_names: set[str] | None = None
         if "columns" in attributes:
-            surviving_column_names = cls.update_columns(
-                item,
-                attributes.pop("columns"),
-                override_columns=bool(attributes.get("override_columns")),
-                # The children land before the scalars, so a repoint in this
-                # same update is not on `item` yet.
-                database=attributes.get("database"),
-            )
+            try:
+                surviving_column_names = cls.update_columns(
+                    item,
+                    attributes.pop("columns"),
+                    override_columns=bool(attributes.get("override_columns")),
+                    # The children land before the scalars, so a repoint in this
+                    # same update is not on `item` yet.
+                    database=attributes.get("database"),
+                )
+                db.session.flush()
+                db.session.expire(item, ["columns"])
+            except IntegrityError as ex:
+                if not is_unique_constraint_violation(
+                    ex,
+                    constraint_names={"uq_table_columns_column_name"},
+                    sqlite_columns={
+                        "table_columns.table_id",
+                        "table_columns.column_name",
+                    },
+                ):
+                    raise
+                raise DatasetColumnUniqueConstraintError() from ex
             force_update = True
 
         if "metrics" in attributes:
             metrics = attributes.pop("metrics")
-            if preserve_existing_metrics:
-                cls.update_metrics(item, metrics, preserve_existing=True)
-            else:
-                cls.update_metrics(item, metrics)
+            try:
+                if preserve_existing_metrics:
+                    cls.update_metrics(item, metrics, preserve_existing=True)
+                else:
+                    cls.update_metrics(item, metrics)
+                db.session.flush()
+                db.session.expire(item, ["metrics"])
+            except IntegrityError as ex:
+                if not is_unique_constraint_violation(
+                    ex,
+                    constraint_names={"uq_sql_metrics_metric_name"},
+                    sqlite_columns={
+                        "sql_metrics.table_id",
+                        "sql_metrics.metric_name",
+                    },
+                ):
+                    raise
+                raise DatasetMetricUniqueConstraintError() from ex
             force_update = True
 
         if force_update:
@@ -1003,6 +1073,58 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if "id" in properties
         }
 
+        ids_to_keep = set(property_columns_by_id)
+        columns_to_delete = [
+            column for column in model.columns if column.id not in ids_to_keep
+        ]
+
+        name_updates = [
+            (columns_by_id[properties["id"]], properties["column_name"])
+            for properties in property_columns_by_id.values()
+            if isinstance(properties.get("column_name"), str)
+            and properties["column_name"] != columns_by_id[properties["id"]].column_name
+        ]
+        renamed_column_names = {name.casefold() for _, name in name_updates}
+        new_column_names = {
+            properties["column_name"]
+            for properties in property_columns
+            if "id" not in properties and isinstance(properties.get("column_name"), str)
+        }
+        new_column_names_folded = {name.casefold() for name in new_column_names}
+        columns_to_delete_for_renames = [
+            column
+            for column in columns_to_delete
+            if column.column_name.casefold() in renamed_column_names
+            and column.column_name.casefold() not in new_column_names_folded
+        ]
+        deleted_column_ids = {column.id for column in columns_to_delete_for_renames}
+        for column in columns_to_delete_for_renames:
+            db.session.delete(column)
+        if columns_to_delete_for_renames:
+            # A column explicitly renamed by ID can take the name of a column
+            # omitted from the replacement payload. Keep other omitted rows
+            # until after inserts so an id-less replacement cannot silently
+            # delete and recreate an existing column.
+            db.session.flush()
+            db.session.expire(model, ["columns"])
+
+        used_names = {
+            column.column_name
+            for column in columns_by_id.values()
+            if isinstance(column.column_name, str)
+        }
+        used_names.update(
+            properties["column_name"]
+            for properties in property_columns
+            if isinstance(properties.get("column_name"), str)
+        )
+        _flush_temporary_name_changes(
+            name_updates,
+            "column_name",
+            used_names,
+            additional_final_names=new_column_names,
+        )
+
         surviving_column_names: set[str] = set()
 
         for properties in property_columns:
@@ -1018,10 +1140,9 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             # column keeps the name it already had.
             surviving_column_names.add(col.column_name)
 
-        ids_to_keep = property_columns_by_id.keys()
-        for col in model.columns:
-            if col.id not in ids_to_keep:
-                db.session.delete(col)
+        for column in columns_to_delete:
+            if column.id not in deleted_column_ids:
+                db.session.delete(column)
 
         return surviving_column_names
 
@@ -1089,6 +1210,59 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if "id" in properties
         }
 
+        metrics_to_delete: list[SqlMetric] = []
+        if not preserve_existing:
+            ids_to_keep = set(property_metrics_by_id)
+            metrics_to_delete = [
+                metric for metric in model.metrics if metric.id not in ids_to_keep
+            ]
+
+        name_updates = [
+            (metrics_by_id[properties["id"]], properties["metric_name"])
+            for properties in property_metrics_by_id.values()
+            if isinstance(properties.get("metric_name"), str)
+            and properties["metric_name"] != metrics_by_id[properties["id"]].metric_name
+        ]
+        renamed_metric_names = {name.casefold() for _, name in name_updates}
+        new_metric_names = {
+            properties["metric_name"]
+            for properties in property_metrics
+            if "id" not in properties and isinstance(properties.get("metric_name"), str)
+        }
+        new_metric_names_folded = {name.casefold() for name in new_metric_names}
+        metrics_to_delete_for_renames = [
+            metric
+            for metric in metrics_to_delete
+            if metric.metric_name.casefold() in renamed_metric_names
+            and metric.metric_name.casefold() not in new_metric_names_folded
+        ]
+        deleted_metric_ids = {metric.id for metric in metrics_to_delete_for_renames}
+        for metric in metrics_to_delete_for_renames:
+            db.session.delete(metric)
+        if metrics_to_delete_for_renames:
+            # An explicitly renamed metric can take the name of an omitted
+            # metric; leave other omitted rows in place to reject id-less
+            # replacements through the unique constraint.
+            db.session.flush()
+            db.session.expire(model, ["metrics"])
+
+        used_names = {
+            metric.metric_name
+            for metric in metrics_by_id.values()
+            if isinstance(metric.metric_name, str)
+        }
+        used_names.update(
+            properties["metric_name"]
+            for properties in property_metrics
+            if isinstance(properties.get("metric_name"), str)
+        )
+        _flush_temporary_name_changes(
+            name_updates,
+            "metric_name",
+            used_names,
+            additional_final_names=new_metric_names,
+        )
+
         # Insert new metrics
         for properties in property_metrics:
             if "id" not in properties:
@@ -1100,14 +1274,11 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             for key, value in properties.items():
                 setattr(metric, key, value)
 
-        # Additive mutations must not delete metrics absent from their payload.
-        if preserve_existing:
-            return
-
-        # Delete removed metrics
-        ids_to_keep = property_metrics_by_id.keys()
-        for metric in model.metrics:
-            if metric.id not in ids_to_keep:
+        # Leave omitted rows in place until the new rows flush. The unique
+        # constraint then rejects an id-less replacement of an existing metric
+        # instead of silently deleting its metadata and creating a new row.
+        for metric in metrics_to_delete:
+            if metric.id not in deleted_metric_ids:
                 db.session.delete(metric)
 
     @classmethod
