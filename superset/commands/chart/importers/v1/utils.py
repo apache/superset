@@ -65,15 +65,15 @@ def filter_chart_annotations(
     integer IDs. See ``_resolve_annotation_list`` for the rules.
     """
     params = chart_config.get("params", {})
-    annotation_layers = params.get("annotation_layers", [])
-    _resolve_annotation_list(
-        annotation_layers,
-        annotation_layer_ids,
-        chart_ids,
-        pending_chart_uuids,
-        chart_uuid=chart_config.get("uuid"),
-    )
-    params["annotation_layers"] = annotation_layers
+    params.setdefault("annotation_layers", [])
+    for annotation_layers in get_annotation_layer_lists(params, None):
+        _resolve_annotation_list(
+            annotation_layers,
+            annotation_layer_ids,
+            chart_ids,
+            pending_chart_uuids,
+            chart_uuid=chart_config.get("uuid"),
+        )
 
 
 def _ensure_can_read_existing_chart(

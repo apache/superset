@@ -2067,6 +2067,120 @@ def test_copy_dashboard_duplicate_slices_keeps_query_context_not_certification(
     assert copied["chart_2"].query_context == "also not json"
 
 
+def test_copy_dashboard_duplicate_slices_remaps_annotation_sources(
+    session: Session,
+) -> None:
+    """Chart-sourced annotations must follow the charts cloned with them.
+
+    A deep copy is meant to be independent of the original dashboard, but
+    ``table``/``line`` annotation layers name their source chart by id in
+    the host chart's stored JSON. Leaving that id untouched makes the copy
+    read its annotations from the original chart, so editing or deleting
+    the original changes or breaks the copy. Sources that were not cloned
+    with the dashboard, and layers that do not reference a chart, keep
+    their stored value.
+    """
+    dashboard, (chart1, chart2) = _make_dashboard_with_slices(session)
+    external_chart_id = 999_999
+    chart1_layers = [
+        {"name": "events", "sourceType": "table", "value": chart2.id},
+        {"name": "self", "sourceType": "line", "value": chart1.id},
+        {"name": "external", "sourceType": "table", "value": external_chart_id},
+        {"name": "native", "sourceType": "NATIVE", "value": 5},
+        {"name": "formula", "sourceType": "FORMULA", "value": "x + 1"},
+        {"name": "bool", "sourceType": "table", "value": True},
+        {"name": "string", "sourceType": "table", "value": str(chart2.id)},
+    ]
+    chart1.params = json.dumps(
+        {
+            "slice_id": chart1.id,
+            "annotation_layers": chart1_layers,
+            "annotation_layers_b": [
+                {"name": "mixed", "sourceType": "table", "value": chart2.id}
+            ],
+        }
+    )
+    chart1.query_context = json.dumps(
+        {
+            "form_data": {
+                "slice_id": chart1.id,
+                "annotation_layers": chart1_layers,
+                "annotation_layers_b": [
+                    {"name": "mixed", "sourceType": "line", "value": chart2.id}
+                ],
+            },
+            "queries": [{"annotation_layers": chart1_layers}],
+        }
+    )
+    chart2.params = json.dumps(
+        {
+            "slice_id": chart2.id,
+            "annotation_layers": [
+                {"name": "back", "sourceType": "line", "value": chart1.id},
+                {"name": "malformed", "sourceType": {}, "value": chart1.id},
+                {"name": "malformed-list", "sourceType": [], "value": chart1.id},
+            ],
+        }
+    )
+    session.flush()
+
+    json_metadata = _make_sample_native_filter_metadata(slices=[chart1, chart2])
+    copy_data = {
+        "dashboard_title": "copied_dash",
+        "duplicate_slices": True,
+        "json_metadata": json.dumps(json_metadata),
+    }
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "can_access_chart", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch("superset.daos.dashboard.g") as mock_g,
+    ):
+        mock_g.user = None
+        copied_dash = DashboardDAO.copy_dashboard(dashboard, copy_data)
+
+    copied = {s.slice_name: s for s in copied_dash.slices}
+    clone1, clone2 = copied["chart_1"], copied["chart_2"]
+    expected_values = [
+        clone2.id,
+        clone1.id,
+        external_chart_id,
+        5,
+        "x + 1",
+        True,
+        str(chart2.id),
+    ]
+    params_layers = json.loads(clone1.params)["annotation_layers"]
+    assert [layer["value"] for layer in params_layers] == expected_values
+    context = json.loads(clone1.query_context)
+    form_layers = context["form_data"]["annotation_layers"]
+    assert [layer["value"] for layer in form_layers] == expected_values
+    query_layers = context["queries"][0]["annotation_layers"]
+    assert [layer["value"] for layer in query_layers] == expected_values
+    # The second chart's layer points back at the first chart's clone.
+    clone2_layers = json.loads(clone2.params)["annotation_layers"]
+    assert clone2_layers[0]["value"] == clone1.id
+    # Malformed sourceType values are left alone instead of failing the copy.
+    assert [layer["value"] for layer in clone2_layers[1:]] == [chart1.id, chart1.id]
+    # Mixed charts keep their second query's layers under annotation_layers_b.
+    params_b = json.loads(clone1.params)["annotation_layers_b"]
+    assert params_b[0]["value"] == clone2.id
+    form_b = context["form_data"]["annotation_layers_b"]
+    assert form_b[0]["value"] == clone2.id
+    # The source charts are untouched.
+    source_layers = json.loads(chart1.params)["annotation_layers"]
+    assert [layer["value"] for layer in source_layers] == [
+        chart2.id,
+        chart1.id,
+        external_chart_id,
+        5,
+        "x + 1",
+        True,
+        str(chart2.id),
+    ]
+
+
 def test_copy_dashboard_handles_dividers_and_unscoped_filters(
     session: Session,
 ) -> None:

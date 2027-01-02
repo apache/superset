@@ -198,6 +198,26 @@ def test_filter_chart_annotations_warns_on_dropped_reference(
     assert "integer reference" in dropped[0]
 
 
+def test_filter_chart_annotations_resolves_mixed_chart_second_query() -> None:
+    """Both of a Mixed chart's annotation lists get local IDs on import."""
+    from superset.commands.chart.importers.v1.utils import filter_chart_annotations
+
+    layers = [
+        {"name": "native", "sourceType": "NATIVE", "value": "layer-uuid"},
+        {"name": "chart", "sourceType": "table", "value": "chart-uuid"},
+    ]
+    config = {
+        "params": {
+            "annotation_layers": copy.deepcopy(layers),
+            "annotation_layers_b": copy.deepcopy(layers),
+        }
+    }
+    filter_chart_annotations(config, {"layer-uuid": 5}, {"chart-uuid": 7})
+
+    for key in ("annotation_layers", "annotation_layers_b"):
+        assert [layer["value"] for layer in config["params"][key]] == [5, 7]
+
+
 def test_import_pivot_table_keeps_aggregate_function_with_dormant_percent_display(
     mocker: MockerFixture, session_with_schema: Session
 ) -> None:
