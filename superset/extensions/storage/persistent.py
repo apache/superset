@@ -34,6 +34,7 @@ from superset_core.extensions.storage.persistent import (
     PersistentState as CorePersistentState,
 )
 
+from superset.extensions.audit import audit_storage
 from superset.extensions.storage.access import DEFAULT_FRONTEND_ACCESS
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
 from superset.extensions.storage.persistent_dao import ExtensionStorageDAO
@@ -93,6 +94,7 @@ class SharedPersistentStateAccessor:
     Extension ID is resolved lazily on each operation from the current context.
     """
 
+    @audit_storage("persistent", "get", "shared")
     def get(self, key: str) -> Any:
         """
         Get a value from shared persistent state.
@@ -103,6 +105,7 @@ class SharedPersistentStateAccessor:
         extension_id = _get_extension_id()
         return ExtensionStorageDAO.get_decoded_value(extension_id, key, user_fk=None)
 
+    @audit_storage("persistent", "set", "shared")
     @transaction()
     def set(
         self, key: str, value: Any, options: PersistentSetOptions | None = None
@@ -140,6 +143,7 @@ class SharedPersistentStateAccessor:
             frontend_access=frontend_access,
         )
 
+    @audit_storage("persistent", "list", "shared")
     def list(self, options: PersistentListOptions) -> PersistentListResult:
         """
         List entries in shared persistent state.
@@ -154,6 +158,7 @@ class SharedPersistentStateAccessor:
         extension_id = _get_extension_id()
         return _list(extension_id, user_fk=None, options=options)
 
+    @audit_storage("persistent", "delete", "shared")
     @transaction()
     def remove(self, key: str) -> None:
         """
@@ -177,6 +182,7 @@ class PersistentState(CorePersistentState):
     """
 
     @staticmethod
+    @audit_storage("persistent", "get", "user")
     def get(key: str) -> Any:
         """
         Get a value from user-scoped persistent state.
@@ -189,6 +195,7 @@ class PersistentState(CorePersistentState):
         return ExtensionStorageDAO.get_decoded_value(extension_id, key, user_fk=user_id)
 
     @staticmethod
+    @audit_storage("persistent", "set", "user")
     @transaction()
     def set(key: str, value: Any, options: PersistentSetOptions | None = None) -> None:
         """
@@ -223,6 +230,7 @@ class PersistentState(CorePersistentState):
         )
 
     @staticmethod
+    @audit_storage("persistent", "list", "user")
     def list(options: PersistentListOptions) -> PersistentListResult:
         """
         List entries in user-scoped persistent state.
@@ -239,6 +247,7 @@ class PersistentState(CorePersistentState):
         return _list(extension_id, user_fk=user_id, options=options)
 
     @staticmethod
+    @audit_storage("persistent", "delete", "user")
     @transaction()
     def remove(key: str) -> None:
         """

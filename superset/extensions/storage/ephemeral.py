@@ -33,6 +33,7 @@ from superset_core.extensions.storage.ephemeral import (
     EphemeralState as CoreEphemeralState,
 )
 
+from superset.extensions.audit import audit_storage
 from superset.extensions.storage.ephemeral_dao import ExtensionEphemeralDAO
 from superset.extensions.storage.utils import get_current_extension_id
 
@@ -50,6 +51,7 @@ class SharedEphemeralStateAccessor:
     Extension ID is resolved lazily on each operation from the current context.
     """
 
+    @audit_storage("ephemeral", "get", "shared")
     def get(self, key: str) -> Any:
         """
         Get a value from shared ephemeral state.
@@ -60,6 +62,7 @@ class SharedEphemeralStateAccessor:
         extension_id = _get_extension_id()
         return ExtensionEphemeralDAO.get(extension_id, key, shared=True)
 
+    @audit_storage("ephemeral", "set", "shared")
     def set(self, key: str, value: Any, options: EphemeralSetOptions) -> None:
         """
         Set a value in shared ephemeral state with TTL.
@@ -85,6 +88,7 @@ class SharedEphemeralStateAccessor:
             frontend_access=options.frontend_access,
         )
 
+    @audit_storage("ephemeral", "delete", "shared")
     def remove(self, key: str) -> None:
         """
         Remove a value from shared ephemeral state.
@@ -107,6 +111,7 @@ class EphemeralState(CoreEphemeralState):
     """
 
     @staticmethod
+    @audit_storage("ephemeral", "get", "user")
     def get(key: str) -> Any:
         """
         Get a value from user-scoped ephemeral state.
@@ -118,6 +123,7 @@ class EphemeralState(CoreEphemeralState):
         return ExtensionEphemeralDAO.get(extension_id, key, shared=False)
 
     @staticmethod
+    @audit_storage("ephemeral", "set", "user")
     def set(key: str, value: Any, options: EphemeralSetOptions) -> None:
         """
         Set a value in user-scoped ephemeral state with TTL.
@@ -141,6 +147,7 @@ class EphemeralState(CoreEphemeralState):
         )
 
     @staticmethod
+    @audit_storage("ephemeral", "delete", "user")
     def remove(key: str) -> None:
         """
         Remove a value from user-scoped ephemeral state.
