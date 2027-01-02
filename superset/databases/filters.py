@@ -23,44 +23,70 @@ from sqlalchemy.orm import Query
 from sqlalchemy.sql.expression import cast
 from sqlalchemy.sql.sqltypes import JSON
 
-from superset import security_manager
+from superset import db, security_manager
+from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
 from superset.views.base import BaseFilter
 
 
-def can_access_databases(view_menu_name: str) -> set[str]:
-    """
-    Return names of databases available in `view_menu_name`.
-    """
-    return {
-        vm.split(".")[0][1:-1]
-        for vm in security_manager.user_view_menu_names(view_menu_name)
-    }
+def can_access_databases(
+    view_menu_name: str, *, names: set[str] | None = None
+) -> set[str]:
+    """Return names of databases available in ``view_menu_name``."""
+    permissions = security_manager.user_view_menu_names(view_menu_name)
+    if not permissions:
+        return set()
+
+    if view_menu_name == "datasource_access":
+        # Dataset permissions use str(database), which can be a legacy
+        # verbose_name. The dataset relationship identifies the actual database,
+        # even if another database_name matches that display name.
+        return {
+            name
+            for (name,) in db.session.query(Database.database_name)
+            .join(SqlaTable, SqlaTable.database_id == Database.id)
+            .filter(SqlaTable.perm.in_(permissions))
+            .distinct()
+            .all()
+        }
+
+    if names is None:
+        names = {name for (name,) in db.session.query(Database.database_name).all()}
+    # Permission components are not escaped, so a database name can contain
+    # the separator. Try each place the name could end, longest first, against
+    # the registered names without comparing every grant to every database.
+    separator = "].(id:" if view_menu_name == "database_access" else "].["
+    database_names: set[str] = set()
+    for permission in permissions:
+        end = permission.rfind(separator) if permission.startswith("[") else -1
+        while end != -1:
+            if (name := permission[1:end]) in names:
+                database_names.add(name)
+                break
+            end = permission.rfind(separator, 0, end)
+    return database_names
 
 
-class DatabaseFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+class DatabaseFilter(BaseFilter):
     # TODO(bogdan): consider caching.
 
-    def apply(self, query: Query, value: Any) -> Query:
-        """
-        Dynamic Filters need to be applied to the Query before we filter
-        databases with anything else. This way you can show/hide databases using
-        Feature Flags for example in conjunction with the regular role filtering.
-        If not, if an user has access to all Databases it would skip this dynamic
-        filtering.
-        """
-
+    @staticmethod
+    def apply_dynamic_filters(query: Query) -> Query:
+        """Deployment filters apply even when grants cover all databases."""
         if dynamic_filters := current_app.config["EXTRA_DYNAMIC_QUERY_FILTERS"]:
             if dynamic_databases_filter := dynamic_filters.get("databases"):
                 query = dynamic_databases_filter(query)
+        return query
 
-        # We can proceed with default filtering now
+    def apply(self, query: Query, value: Any) -> Query:
+        query = self.apply_dynamic_filters(query)
         if security_manager.can_access_all_databases():
             return query
 
         database_perms = security_manager.user_view_menu_names("database_access")
-        catalog_access_databases = can_access_databases("catalog_access")
-        schema_access_databases = can_access_databases("schema_access")
+        names = {name for (name,) in db.session.query(Database.database_name).all()}
+        catalog_access_databases = can_access_databases("catalog_access", names=names)
+        schema_access_databases = can_access_databases("schema_access", names=names)
         datasource_access_databases = can_access_databases("datasource_access")
         database_names = sorted(
             catalog_access_databases

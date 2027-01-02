@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from werkzeug.test import TestResponse
 
 from superset import security_manager
+from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
 from superset.semantic_layers.api import SemanticLayerRestApi
 
@@ -84,6 +85,7 @@ def test_connections_independent_read_permissions(
         "catalog_access",
         "schema_access",
         "datasource_access",
+        "stale_datasource_access",
         "admin",
         "none",
     ],
@@ -99,6 +101,14 @@ def test_connections_database_scope_and_admin_dynamic_filter(
     denied: Database = Database(database_name="denied_b", sqlalchemy_uri="sqlite://")
     session.add_all([allowed, denied])
     session.flush()
+    # Dataset grants resolve through the persisted dataset/database relationship.
+    dataset = SqlaTable(
+        database=allowed, table_name="table", catalog="catalog", schema="schema"
+    )
+    session.add(dataset)
+    session.flush()
+    dataset.perm = dataset.get_perm()
+    session.flush()
     mocker.patch("superset.semantic_layers.api.db.session", session)
     mocker.patch.object(
         security_manager,
@@ -112,13 +122,18 @@ def test_connections_database_scope_and_admin_dynamic_filter(
         "database_access": {allowed.perm},
         "catalog_access": {"[allowed_a].[catalog]"},
         "schema_access": {"[allowed_a].[catalog].[schema]"},
-        "datasource_access": {"[allowed_a].[catalog].[schema].[table](id:1)"},
+        "datasource_access": {dataset.perm},
     }
     mocker.patch.object(
         security_manager,
         "user_view_menu_names",
         side_effect=lambda permission: (
-            permissions.get(permission, set()) if permission == grant_kind else set()
+            {"[allowed_a].[catalog].[schema].[missing](id:999)"}
+            if permission == "datasource_access"
+            and grant_kind == "stale_datasource_access"
+            else permissions.get(permission, set())
+            if permission == grant_kind
+            else set()
         ),
     )
     mocker.patch.dict(
@@ -137,7 +152,7 @@ def test_connections_database_scope_and_admin_dynamic_filter(
         "database", None
     )
     assert [row.database_name for _, row in items] == (
-        [] if grant_kind == "none" else ["allowed_a"]
+        [] if grant_kind in {"none", "stale_datasource_access"} else ["allowed_a"]
     )
     session.rollback()
 

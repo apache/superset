@@ -33,7 +33,7 @@ except ImportError:
     odps_options = None
     BaseODPSError = None
 
-from superset import is_feature_enabled
+from superset import is_feature_enabled, security_manager
 from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.ssh_tunnel.exceptions import SSHTunnelingNotEnabledError
 from superset.connectors.sqla.models import SqlaTable
@@ -113,9 +113,13 @@ class DatabaseDAO(BaseDAO[Database]):
         *,
         skip_visibility_filter: bool = False,
         force_fetch: bool | None = None,
+        for_sql: bool = False,
     ) -> Database | None:
         """
         Find a database by id, eagerly loading the SSH tunnel relationship.
+
+        For SQL execution, all-datasource access covers dataset-backed tables
+        in any visible database. The caller must still authorize the SQL.
         """
         all_options = [joinedload(Database.ssh_tunnel)]
         if query_options:
@@ -125,7 +129,14 @@ class DatabaseDAO(BaseDAO[Database]):
             query = query.execution_options(
                 **{SKIP_VISIBILITY_FILTER_CLASSES: {cls.model_cls}}
             )
-        query = cls._apply_base_filter(query, skip_base_filter)
+        if (
+            for_sql
+            and not skip_base_filter
+            and security_manager.can_access_all_datasources()
+        ):
+            query = DatabaseFilter.apply_dynamic_filters(query)
+        else:
+            query = cls._apply_base_filter(query, skip_base_filter)
 
         column_name = id_column or cls.id_column_name
         if not hasattr(cls.model_cls, column_name):
