@@ -1318,17 +1318,21 @@ def test_export_dashboards_keeps_position_as_stored_when_nothing_is_skipped(
 
 
 @pytest.mark.parametrize(
-    "dataset_id",
+    "dataset_id, display_id",
     [
-        pytest.param(999, id="missing"),
-        pytest.param("not-an-id", id="neither-id-nor-uuid"),
+        pytest.param(999, 999, id="missing"),
+        pytest.param(999, "999", id="string-display-id"),
+        pytest.param("999", 999, id="string-filter-id"),
+        pytest.param("not-an-id", "not-an-id", id="neither-id-nor-uuid"),
     ],
 )
 def test_export_dashboards_skips_filter_target_without_dataset(
-    session: Session, caplog: pytest.LogCaptureFixture, dataset_id: Any
+    session: Session,
+    caplog: pytest.LogCaptureFixture,
+    dataset_id: int | str,
+    display_id: int | str,
 ) -> None:
-    """A native filter target with no dataset to export is logged, not fatal,
-    and the exported copy drops its dataset id."""
+    """A skipped dataset leaves no binding in either control on the export copy."""
     Dashboard.metadata.create_all(session.get_bind())
     json_metadata = {
         "native_filter_configuration": [
@@ -1336,7 +1340,19 @@ def test_export_dashboards_skips_filter_target_without_dataset(
                 "id": "NATIVE_FILTER-1",
                 "targets": [{"datasetId": dataset_id, "column": {"name": "region"}}],
             }
-        ]
+        ],
+        "chart_customization_config": [
+            {
+                "id": "display",
+                "targets": [
+                    {
+                        "datasetId": display_id,
+                        "datasourceType": "table",
+                        "column": {"name": "city"},
+                    }
+                ],
+            }
+        ],
     }
     dashboard = Dashboard(
         dashboard_title="My dashboard",
@@ -1358,7 +1374,55 @@ def test_export_dashboards_skips_filter_target_without_dataset(
     exported_metadata = json.loads(exported_dashboard["__Dashboard__"]["json_metadata"])
     (native_filter,) = exported_metadata["native_filter_configuration"]
     assert native_filter["targets"] == [{"column": {"name": "region"}}]
+    assert exported_metadata["chart_customization_config"] == [
+        {
+            "id": "display",
+            "targets": [{"datasourceType": "table", "column": {"name": "city"}}],
+        }
+    ]
     # only the exported copy changes
+    assert dashboard.json_metadata == stored
+    assert not session.is_modified(dashboard)
+
+
+@pytest.mark.parametrize("include_table", [False, True])
+def test_legacy_export_distinguishes_filter_sources(
+    session: Session, include_table: bool
+) -> None:
+    """A view and an unrelated table both have id 7."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dataset: SqlaTable = SqlaTable(
+        id=7,
+        table_name="orders",
+        database=Database(database_name="sales", sqlalchemy_uri="sqlite://"),
+    )
+    targets: list[dict[str, Any]] = [
+        {"datasetId": 7, "datasourceType": "semantic_view", "column": {"name": "city"}}
+    ]
+    if include_table:
+        targets.append({"datasetId": 7, "column": {"name": "region"}})
+    stored: str = json.dumps(
+        {"native_filter_configuration": [{"id": "location", "targets": targets}]}
+    )
+    dashboard: Dashboard = Dashboard(dashboard_title="Sales", json_metadata=stored)
+    session.add_all([dataset, dashboard])
+    session.flush()
+    skipped: list[str] = []
+
+    exported: dict[str, Any] = json.loads(
+        Dashboard.export_dashboards({dashboard.id}, skipped)
+    )
+
+    assert len(exported["datasources"]) == int(include_table)
+    assert len(skipped) == 1
+    assert "location" in skipped[0]
+    assert "semantic_view" in skipped[0]
+    metadata: dict[str, Any] = json.loads(
+        exported["dashboards"][0]["__Dashboard__"]["json_metadata"]
+    )
+    assert metadata["native_filter_configuration"] == (
+        [{"id": "location", "targets": targets[1:]}] if include_table else []
+    )
     assert dashboard.json_metadata == stored
     assert not session.is_modified(dashboard)
 

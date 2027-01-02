@@ -50,6 +50,7 @@ from typing import Any
 
 from superset.canvas.definition.placements import new_placement_id
 from superset.canvas.definition.schemas import ROOT_ID
+from superset.dashboards.dataset_references import target_datasource_type
 from superset.widgets.filter_bar_layout import vertical_bar_rows
 
 # Dashboard layout: 12 columns, heights in 8px units (``GRID_BASE_UNIT``).
@@ -603,6 +604,14 @@ class _Converter:
         )
         filter_type = config.get("filterType")
         targets = [t for t in config.get("targets") or [] if isinstance(t, dict)]
+        if any(target_datasource_type(t) != "table" for t in targets):
+            self.report(
+                "unsupported_filter",
+                f"Filter {name!r} was left out. Only filters on datasets "
+                "can be converted to canvas filters.",
+                filter_id or None,
+            )
+            return None
         target = targets[0] if targets else {}
         dataset_id = target.get("datasetId")
         column = (target.get("column") or {}).get("name")
@@ -829,7 +838,9 @@ def filter_dataset_ids(metadata: dict[str, Any] | None) -> set[int]:
         for config in configured
         if isinstance(config, dict)
         for target in config.get("targets") or []
-        if isinstance(target, dict) and isinstance(target.get("datasetId"), int)
+        if isinstance(target, dict)
+        and target_datasource_type(target) == "table"
+        and isinstance(target.get("datasetId"), int)
     }
 
 

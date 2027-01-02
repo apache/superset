@@ -37,6 +37,12 @@ from superset.commands.dataset.importers.v0 import (
 )
 from superset.commands.exceptions import CommandInvalidError, ImportFailedError
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.dashboards.dataset_references import (
+    coerce_dataset_id,
+    dashboard_table_targets,
+    drop_legacy_targets,
+    unsupported_legacy_targets,
+)
 from superset.exceptions import DashboardImportException
 from superset.migrations.shared.native_filters import migrate_dashboard
 from superset.models.core import Database
@@ -342,17 +348,17 @@ def import_dashboard(  # noqa: C901
 
     def alter_native_filters(dashboard: Dashboard) -> None:
         json_metadata = json.loads(dashboard.json_metadata)
-        native_filter_configuration = json_metadata.get("native_filter_configuration")
-        if not native_filter_configuration:
-            return
-        for native_filter in native_filter_configuration:
-            for target in native_filter.get("targets") or []:
-                old_dataset_id = target.get("datasetId")
-                if dataset_id_mapping and old_dataset_id is not None:
-                    target["datasetId"] = dataset_id_mapping.get(
-                        old_dataset_id,
-                        old_dataset_id,
-                    )
+        # Older files may contain view ids. A table mapping cannot resolve them.
+        skipped: list[tuple[str, Any]] = unsupported_legacy_targets(
+            json_metadata, lambda message: logger.warning("%s during import", message)
+        )
+        if skipped:
+            drop_legacy_targets(json_metadata, skipped)
+        if dataset_id_mapping:
+            for target in dashboard_table_targets(json_metadata):
+                old_dataset_id: int | None = coerce_dataset_id(target.get("datasetId"))
+                if old_dataset_id is not None and old_dataset_id in dataset_id_mapping:
+                    target["datasetId"] = dataset_id_mapping[old_dataset_id]
         dashboard.json_metadata = json.dumps(json_metadata)
 
     logger.info("Started import of the dashboard: %s", dashboard_to_import.to_json())

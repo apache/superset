@@ -20,9 +20,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from superset.canvas.conversion import (
     ChartInfo,
+    Conversion,
     convert_dashboard,
+    filter_dataset_ids,
     rows_for_height,
     span_for_width,
 )
@@ -623,3 +627,38 @@ def test_a_chart_placed_twice_keeps_every_placement_in_scopes_and_refresh() -> N
             "value": {"interval": 60, "exempt": ["revenue-trend", "revenue-trend-2"]},
         },
     ]
+
+
+@pytest.mark.parametrize("filter_type", ["filter_select", "filter_time"])
+def test_conversion_distinguishes_filter_sources(filter_type: str) -> None:
+    """Read access to dataset 7 does not make it a substitute for view 7."""
+    view_filter: dict[str, Any] = select_filter(
+        "view",
+        filterType=filter_type,
+        targets=[
+            {
+                "datasetId": 7,
+                "datasourceType": "semantic_view",
+                "column": {"name": "city"},
+            }
+        ],
+    )
+    metadata: dict[str, Any] = {
+        "native_filter_configuration": [view_filter, select_filter("table")],
+        "cross_filters_enabled": False,
+    }
+    assert filter_dataset_ids(metadata) == {7}
+    result: Conversion = convert_dashboard({}, metadata, CHARTS, readable_datasets={7})
+    placed: dict[str, dict[str, Any]] = adds(result.ops)
+    assert "filter-view" not in placed
+    assert placed["filter-table"]["props"]["datasetId"] == 7
+    assert [(issue.code, issue.source) for issue in result.report] == [
+        ("unsupported_filter", "view")
+    ]
+
+
+def test_view_filter_does_not_request_dataset_access() -> None:
+    view_filter: dict[str, Any] = select_filter(
+        "view", targets=[{"datasetId": 7, "datasourceType": "semantic_view"}]
+    )
+    assert filter_dataset_ids({"native_filter_configuration": [view_filter]}) == set()
