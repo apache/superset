@@ -98,6 +98,15 @@ _celery_task_app: SupersetApp | None = None
 
 logger = logging.getLogger(__name__)
 
+# Pool settings that Flask-SQLAlchemy read before version 3.0, and the engine
+# option each of them stands for.
+DEPRECATED_POOL_SETTINGS = {
+    "SQLALCHEMY_POOL_SIZE": "pool_size",
+    "SQLALCHEMY_MAX_OVERFLOW": "max_overflow",
+    "SQLALCHEMY_POOL_TIMEOUT": "pool_timeout",
+    "SQLALCHEMY_POOL_RECYCLE": "pool_recycle",
+}
+
 
 class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
     def __init__(self, app: SupersetApp) -> None:
@@ -1873,7 +1882,28 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
     def configure_db_encrypt(self) -> None:
         encrypted_field_factory.init_app(self.superset_app)
 
+    def apply_deprecated_pool_settings(self) -> None:
+        """
+        Copy the deprecated pool settings into SQLALCHEMY_ENGINE_OPTIONS.
+
+        Flask-SQLAlchemy 3 ignores them, so the metadata database would silently
+        use the default pool. Values in SQLALCHEMY_ENGINE_OPTIONS take precedence.
+        """
+        for setting, option in DEPRECATED_POOL_SETTINGS.items():
+            if (value := self.config.get(setting)) is None:
+                continue
+            logger.warning(
+                "%s is deprecated, set %r in SQLALCHEMY_ENGINE_OPTIONS instead",
+                setting,
+                option,
+            )
+            self.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+                option: value,
+                **(self.config["SQLALCHEMY_ENGINE_OPTIONS"] or {}),
+            }
+
     def setup_db(self) -> None:
+        self.apply_deprecated_pool_settings()
         db.init_app(self.superset_app)
 
         with self.superset_app.app_context():

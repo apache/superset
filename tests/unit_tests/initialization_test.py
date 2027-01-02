@@ -1475,6 +1475,40 @@ class TestSetDbDefaultIsolation:
         assert "isolation_level" not in engine.get_execution_options()
 
 
+def test_deprecated_pool_settings_reach_the_engine() -> None:
+    """Flask-SQLAlchemy 3 ignores these settings, Superset still applies them."""
+    from flask import Flask
+    from flask_sqlalchemy import SQLAlchemy
+
+    app = Flask(__name__)
+    app.config.update(
+        SQLALCHEMY_DATABASE_URI="postgresql://user@localhost/superset",
+        SQLALCHEMY_POOL_SIZE=7,
+        SQLALCHEMY_MAX_OVERFLOW=3,
+        SQLALCHEMY_POOL_TIMEOUT=12,
+        SQLALCHEMY_POOL_RECYCLE=900,
+        # Takes precedence over SQLALCHEMY_POOL_SIZE
+        SQLALCHEMY_ENGINE_OPTIONS={"pool_size": 8},
+    )
+    test_db = SQLAlchemy()
+
+    with (
+        patch("superset.initialization.db", test_db),
+        patch("superset.initialization.migrate"),
+        patch("superset.initialization.pessimistic_connection_handling"),
+        patch("superset.initialization.logger") as mock_logger,
+    ):
+        SupersetAppInitializer(app).setup_db()
+
+    with app.app_context():
+        pool = test_db.engine.pool
+    assert pool.size() == 8
+    assert pool._max_overflow == 3
+    assert pool._timeout == 12
+    assert pool._recycle == 900
+    assert mock_logger.warning.call_count == 4
+
+
 def test_clear_cached_bootstrap_data_drops_a_previous_process_payload(
     mocker: MockerFixture,
 ) -> None:

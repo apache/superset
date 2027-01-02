@@ -3632,7 +3632,13 @@ solr; ocient's 2.0 compatibility is unverified). Installing one of
 these extras continues to pull a SQLAlchemy-1.4-line version of that
 dialect; each package's constraint in `pyproject.toml` documents why.
 
-No application-level configuration changes are required for deployments
+**`SQLALCHEMY_POOL_SIZE`, `SQLALCHEMY_MAX_OVERFLOW`, `SQLALCHEMY_POOL_TIMEOUT`
+and `SQLALCHEMY_POOL_RECYCLE` are deprecated.** flask-sqlalchemy 3 no longer
+reads them. Superset still applies them and logs a warning, but they should move
+to `pool_size`, `max_overflow`, `pool_timeout` and `pool_recycle` in
+`SQLALCHEMY_ENGINE_OPTIONS`.
+
+No other application-level configuration changes are required for deployments
 that don't touch SQLAlchemy directly.
 
 ### New metric aggregates: MEDIAN, Sample Standard Deviation, Sample Variance
