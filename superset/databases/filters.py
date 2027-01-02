@@ -14,12 +14,15 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
+from collections.abc import Iterable
 from typing import Any
 
 from flask import current_app, g
 from flask_babel import lazy_gettext as _
-from sqlalchemy import func, or_
+from sqlalchemy import and_, false, func, or_
 from sqlalchemy.orm import Query
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.expression import cast
 from sqlalchemy.sql.sqltypes import JSON
 
@@ -36,6 +39,30 @@ def can_access_databases(view_menu_name: str) -> set[str]:
         vm.split(".")[0][1:-1]
         for vm in security_manager.user_view_menu_names(view_menu_name)
     }
+
+
+# The name of a database permission, as built by ``Database.perm``:
+# ``[<database_name>].(id:<id>)``. The id is the canonical decimal form, so that
+# only names ``Database.perm`` can produce are recognized.
+DATABASE_PERM_NAME_REGEX = re.compile(
+    r"\[(?P<name>.*)\]\.\(id:(?P<id>0|[1-9][0-9]*)\)", re.DOTALL
+)
+
+
+def parse_database_perms(database_perms: Iterable[str]) -> list[tuple[int, str]]:
+    """
+    Return the sorted ``(id, database_name)`` pairs named by database permissions.
+
+    Names that don't have the ``[<database_name>].(id:<id>)`` shape can't belong
+    to any database, so they are dropped.
+    """
+    return sorted(
+        {
+            (int(match.group("id")), match.group("name"))
+            for perm in database_perms
+            if (match := DATABASE_PERM_NAME_REGEX.fullmatch(perm))
+        }
+    )
 
 
 class DatabaseFilter(BaseFilter):  # pylint: disable=too-few-public-methods
@@ -68,12 +95,20 @@ class DatabaseFilter(BaseFilter):  # pylint: disable=too-few-public-methods
             | datasource_access_databases
         )
 
-        return query.filter(
-            or_(
-                self.model.perm.in_(database_perms),
-                self.model.database_name.in_(database_names),
-            )
-        )
+        # A database permission names both the id and the name of its database,
+        # and both have to match. They are compared as columns, rather than by
+        # building the permission name in SQL (``Database.perm``): on MySQL the
+        # concatenation of ``database_name`` and the cast ``id`` has no usable
+        # collation when the table's collation differs from the connection's,
+        # and the comparison fails with "Illegal mix of collations".
+        clauses: list[ColumnElement[bool]] = [
+            and_(self.model.id == database_id, self.model.database_name == name)
+            for database_id, name in parse_database_perms(database_perms)
+        ]
+        if database_names:
+            clauses.append(self.model.database_name.in_(database_names))
+
+        return query.filter(or_(*clauses) if clauses else false())
 
 
 class DatabaseUploadEnabledFilter(BaseFilter):  # pylint: disable=too-few-public-methods
